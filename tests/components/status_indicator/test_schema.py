@@ -540,6 +540,7 @@ OWNERS = {
     "features/temperature.yaml": ("sensor_fault_bits", "reboot_reason_bits"),
     "features/climates.yaml": ("sensor_fault_bits",),
     "boards/jxd-d3-pm3-3-rev1.2.yaml": ("sensor_fault_bits",),
+    "features/mqtt.yaml": ("reboot_reason_bits",),
 }
 
 

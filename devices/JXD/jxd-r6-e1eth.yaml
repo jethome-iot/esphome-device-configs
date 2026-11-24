@@ -31,6 +31,8 @@ packages:
   i2c: !include ${features}/i2c.yaml
   modbus: !include ${features}/modbus-server.yaml
   modbus_tcp: !include ${features}/modbus-tcp.yaml
+  mqtt: !include ${features}/mqtt.yaml
+  mqtt_firmware: !include ${features}/mqtt-firmware.yaml
   network: !include ${features}/network.yaml
   reboot_required: !include ${features}/reboot-required.yaml
   rtc_time: !include ${features}/rtc-time.yaml
