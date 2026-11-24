@@ -16,6 +16,9 @@
 #ifdef USE_WEB_AUTH
 #include "esphome/components/web_auth/web_auth.h"
 #endif
+#ifdef USE_MQTT_CONFIG
+#include "esphome/components/mqtt_config/mqtt_config.h"
+#endif
 #ifdef USE_WEB_DEVICE_DASHBOARD_STORAGE
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
 #endif
@@ -50,6 +53,9 @@ enum class RouteId : uint8_t {
   NETWORK,
 #ifdef USE_WEB_AUTH
   AUTH,
+#endif
+#ifdef USE_MQTT_CONFIG
+  MQTT,
 #endif
   CAPABILITIES,
   SYSTEM_REBOOT,
@@ -88,7 +94,7 @@ enum class RouteId : uint8_t {
 struct Route {
   const char *name;
   RouteId id;
-  /// Reads answer GET, writes POST; entity-settings and time read on GET and write on POST.
+  /// Reads answer GET, writes POST; auth, entity-settings, time and mqtt read on GET and write on POST.
   bool get;
   bool post;
 };
@@ -97,11 +103,12 @@ using firmware_rollback::RollbackTarget;
 
 // The dashboard page at / and the device API under /api/device/: info (with the board's
 // EEPROM identity when jethome_board_info is wired in), status, network, what the firmware
-// can do, the system actions, with web_auth the HTTP credentials, with dallas_scan the
-// temperature slots, forgetting and assigning them, their offsets and labels, with config_json the
-// entity index, the entity settings and their form fields, with timezone_settings the clock
-// and the zone, with virtual_inputs the virtual inputs, and with meter_settings the meter's
-// current transformers. A modbus_map is reported in /capabilities.
+// can do, the system actions, with web_auth the HTTP credentials, with mqtt_config the MQTT
+// client's settings, with dallas_scan the temperature slots, forgetting and assigning them, their
+// offsets and labels, with config_json the entity index, the entity settings and their form
+// fields, with timezone_settings the clock and the zone, with virtual_inputs the virtual inputs,
+// and with meter_settings the meter's current transformers. A modbus_map is reported in
+// /capabilities.
 class WebDeviceDashboard : public AsyncWebHandler, public Component {
  public:
   explicit WebDeviceDashboard(web_server_base::WebServerBase *base) : base_(base) {}
@@ -161,6 +168,10 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #ifdef USE_WEB_AUTH
   void handle_auth_get_(AsyncWebServerRequest *request);
   void handle_auth_set_(AsyncWebServerRequest *request);
+#endif
+#ifdef USE_MQTT_CONFIG
+  void handle_mqtt_get_(AsyncWebServerRequest *request);
+  void handle_mqtt_set_(AsyncWebServerRequest *request);
 #endif
   void handle_capabilities_(AsyncWebServerRequest *request);
   void handle_reboot_(AsyncWebServerRequest *request);
