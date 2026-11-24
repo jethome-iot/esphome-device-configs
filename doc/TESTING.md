@@ -19,6 +19,8 @@ tests/
   harness/
     main.cpp                # upstream's tests/components/main.cpp: runs the tests instead of setup()
     environment.cpp         # constructs App, which that setup would have done
+    entity_tables.h         # puts App's entity lists back to a length, for components that
+                            # register entities at setup
     fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
                             # lists it in its includes
     components/
@@ -76,6 +78,7 @@ tests/
                               # board's, and the server on loopback sockets, pumped through the
                               # host's select() the way the main loop runs it
     mqtt_config/
+    mqtt_subscriptions/
     ntp_servers/
     panel_text/
     schedules/
@@ -197,7 +200,9 @@ What it checks and its options are in [QEMU.md](QEMU.md#the-thermostat-smoke-che
   the generated setup, and `environment.cpp` constructs `App` because that setup would have.
   The YAML only pulls the sources in and sets the `USE_*` defines.
 - `App` sizes its entity lists from the YAML and silently drops a registration past that. A new
-  entity in the cases needs a matching declaration in the YAML.
+  entity in the cases needs a matching declaration in the YAML. A component that creates its
+  entities at setup is booted again and again in one process, so its suite puts the lists back
+  to their length before each boot with `harness/entity_tables.h`, listed in its `includes:`.
 - A component that subscribed to an entity has to outlive the process: the entity keeps a
   callback into it. Keep such objects alive across tests instead of destroying them.
 - Nothing runs the scheduler, so a `set_timeout`, `set_interval` or `defer` never fires unless a
@@ -213,9 +218,10 @@ What it checks and its options are in [QEMU.md](QEMU.md#the-thermostat-smoke-che
 - The host preferences keep no record over 255 bytes. A component that stores a larger one
   (`mqtt_config`) reads and writes it through a virtual seam the tests override.
 - A suite that needs `mqtt:` loads the `mqtt` stand-in from `tests/harness/components`. Every
-  entity then gets a stand-in MQTT component, as on a device; `connect_for_test()`,
-  `drop_for_test()`, `deliver_for_test()` and `process_resends_for_test()` on the client play
-  the broker, and `published` holds what went out.
+  entity then gets a stand-in MQTT component, as on a device; `connect_for_test()` (or its two
+  halves, `backend_connect_for_test()` and `take_connection_for_test()`), `drop_for_test()`,
+  `deliver_for_test()` and `process_resends_for_test()` on the client play the broker, and
+  `published` and `sent_subscribes` hold what went out.
 - An I2C component validates on the host only with an `i2c:` bus that names a `device:`;
   nothing opens it. The suite drives the component over a fake `i2c::I2CBus` of its own.
 - An SPI component validates on the host with the harness `spi` in `external_components` and
