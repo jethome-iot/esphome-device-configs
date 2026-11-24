@@ -1041,6 +1041,8 @@ switch:
       - lambda: id(modbus_tcp_server).set_enabled(true);
     turn_off_action:
       - lambda: id(modbus_tcp_server).set_enabled(false);
+  - id: !extend 'esphome_ota_allowed'
+    state_topic: null
 preferences:
   flash_write_interval: 5s
 globals:
