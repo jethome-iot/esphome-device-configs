@@ -322,8 +322,8 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   `GuardMiddlewareHandler`), as it stands with no `allowed_origins` and no allow-any-origin build:
   no `Origin` passes, an `Origin` whose authority is the `Host` passes, anything else gets a
   `403`. Ahead of that rule it refuses a `Host` that does not name the device
-  (`host_names_device()`, against `App.get_name()`), which upstream does not check, except while
-  `captive_portal` is active. Upstream does not wrap what `add_handler_without_auth()` registers,
+  (`host_names_device()`, against `App.get_name()`), which upstream does not check, except for a
+  `GET` while `captive_portal` is active and its access point up. Upstream does not wrap what `add_handler_without_auth()` registers,
   `captive_portal` among it, so only the catch-all covers that; for everything else the two
   checks run one after the other (#348). The catch-all sits in front of every handler only
   because it sets up at `setup_priority::WIFI`, above `web_server` and ours at `WIFI - 1` and
