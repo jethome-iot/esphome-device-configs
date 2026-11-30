@@ -41,7 +41,8 @@ Shared code and tooling stay at the repository root:
   `boards/jxd-cpu-e1eth.yaml`, the rest by the package whose entities they hold —
   `group_relays` and `group_inputs` in `boards/jxd-d6-r6-rev1.2.yaml`, `group_temperature` in
   `features/temperature.yaml`, `group_climate` in `features/climates.yaml`, `group_modbus` in
-  `features/modbus-server.yaml`. Every visible entity names one; `features/virtual-inputs.yaml`
+  `features/modbus-server.yaml`, `group_meter` and `group_energy` in
+  `boards/jxd-d3-pm3-3-rev1.2.yaml`. Every visible entity names one; `features/virtual-inputs.yaml`
   puts its inputs in `group_inputs`, so it needs the relay board as well.
 - `relays`, `inputs` (`boards/jxd-d6-r6-rev1.2.yaml`) are `globals` that the status page and
   `display/menu-relays.yaml` iterate over. `temps` (`features/temperature.yaml`) is the
@@ -57,7 +58,9 @@ Shared code and tooling stay at the repository root:
   `display_model` substitution (`SH1106_128X64` unless the device sets another); the other pages
   attach with `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
   through two scripts the board's display package defines: `board_page_show` and
-  `board_page_key(button)`. For the R6, `display/status-page.yaml` defines both.
+  `board_page_key(button)`. For the R6, `display/status-page.yaml` defines both; for the PM380,
+  `display/meter-page.yaml`, which reads the meter's `voltage_l1..3`, `current_l1..3`,
+  `power_l1..3`, `line_frequency` and `atm90e32_meter` (`boards/jxd-d3-pm3-3-rev1.2.yaml`).
 - `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
   has. The root rows of the relay board and its features come from their own packages, each with
   its boot lambda: `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures,

@@ -1,7 +1,8 @@
 # JXD-D3-PM3-3 rev 1.2: three-phase metering board, an ATM90E32AS on hardware SPI behind a
 # digital isolator. Chip select on connector pin 20 (GPIO15), measured on the board this is built
-# for. The metering board also takes pins 11-14, so a meter carries no UART package.
-# Details: doc/METER.md
+# for; the device config drops network.yaml's power_pin, which is GPIO15 too. The metering board
+# also takes connector pins 11-14 (GPIO33, 34, 32, 39: the JXD connector table in Outline), so a
+# meter carries no UART package. Details: doc/METER.md
 substitutions:
   # Gains for the board's dividers and an SCT-013-000 100 A / 50 mA current transformer at PGA 2X
   # (Outline, JXD-D3-PM3-3). The factory calibration record replaces them later (#302).
@@ -142,7 +143,7 @@ sensor:
       web_server: {sorting_group_id: group_meter, sorting_weight: 30}
     chip_temperature:
       name: "Meter Temperature"
-      web_server: {sorting_group_id: group_system, sorting_weight: 2}
+      web_server: {sorting_group_id: group_system, sorting_weight: 3}
 
 text_sensor:
   - platform: atm90e32
