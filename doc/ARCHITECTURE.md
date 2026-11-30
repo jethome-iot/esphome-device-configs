@@ -53,8 +53,9 @@ Shared code and tooling stay at the repository root:
 - `board_info` (`boards/jxd-cpu-e1eth.yaml`) is the `jethome_board_info` component over the
   CPU board's EEPROM `eeprom_cpu`; `display/menu-serial.yaml` reads it for the Serial row and
   `features/web-device-dashboard.yaml` for `/api/device/info`.
-- `display1` and `main_page` come from `display/display.yaml`; the other pages attach with
-  `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
+- `display1` and `main_page` come from `display/display.yaml`, the panel's controller from its
+  `display_model` substitution (`SH1106_128X64` unless the device sets another); the other pages
+  attach with `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
   through two scripts the board's display package defines: `board_page_show` and
   `board_page_key(key)`. For the R6, `display/status-page.yaml` defines both.
 - `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
