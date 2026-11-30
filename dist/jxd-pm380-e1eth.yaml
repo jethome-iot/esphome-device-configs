@@ -1054,8 +1054,12 @@ display:
         lambda: |-
           // Columns sized for the widest readings at 100 A a phase (f6x12, 6 px a glyph): "250V"
           // from x 16, "100.0A" from x 44 to 80, "-23.0kW" right-aligned from x 85.
-          // The chip stopped answering: its last readings would stay up, so show none.
-          const bool failed = id(atm90e32_meter)->status_has_warning() || id(atm90e32_meter)->status_has_error();
+          // A chip silent past two updates: its last readings would stay up, so show none. A single
+          // lost read does not blank the page.
+          static uint32_t last_ok = 0;
+          if (!id(atm90e32_meter)->status_has_warning() && !id(atm90e32_meter)->status_has_error())
+            last_ok = millis();
+          const bool failed = millis() - last_ok > 5000;
           auto value = [failed](float v, const char *fmt) {
             return failed || std::isnan(v) ? std::string("--") : str_sprintf(fmt, v);
           };

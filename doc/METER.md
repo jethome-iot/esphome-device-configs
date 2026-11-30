@@ -58,4 +58,4 @@ reset, or a number of red blinks for each code that holds, in turn:
 | 2 | no network, the WiFi setup access point is up |
 | 3 | for a minute, a sensor has given no readings: PCB Temp or the metering chip |
 
-The meter page shows `--` while the metering chip does not answer.
+The meter page shows `--` once the metering chip has not answered for 5 s.
