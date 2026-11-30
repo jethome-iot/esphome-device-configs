@@ -49,6 +49,10 @@ AUTO_LOAD = ["json", "switch_hold"]
 CONF_MQTT_PARENT_ID = "mqtt_parent_id"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
+CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
+# Upstream buffers an inbound message whole before it reads the topic; 48 KiB aborted the
+# device (#152). Larger ones are dropped unread from 2026.11 on.
+MAX_INBOUND_PAYLOAD = 8192
 CONF_MQTT = "mqtt"
 CONF_DALLAS_SCAN = "dallas_scan"
 CONF_SWITCH = "switch"
@@ -123,6 +127,11 @@ def _check_mqtt_block(conf):
         return (
             "set 'idf_send_async: true': a broker that stops reading would stall the loop, "
             "and the relays and Modbus with it, for up to 10 s a message"
+        )
+    if conf.get(CONF_MAX_PAYLOAD_SIZE, 0) > MAX_INBOUND_PAYLOAD:
+        return (
+            f"set 'max_payload_size' to {MAX_INBOUND_PAYLOAD} or less: a message is buffered "
+            "whole before it is read, and 48 KiB aborted the device"
         )
     if conf.get(CONF_TOPIC_PREFIX) != CORE.name:
         return "the topic prefix is set on the device: leave 'topic_prefix' out"

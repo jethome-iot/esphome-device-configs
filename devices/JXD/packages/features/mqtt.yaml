@@ -17,6 +17,8 @@ mqtt:
   log_topic: null
   # Publishes from a task of its own: a broker that stops reading stalled the loop for 21 s.
   idf_send_async: true
+  # A larger inbound message is dropped unread; buffering 48 KiB aborted the device (#152).
+  max_payload_size: 4096
 
 mqtt_config:
   id: mqtt_settings

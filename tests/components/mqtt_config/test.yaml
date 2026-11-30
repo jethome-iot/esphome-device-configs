@@ -50,6 +50,7 @@ mqtt:
   discovery_unique_id_generator: mac
   discover_ip: false
   log_topic: null
+  max_payload_size: 4096
 
 mqtt_config:
   id: mqtt_settings
