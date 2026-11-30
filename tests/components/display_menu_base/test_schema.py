@@ -360,13 +360,17 @@ class BoardPage(unittest.TestCase):
                 self.assertNotRegex(buttons, rf"\b{name}\b")
         self.assertIn("id(board_page_show)->execute()", buttons)
 
-    def test_the_status_page_provides_both_scripts(self):
-        scripts = {
-            script["id"]: script
-            for script in yaml_util.load_yaml(DISPLAY / "status-page.yaml")["script"]
-        }
-        self.assertNotIn("parameters", scripts["board_page_show"])
-        self.assertEqual(scripts["board_page_key"]["parameters"], {"button": "string"})
+    def test_each_board_page_provides_both_scripts(self):
+        for name in ("status-page.yaml", "meter-page.yaml"):
+            scripts = {
+                script["id"]: script
+                for script in yaml_util.load_yaml(DISPLAY / name)["script"]
+            }
+            with self.subTest(page=name):
+                self.assertNotIn("parameters", scripts["board_page_show"])
+                self.assertEqual(
+                    scripts["board_page_key"]["parameters"], {"button": "string"}
+                )
 
     def test_every_key_the_buttons_pass_is_one_the_status_page_handles(self):
         buttons = (DISPLAY / "buttons.yaml").read_text()

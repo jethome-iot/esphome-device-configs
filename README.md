@@ -14,6 +14,7 @@ no recompile.
 | --- | --- |
 | **JXD-R6-E1ETH-LCD**, with a 128x64 OLED, a menu and front-panel buttons | `devices/JXD/jxd-r6-e1eth-lcd.yaml` |
 | **JXD-R6-E1ETH**, the same controller without the display | `devices/JXD/jxd-r6-e1eth.yaml` |
+| **JXD-PM380-E1ETH**, a three-phase power meter with a 128x64 OLED, see [Power meter](doc/METER.md) | `devices/JXD/jxd-pm380-e1eth.yaml` |
 
 ## Hardware
 
@@ -115,6 +116,7 @@ Using the device:
 - [Display](doc/DISPLAY.md): pages, menu and buttons
 - [Time](doc/TIME.md): timezone, NTP and setting the clock
 - [Modbus](doc/MODBUS.md): connecting a PLC or SCADA
+- [Power meter](doc/METER.md): the JXD-PM380-E1ETH and what it measures
 - [Entity Settings](doc/ENTITY_SETTINGS.md): what a relay and an input remember, and virtual inputs
 - [OneWire Temperature Sensors](doc/ONEWIRE_WORKFLOW.md): how DS18B20 sensors get their slots
 - [Runtime Automations](doc/AUTOMATIONS.md), [Thermostats](doc/CLIMATE.md), [Schedules](doc/SCHEDULES.md)
