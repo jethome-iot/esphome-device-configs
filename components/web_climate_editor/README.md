@@ -42,9 +42,10 @@ block and from nowhere else: with no `web_server:`, or no `auth:` in it, anythin
 the port can rewrite every thermostat and switch the relays they drive. The configs in this
 repository set them, and [`web_auth`](../web_auth/README.md) lets the device replace the pair.
 Every route is also behind [`web_origin_guard`](../web_origin_guard/README.md), which answers
-`403` to a request whose `Origin` is not the `Host` it was sent to, so a page on another site
-cannot use the credentials a browser has cached. Clients that send no `Origin`, `curl` among
-them, are unaffected.
+`403` to a request whose `Host` does not name the device or whose `Origin` is not that `Host`,
+so a page on another site cannot use the credentials a browser has cached. Clients that send no
+`Origin` and reach the device by its IP, its name or a name under it, `curl` among them, are
+unaffected.
 
 ## REST
 

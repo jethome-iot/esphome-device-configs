@@ -52,11 +52,11 @@ dashboard and `web_server`'s own page is not reachable; its REST routes, `/event
 `auth:` stay as they are, and the dashboard uses them for entity state and control and for the
 log. On a firmware with an `auth:` block the page and every route here are behind it, so the
 browser asks for the credentials before the page loads, and
-[`web_origin_guard`](../web_origin_guard/README.md) answers `403` to a request whose `Origin` is
-not the `Host` it was sent to, so those credentials cannot be steered here by a page on another
-site. The page still reaches the Automations
-and Files screens at the prefixes baked into it at build time (`/automation-editor`, `/files`),
-and shows them whether or not the firmware serves them.
+[`web_origin_guard`](../web_origin_guard/README.md) answers `403` to a request whose `Host` does
+not name the device or whose `Origin` is not that `Host`, so those credentials cannot be steered
+here by a page on another site. The page still reaches the Automations and Files screens at the
+prefixes baked into it at build time (`/automation-editor`, `/files`), and shows them whether or
+not the firmware serves them.
 
 ## Updating the page
 
