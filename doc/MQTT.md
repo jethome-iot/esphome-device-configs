@@ -35,10 +35,12 @@ curl --digest -u admin:admin -H 'Content-Type: application/json' \
   those first ([ENTITY_SETTINGS.md](ENTITY_SETTINGS.md)).
 - Turning Home Assistant discovery off applies at once (see below); turning it on waits for a
   reboot.
-- A wrong broker address or password is retried every 10 seconds. The status says why the
-  client is not connected when the device can tell: the broker name was not found, the broker
-  cannot be reached, the connection was lost, or the broker refused the protocol version, the
-  client ID, the service, or the username and password.
+- A broker that refuses the connection, or whose address fails at once, is tried again every 10
+  seconds; one that does not answer, about every 20 seconds; a broker name that is not found,
+  every 5 to 20 seconds. The status says why the client is not connected when the device can
+  tell: the broker name was not found, the broker cannot be reached, the connection was lost, or
+  the broker refused the protocol version, the client ID, the service, or the username and
+  password.
 - A firmware update keeps the settings, and so does a rollback, unless the newer firmware saved
   them in a form the older one cannot read: then MQTT stays off until they are saved again, and
   the Home Assistant entries the newer firmware announced stay on the broker.
