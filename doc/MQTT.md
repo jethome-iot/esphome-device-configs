@@ -183,10 +183,8 @@ one lose it.
 - After each connect the subscriptions go out four at a time, so the retained messages of all
   16 arrive within about two seconds; a topic with no retained message holds the ones after it
   back by a second.
-- The device takes in every message whole before a subscription reads it, and a very large one,
-  tens of kilobytes, can crash it. Pick topics that carry small messages; not
-  `zigbee2mqtt/bridge/…`, camera snapshots or `frigate/…`. See "Repeated crashes" for what the
-  device does when it happens.
+- A message over 4 KiB is dropped unread, and a subscription reads none over 2 KiB. Pick topics
+  that carry small messages; not `zigbee2mqtt/bridge/…`, camera snapshots or `frigate/…`.
 
 ## Security
 
