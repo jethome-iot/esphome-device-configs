@@ -70,6 +70,7 @@ TEST_F(ApplyTest, AStoredClientIdAndPrefixAreTakenLiterally) {
   EXPECT_EQ(this->client->get_topic_prefix(), "home/kitchen");
   EXPECT_EQ(this->client->birth_message().topic, "home/kitchen/status");
   EXPECT_EQ(this->client->last_will().topic, "home/kitchen/status");
+  EXPECT_EQ(this->client->shutdown_message().topic, "home/kitchen/status");
   // The entity topics follow, since they are built from the prefix.
   EXPECT_EQ(this->relay1->state_topic(), "home/kitchen/switch/relay_1/state");
 }
@@ -82,6 +83,8 @@ TEST_F(ApplyTest, AStoredPrefixAppliesWithMqttOff) {
   TestConfig &c = this->boot();
   EXPECT_EQ(this->client->get_topic_prefix(), "home/kitchen");
   EXPECT_EQ(this->client->birth_message().topic, "home/kitchen/status");
+  EXPECT_EQ(this->client->last_will().topic, "home/kitchen/status");
+  EXPECT_EQ(this->client->shutdown_message().topic, "home/kitchen/status");
   EXPECT_FALSE(c.running());
 }
 
