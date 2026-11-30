@@ -425,6 +425,20 @@ def toggle(bus: Modbus, index: int) -> int:
     return 0
 
 
+def tcp_target(text: str) -> tuple[str, int]:
+    """HOST, HOST:PORT, [IPV6] or [IPV6]:PORT; a bare IPv6 address takes port 502."""
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        if rest and not rest.startswith(":"):
+            raise ValueError(f"expected [address]:port, got {text!r}")
+        return host, int(rest[1:]) if rest else 502
+    if text.count(":") == 1:
+        host, _, port = text.partition(":")
+        return host, int(port)
+    # No colon, or more than one: an address without a port, IPv6 if colons.
+    return text, 502
+
+
 def auto_int(value: str) -> int:
     return int(value, 0)
 
@@ -433,7 +447,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="serial port for Modbus RTU")
     parser.add_argument(
-        "--tcp", metavar="HOST[:PORT]", help="Modbus TCP server instead (port 502)"
+        "--tcp",
+        metavar="HOST[:PORT]",
+        help="Modbus TCP server instead (port 502); an IPv6 address with a port as [ADDR]:PORT",
     )
     parser.add_argument("--baud", type=int, default=9600)
     parser.add_argument("--parity", choices=["N", "E", "O"], default="N")
@@ -469,11 +485,9 @@ def main() -> int:
         parser.error("give one of --port and --tcp")
     bus: Modbus
     if args.tcp is not None:
-        host, _, port = (
-            args.tcp.rpartition(":") if ":" in args.tcp else (args.tcp, "", "502")
-        )
         try:
-            bus = ModbusTCP(host, int(port), args.unit, args.timeout)
+            host, port = tcp_target(args.tcp)
+            bus = ModbusTCP(host, port, args.unit, args.timeout)
         except (OSError, ValueError) as err:
             print(f"cannot connect to {args.tcp}: {err}", file=sys.stderr)
             return 2
