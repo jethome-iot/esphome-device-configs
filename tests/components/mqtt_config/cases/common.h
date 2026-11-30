@@ -210,9 +210,8 @@ class MqttTest : public ::testing::Test {
     client->set_clean_session(true);
     client->set_discovery_info("homeassistant", mqtt::MQTT_MAC_ADDRESS_UNIQUE_ID_GENERATOR,
                                mqtt::MQTT_NONE_OBJECT_ID_GENERATOR, true, false);
-    // Literal here: this build has no MAC suffix to add, so the test hands over what a device's
-    // client would compute.
-    client->set_topic_prefix(NODE_PREFIX, NODE);
+    // What a device's codegen hands over with the MAC suffix on: the node name with it.
+    client->set_topic_prefix(NODE_PREFIX);
     client->set_birth_message(mqtt::MQTTMessage{std::string(NODE) + "/status", "online", 0, true});
     client->set_last_will(mqtt::MQTTMessage{std::string(NODE) + "/status", "offline", 0, true});
     client->set_shutdown_message(mqtt::MQTTMessage{std::string(NODE) + "/status", "offline", 0, true});

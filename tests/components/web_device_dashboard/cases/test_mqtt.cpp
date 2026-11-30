@@ -91,7 +91,7 @@ class MqttDashboard : public Dashboard {
     this->client->set_clean_session(true);
     this->client->set_discovery_info("homeassistant", mqtt::MQTT_MAC_ADDRESS_UNIQUE_ID_GENERATOR,
                                      mqtt::MQTT_NONE_OBJECT_ID_GENERATOR, true, false);
-    this->client->set_topic_prefix(NODE, NODE);
+    this->client->set_topic_prefix(NODE);
     this->client->set_birth_message(mqtt::MQTTMessage{std::string(NODE) + "/status", "online", 0, true});
     this->client->set_last_will(mqtt::MQTTMessage{std::string(NODE) + "/status", "offline", 0, true});
     this->client->disable_log_message();

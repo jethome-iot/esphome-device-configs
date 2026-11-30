@@ -21,7 +21,7 @@ void HoldAwareSwitch::setup() {
 
 void HoldAwareSwitch::dump_config() {
   ESP_LOGCONFIG(TAG, "MQTT Switch '%s', refusing what would move it while a thermostat holds it",
-                this->switch_->get_name().c_str());
+                LOG_STR_ARG(this->switch_->get_log_name()));
 }
 
 const char *HoldAwareSwitch::component_type() const { return "switch"; }
@@ -41,16 +41,17 @@ bool HoldAwareSwitch::publish_state(bool state) {
 void HoldAwareSwitch::handle_command(const std::string &payload) {
   const ParseOnOffState parsed = parse_on_off(payload.c_str());
   if (parsed == PARSE_NONE) {
-    ESP_LOGW(TAG, "'%s': Received unknown status payload: %s", this->switch_->get_name().c_str(), payload.c_str());
-    this->status_momentary_warning("state", 5000);
+    ESP_LOGW(TAG, "'%s': Received unknown status payload: %s", LOG_STR_ARG(this->switch_->get_log_name()),
+             payload.c_str());
+    this->status_momentary_warning(5000);
     return;
   }
   // The state it already has is taken, as a Modbus write of it is.
   const bool target = parsed == PARSE_TOGGLE ? !this->switch_->state : parsed == PARSE_ON;
   if (target != this->switch_->state) {
     if (const std::string holder = switch_hold::holder(this->switch_); !holder.empty()) {
-      ESP_LOGW(TAG, "'%s' is driven by thermostat '%s'; the MQTT command is refused", this->switch_->get_name().c_str(),
-               holder.c_str());
+      ESP_LOGW(TAG, "'%s' is driven by thermostat '%s'; the MQTT command is refused",
+               LOG_STR_ARG(this->switch_->get_log_name()), holder.c_str());
       // A client that assumed the change hears that it did not happen.
       this->publish_state(this->switch_->state);
       return;

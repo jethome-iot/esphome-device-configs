@@ -167,16 +167,8 @@ class MQTTClientComponent : public Component {
   bool is_discovery_ip_enabled() const { return this->discovery_info_.discover_ip; }
   const Availability &get_availability() { return this->availability_; }
 
-  // Upstream's rule: with the MAC suffix on, a prefix equal to the check value becomes the
-  // sanitized node name; anything else is taken literally.
-  void set_topic_prefix(const std::string &topic_prefix, const std::string &check_topic_prefix) {
-    if (App.is_name_add_mac_suffix_enabled() && topic_prefix == check_topic_prefix) {
-      char buf[ESPHOME_DEVICE_NAME_MAX_LEN + 1];
-      this->topic_prefix_ = str_sanitize_to(buf, App.get_name().c_str());
-    } else {
-      this->topic_prefix_ = topic_prefix;
-    }
-  }
+  // Upstream's: taken as it is; codegen passes the node name when the MAC suffix is on.
+  void set_topic_prefix(std::string topic_prefix) { this->topic_prefix_ = std::move(topic_prefix); }
   const std::string &get_topic_prefix() const { return this->topic_prefix_; }
 
   void set_log_message_template(MQTTMessage &&message) { this->log_message_ = std::move(message); }

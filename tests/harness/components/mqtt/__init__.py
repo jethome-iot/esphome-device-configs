@@ -28,7 +28,19 @@ for _name in dir(_up):
     if _name.startswith("MQTT") or _name == "mqtt_ns":
         globals()[_name] = getattr(_up, _name)
 
-CONFIG_SCHEMA = cv.All(_up.CONFIG_SCHEMA.validators[0], _up.validate_config)
+
+def _payload_size_as_on_esp32(config):
+    # Upstream defaults max_payload_size per platform, with none for host; the devices are ESP32.
+    config.setdefault(_up.CONF_MAX_PAYLOAD_SIZE, 32768)
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    _up.CONFIG_SCHEMA.validators[0],
+    _up.validate_config,
+    _up._validate_tls,  # also sets the port's default, by TLS
+    _payload_size_as_on_esp32,
+)
 
 to_code = _up.to_code
 register_mqtt_component = _up.register_mqtt_component
