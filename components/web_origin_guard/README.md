@@ -2,9 +2,9 @@
 
 Refuses cross-origin browser requests, and any request whose `Host` does not name the device, on
 the shared web server. There is no configuration block to write: `web_file_browser`,
-`web_automation_editor` and `web_device_dashboard` auto-load it. The name still has to be listed
-next to its user in `external_components`, or the build stops
-with `Component not found: web_origin_guard`:
+`web_automation_editor`, `web_climate_editor`, `web_schedule_editor` and `web_device_dashboard`
+auto-load it. The name still has to be listed next to its user in `external_components`, or the
+build stops with `Component not found: web_origin_guard`:
 
 ```yaml
 external_components:
@@ -56,11 +56,11 @@ guard applies the same rule to everything registered through it, our wrapped com
 included, so the wrapper repeats it, and only the catch-all covers what is registered without
 it (#348).
 
-**The wrapper.** Our three web components register a `WebOriginGuard` around themselves rather
-than registering themselves, so there is no way to reach their handlers that does not pass the
-check — including `handleBody` and `handleUpload`, which arrive before `handleRequest` and which
-a handler may stream straight to a file. A refused `POST /files/write` opens no file and writes
-no bytes.
+**The wrapper.** The five components that auto-load it register a `WebOriginGuard` around
+themselves rather than registering themselves, so there is no way to reach their handlers that
+does not pass the check — including `handleBody` and `handleUpload`, which arrive before
+`handleRequest` and which a handler may stream straight to a file. A refused `POST /files/write`
+opens no file and writes no bytes.
 
 **The catch-all.** `CrossOriginRefuser` is a component with no YAML of its own, registered ahead
 of every handler on the server, whose `canHandle` is exactly "this request is refused": its

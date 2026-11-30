@@ -442,7 +442,7 @@ TEST_F(Refuser, AsksForRawBodiesSoAClaimedOneIsNotParsedAsForm) {
 
 TEST_F(Refuser, SetsUpAheadOfEveryHandlerItStandsInFrontOf) {
   // It only covers what it is registered before, and the server asks its handlers in
-  // registration order, which is setup order. web_server and our three are WIFI - 1.0 and
+  // registration order, which is setup order. web_server and our five are WIFI - 1.0 and
   // WIFI - 0.5; the web_server OTA platform, which serves /update, is AFTER_WIFI.
   EXPECT_GT(this->refuser.get_setup_priority(), setup_priority::WIFI - 0.5f);
   EXPECT_GT(this->refuser.get_setup_priority(), setup_priority::AFTER_WIFI);
