@@ -27,7 +27,8 @@ namespace esphome::web_origin_guard {
 /// (IPv4, or IPv6 in brackets), the name, `<name>.local` or any `<name>.<domain>`, each with or
 /// without a port, case aside. DNS rebinding needs a name the attacker controls, which no
 /// literal is and no name starting with this device's is unless the attacker knows it.
-/// Upstream's web_server checks no Host at all; keep this through an ESPHome bump (#107).
+/// Upstream matches Origin against Host but never checks that Host names the device; keep this
+/// through an ESPHome bump (#107).
 bool host_names_device(std::string_view host, std::string_view name);
 
 /// Whether the captive portal runs: it answers every host then, since a phone looks for it by
@@ -183,9 +184,9 @@ class WebOriginGuard : public AsyncWebHandler {
 
 // Claims a request only in order to refuse it: an allowed request is not claimed and falls
 // through to the handler that would have served it. Registered ahead of every other handler, so
-// its Host check covers every one of them, upstream's add_handler() guard checking Origin alone,
-// and its Origin check covers what neither our wrapper nor that guard reaches: whatever is
-// registered with add_handler_without_auth(), the captive portal among it.
+// its Host check covers every one of them, upstream's add_handler() guard taking any Host its
+// Origin matches, and its Origin check covers what neither our wrapper nor that guard reaches:
+// whatever is registered with add_handler_without_auth(), the captive portal among it.
 class CrossOriginRefuser : public AsyncWebHandler, public Component {
  public:
   explicit CrossOriginRefuser(web_server_base::WebServerBase *base) : base_(base) {}

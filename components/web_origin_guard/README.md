@@ -66,8 +66,8 @@ of every handler on the server, whose `canHandle` is exactly "this request is re
 `Host` does not name the device, or it is cross-origin. It claims a request only in order to
 refuse it, so an allowed request falls through to whatever would have served it. Its `Host`
 check covers every handler, `web_server`'s REST routes, `/events` and its OTA handler at
-`/update` among them, since upstream's guard reads `Origin` alone. Its `Origin` check covers
-what nothing else does: whatever is registered with `add_handler_without_auth()`, the captive
+`/update` among them, since upstream's guard takes any `Host` the `Origin` matches. Its `Origin`
+check covers what nothing else does: whatever is registered with `add_handler_without_auth()`, the captive
 portal among it; before 2026.11 that also took in `web_server`'s routes. It is
 registered without authentication on purpose — a request from another site should be refused
 outright, not answered with a challenge that makes the browser ask the person for credentials.
@@ -78,7 +78,8 @@ Since ESPHome 2026.11 `web_server_base` applies the same rule to every handler r
 `add_handler()`; this component still covers what is registered without it, the captive portal
 among it (#348).
 
-- **`Host` is checked.** Upstream's check reads `Origin` alone, so a rebound page passes it;
+- **`Host` is checked.** Upstream's check compares `Origin` with `Host` and never asks whether
+  `Host` names the device, so a rebound page, whose `Origin` is its own `Host`, passes it;
   `host_names_device()` runs in front of it.
 - **`allowed_origins` is not consulted.** Upstream's rule also accepts any origin listed in the
   `web_server:` `allowed_origins:` option, and a build that allows any origin skips it. This
