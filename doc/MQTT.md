@@ -61,7 +61,8 @@ are not on MQTT yet ([#146](https://github.com/jethome-iot/esphome-device-config
 
 The temperature probes (`Temp N`) publish like any other sensor. There is no log topic and no
 `esphome/discover`. The client connects with a clean session, so the broker keeps no
-subscriptions of this device between connections.
+subscriptions of this device between connections. A message over 4 KiB on a topic the device
+subscribes to is dropped unread, and the log says so.
 
 ## Kept off MQTT
 
@@ -111,6 +112,5 @@ Assistant ignores them.
 
 ## Repeated crashes
 
-If the device crashes three times in a row while MQTT is connected, for example on a message too
-large for it, MQTT is held back: the status says so, and **Reboot now** tries again. A connection
-that lasts a minute resets the count.
+If the device crashes three times in a row while MQTT is connected, MQTT is held back: the status
+says so, and **Reboot now** tries again. A connection that lasts a minute resets the count.

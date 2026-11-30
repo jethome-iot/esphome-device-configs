@@ -510,6 +510,9 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
     task of its own through a queue of 29, so a broker that stops reading blocks that task, not
     the loop. A publish that finds the queue full is dropped; a component's resend, discovery
     included, comes back on the next loop pass, a state change in between does not.
+  - final_validate caps `max_payload_size` at 8192: the client buffers an inbound message whole
+    before it matches the topic, and from 2026.11 drops a larger one unread. Before that, a
+    message of 48 KiB aborted the device.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic prefix rule,
   topic matching, discovery info and resend pass. A signature drift shows in the ESP32 builds; a
