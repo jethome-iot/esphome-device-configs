@@ -1,11 +1,12 @@
 """The component's YAML schema: a GPIO output and its blink and pulse times, the signals it
 shows on its own, and the actions that drive it."""
 
+import re
 import unittest
 from pathlib import Path
 
 import esphome.config_validation as cv
-from esphome import automation, loader
+from esphome import automation, loader, yaml_util
 from esphome.config import path_context
 from esphome.const import (
     KEY_CORE,
@@ -528,6 +529,18 @@ class Actions(unittest.TestCase):
 
 
 FEATURES = Path(__file__).resolve().parents[3] / "devices/JXD/packages/features"
+# The packages that own a reason, and the flags they set it in.
+OWNERS = {
+    "temperature.yaml": ("sensor_fault_bits", "reboot_reason_bits"),
+    "climates.yaml": ("sensor_fault_bits",),
+}
+
+
+def owner_lambda(name):
+    """The on_loop lambda through which a package sets its bits."""
+    doc = yaml_util.load_yaml(FEATURES / name)
+    (entry,) = doc["esphome"]["on_loop"]
+    return str(entry["lambda"])
 
 
 class OurStatusFeatures(unittest.TestCase):
@@ -535,28 +548,28 @@ class OurStatusFeatures(unittest.TestCase):
     through the CPU package's flag bits, never by those features' ids: ESPHome refuses a lambda
     naming an id the config lacks, even inside an #ifdef."""
 
-    def test_they_name_no_id_of_the_temperature_or_thermostat_packages(self):
-        for name in ("status-led.yaml", "reboot-required.yaml"):
-            text = (FEATURES / name).read_text()
-            for feature_id in ("temps", "climates"):
-                with self.subTest(package=name, id=feature_id):
-                    self.assertNotRegex(text, rf"\bid\({feature_id}\)")
-
-    def test_each_owner_sets_its_own_bit(self):
-        bits = {
-            "temperature.yaml": (
-                "1u << 0",
-                ["sensor_fault_bits", "reboot_reason_bits"],
-            ),
-            "climates.yaml": ("1u << 1", ["sensor_fault_bits"]),
-        }
-        for name, (bit, flags) in bits.items():
+    def test_the_readers_read_the_flags_and_no_feature_id(self):
+        for name, flag in (
+            ("status-led.yaml", "sensor_fault_bits"),
+            ("reboot-required.yaml", "reboot_reason_bits"),
+        ):
             text = (FEATURES / name).read_text()
             with self.subTest(package=name):
-                self.assertIn(f"const uint32_t bit = {bit};", text)
-                for flag in flags:
-                    self.assertIn(f"id({flag}) |= bit;", text)
-                    self.assertIn(f"id({flag}) &= ~bit;", text)
+                self.assertIn(f"id({flag}) != 0", text)
+                for feature_id in ("temps", "climates"):
+                    self.assertNotRegex(text, rf"\bid\({feature_id}\)")
+
+    def test_each_owner_sets_and_clears_a_bit_of_its_own(self):
+        taken = {}
+        for name, flags in OWNERS.items():
+            code = owner_lambda(name)
+            (shift,) = re.findall(r"const uint32_t bit = 1u << (\d+);", code)
+            for flag in flags:
+                with self.subTest(package=name, flag=flag):
+                    self.assertIn(f"id({flag}) |= bit;", code)
+                    self.assertIn(f"id({flag}) &= ~bit;", code)
+                    other = taken.setdefault((flag, shift), name)
+                    self.assertEqual(other, name, f"bit {shift} of {flag} taken twice")
 
 
 if __name__ == "__main__":
