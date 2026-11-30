@@ -109,7 +109,8 @@ restore flow. The ESPHome native API and OTA do not go through this server at al
 
 `tests/components/web_origin_guard/` drives both halves over the harness's `web_server_base`
 stand-in: which hosts name the device and which are refused, with and without an `Origin`, that
-the captive portal lifts the `Host` step for a `GET` and only that, which origins pass, which are refused, that a refused request reaches the wrapped
-handler on none of `handleRequest`, `handleBody` and `handleUpload`, and that the catch-all
-refuses a request bound for a handler it knows nothing about while leaving an allowed one
-unclaimed. `test_schema.py` covers the configuration.
+the captive portal lifts the `Host` step for a `GET` and only that, which origins pass, which
+are refused, that a refused request reaches the wrapped handler on none of `handleRequest`,
+`handleBody` and `handleUpload`, and that the catch-all refuses a request bound for a handler it
+knows nothing about while leaving an allowed one unclaimed. `test_schema.py` covers the
+configuration.
