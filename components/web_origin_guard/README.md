@@ -1,8 +1,9 @@
 # web_origin_guard
 
-Refuses cross-origin browser requests on the shared web server. There is no configuration block
-to write: `web_file_browser`, `web_automation_editor` and `web_device_dashboard` auto-load it.
-The name still has to be listed next to its user in `external_components`, or the build stops
+Refuses cross-origin browser requests, and any request whose `Host` does not name the device, on
+the shared web server. There is no configuration block to write: `web_file_browser`,
+`web_automation_editor` and `web_device_dashboard` auto-load it. The name still has to be listed
+next to its user in `external_components`, or the build stops
 with `Component not found: web_origin_guard`:
 
 ```yaml
