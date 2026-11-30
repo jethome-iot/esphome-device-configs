@@ -136,18 +136,8 @@ class TestSubscriptions : public MqttSubscriptions {
   // Memory running out while the file is built.
   bool fail_serialize{false};
 
-  void forget_schedule() {
-    this->cancel_interval("mqtt-subs-check");
-    this->cancel_timeout("mqtt-subs-wave");
-  }
+  void forget_schedule() { this->cancel_interval("mqtt-subs-check"); }
   void set_check_interval(uint32_t ms) { this->check_interval_ms_ = ms; }
-  void set_wave_timeout(uint32_t ms) { this->wave_timeout_ms_ = ms; }
-  // Every wave out now, as if each had had its answers. Connected only: otherwise none goes.
-  void subscribe_all() {
-    while (this->config_->client()->is_connected() && this->next_topic_ < this->topics_.size())
-      this->send_wave_();
-    this->cancel_timeout("mqtt-subs-wave");
-  }
   EntityBase *entity(size_t slot) const { return this->running_[slot].entity; }
   sensor::Sensor *sensor(size_t slot) const { return static_cast<sensor::Sensor *>(this->entity(slot)); }
   binary_sensor::BinarySensor *binary(size_t slot) const {
@@ -300,7 +290,7 @@ class SlotsTest : public ::testing::Test {
   // Connected, with every subscription out.
   void online() {
     this->client->connect_for_test();
-    this->subs->subscribe_all();
+    this->client->settle_subscriptions_for_test();
   }
 
   // The file as a save writes it.
