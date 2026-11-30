@@ -53,7 +53,9 @@ Shared code and tooling stay at the repository root:
   CPU board's EEPROM `eeprom_cpu`; `display/menu-serial.yaml` reads it for the Serial row and
   `features/web-device-dashboard.yaml` for `/api/device/info`.
 - `display1` and `main_page` come from `display/display.yaml`; the other pages attach with
-  `id: !extend display1`. `display_menu` (`display/menu.yaml`) exposes `info_submenu` and
+  `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
+  through two scripts the board's display package defines: `board_page_show` and
+  `board_page_key(key)`. For the R6, `display/status-page.yaml` defines both. `display_menu` (`display/menu.yaml`) exposes `info_submenu` and
   `menu_settings_id` as extension points that `menu-items-network.yaml`, `menu-serial.yaml`,
   `menu-timezone.yaml` and `menu-firmware.yaml` fill via `!extend` (`firmware_rollback_id`, the
   instance the Rollback row reads, is local to `menu-firmware.yaml`); their rows follow the device config's
@@ -80,14 +82,14 @@ Shared code and tooling stay at the repository root:
   `set_setpoint`, `apply_preset` and `set_enabled` from them.
 - `climates` is also the firmware's `switch_hold` holder: `switch_hold::holder(id(relay_N))`
   names the running thermostat that drives a relay, `""` when none does. Everything that moves
-  a relay on its own asks it first — the status page's CENTER (`display/buttons.yaml`), the
+  a relay on its own asks it first — the status page's CENTER (`display/status-page.yaml`), the
   menu's State and Inverted rows (`display/menu.yaml`), the Modbus coils, `automations`,
   `bindings`, `schedules` and the `switch_settings` Inverted field — and `bindings` and
   `schedules` hear from it when a relay is freed. Home Assistant and the web server's REST do
   not ask; the thermostat puts the relay back. The list of writers and what each gets is in
   [CLIMATE.md](CLIMATE.md#a-running-thermostats-relays); a new writer of a relay asks too.
   `features/climates.yaml`, `automations.yaml`, `entity-settings.yaml` and `schedules.yaml` load
-  `switch_hold`; `display/buttons.yaml` and `features/modbus-server.yaml` call `switch_hold::`
+  `switch_hold`; `display/status-page.yaml` and `features/modbus-server.yaml` call `switch_hold::`
   without loading it, so they count on one of those being in the same firmware, as
   `display/menu.yaml` counts on all four.
 - `schedules_engine` (`features/schedules.yaml`) is the `schedules` component: the weekly
