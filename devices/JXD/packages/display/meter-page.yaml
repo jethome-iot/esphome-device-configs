@@ -17,8 +17,14 @@ display:
     pages:
       - id: meter_page
         lambda: |-
+          // Columns sized for the widest readings at 100 A a phase (f6x12, 6 px a glyph): "250V"
+          // from x 16, "100.0A" from x 44 to 80, "-23.0kW" right-aligned from x 85.
           auto value = [](float v, const char *fmt) {
             return std::isnan(v) ? std::string("--") : str_sprintf(fmt, v);
+          };
+          auto amps = [&](float v) { return value(v, std::fabs(v) < 10.0f ? "%.2fA" : "%.1fA"); };
+          auto power = [&](float v) {
+            return std::fabs(v) < 1000.0f ? value(v, "%.0fW") : value(v / 1000.0f, "%.1fkW");
           };
           const char *names[3] = {"L1", "L2", "L3"};
           sensor::Sensor *u[3] = {id(voltage_l1), id(voltage_l2), id(voltage_l3)};
@@ -29,7 +35,7 @@ display:
             const int y = n * row;
             it.printf(0, y, id(f6x12), "%s", names[n]);
             it.printf(16, y, id(f6x12), "%s", value(u[n]->state, "%.0fV").c_str());
-            it.printf(52, y, id(f6x12), "%s", value(i[n]->state, "%.2fA").c_str());
-            it.printf(127, y, id(f6x12), TextAlign::TOP_RIGHT, "%s", value(p[n]->state, "%.0fW").c_str());
+            it.printf(44, y, id(f6x12), "%s", amps(i[n]->state).c_str());
+            it.printf(127, y, id(f6x12), TextAlign::TOP_RIGHT, "%s", power(p[n]->state).c_str());
           }
           it.printf(0, 3 * row + 4, id(f6x12), "%s", value(id(line_frequency).state, "%.2f Hz").c_str());
