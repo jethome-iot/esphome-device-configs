@@ -527,5 +527,37 @@ class Actions(unittest.TestCase):
             action("set_state", "red_led")
 
 
+FEATURES = Path(__file__).resolve().parents[3] / "devices/JXD/packages/features"
+
+
+class OurStatusFeatures(unittest.TestCase):
+    """The status LED and reboot_required read the reasons of features a device may leave out
+    through the CPU package's flag bits, never by those features' ids: ESPHome refuses a lambda
+    naming an id the config lacks, even inside an #ifdef."""
+
+    def test_they_name_no_id_of_the_temperature_or_thermostat_packages(self):
+        for name in ("status-led.yaml", "reboot-required.yaml"):
+            text = (FEATURES / name).read_text()
+            for feature_id in ("temps", "climates"):
+                with self.subTest(package=name, id=feature_id):
+                    self.assertNotRegex(text, rf"\bid\({feature_id}\)")
+
+    def test_each_owner_sets_its_own_bit(self):
+        bits = {
+            "temperature.yaml": (
+                "1u << 0",
+                ["sensor_fault_bits", "reboot_reason_bits"],
+            ),
+            "climates.yaml": ("1u << 1", ["sensor_fault_bits"]),
+        }
+        for name, (bit, flags) in bits.items():
+            text = (FEATURES / name).read_text()
+            with self.subTest(package=name):
+                self.assertIn(f"const uint32_t bit = {bit};", text)
+                for flag in flags:
+                    self.assertIn(f"id({flag}) |= bit;", text)
+                    self.assertIn(f"id({flag}) &= ~bit;", text)
+
+
 if __name__ == "__main__":
     unittest.main()

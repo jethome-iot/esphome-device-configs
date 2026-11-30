@@ -148,11 +148,18 @@ Shared code and tooling stay at the repository root:
   Factory reset runs; the same file runs it when `fn_button` (`boards/jxd-cpu-e1eth.yaml`) is
   held for 10 s, after the 5 s of `fn_factory_reset`.
 - `red_led` (`boards/jxd-cpu-e1eth.yaml`) is the `status_indicator` on the CPU board's LED;
-  `features/status-led.yaml` adds its signals, which read `fn_factory_reset`, `wifi_id`, `temps`,
-  `pcb_temp`, `climates` and `reboot_required`.
-- `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a saved change
-  that waits for a reboot; a feature with such a change adds its term to that lambda and its
-  name to `reboot_reasons` in `web_device_dashboard`'s `/api/device/status`.
+  `features/status-led.yaml` adds its signals, which read `fn_factory_reset`, `wifi_id`,
+  `pcb_temp`, `sensor_fault_bits` and `reboot_required`.
+- `sensor_fault_bits` and `reboot_reason_bits` (`boards/jxd-cpu-e1eth.yaml`) are `globals` that
+  carry the reasons of features a device may leave out: each owning package sets and clears its
+  own bit from `esphome: on_loop` (`features/temperature.yaml` bit 0 of both,
+  `features/climates.yaml` bit 1 of `sensor_fault_bits`), so the status LED and
+  `reboot_required` name none of those features. A new reason takes the next free bit, listed in
+  the CPU package.
+- `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a
+  saved change that waits for a reboot: on while `reboot_reason_bits` has a bit set. A feature
+  with such a change sets its bit and adds its name to `reboot_reasons` in
+  `web_device_dashboard`'s `/api/device/status`.
 - `web_device_dashboard` (`features/web-device-dashboard.yaml`) is the page at `/`, registered
   ahead of `web_server`'s own. Entity state and control go through `web_server`'s REST and
   `/events`, the Files screen through `web_file_browser` at `/files`, the Automations screen
