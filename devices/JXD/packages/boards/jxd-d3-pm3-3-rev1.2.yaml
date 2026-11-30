@@ -166,12 +166,20 @@ text_sensor:
       entity_category: diagnostic
       web_server: {sorting_group_id: group_meter, sorting_weight: 44}
 
+globals:
+  # When the chip last answered, by millis(); the meter page blanks once it is old.
+  - id: meter_ok_ms
+    type: uint32_t
+    initial_value: '0'
+
 esphome:
   on_loop:
     # The meter's bit in the CPU package's sensor flags: the chip stopped answering.
     - lambda: |-
         const uint32_t bit = 1u << 2;
-        if (id(atm90e32_meter)->status_has_warning() || id(atm90e32_meter)->status_has_error())
+        if (id(atm90e32_meter)->status_has_warning() || id(atm90e32_meter)->status_has_error()) {
           id(sensor_fault_bits) |= bit;
-        else
+        } else {
           id(sensor_fault_bits) &= ~bit;
+          id(meter_ok_ms) = millis();
+        }

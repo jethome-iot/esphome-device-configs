@@ -60,7 +60,7 @@ Shared code and tooling stay at the repository root:
   through two scripts the board's display package defines: `board_page_show` and
   `board_page_key(button)`. For the R6, `display/status-page.yaml` defines both; for the PM380,
   `display/meter-page.yaml`, which reads the meter's `voltage_l1..3`, `current_l1..3`,
-  `power_l1..3`, `line_frequency` and `atm90e32_meter` (`boards/jxd-d3-pm3-3-rev1.2.yaml`).
+  `power_l1..3`, `line_frequency` and `meter_ok_ms` (`boards/jxd-d3-pm3-3-rev1.2.yaml`).
 - `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
   has. The root rows of the relay board and its features come from their own packages, each with
   its boot lambda: `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures,
