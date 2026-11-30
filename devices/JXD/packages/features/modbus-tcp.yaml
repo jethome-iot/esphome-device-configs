@@ -6,6 +6,12 @@ external_components:
   - source: ${components}
     components: [modbus_tcp]
 
+web_server:
+  sorting_groups:
+    - id: group_modbus_tcp
+      name: "Modbus TCP"
+      sorting_weight: 45
+
 modbus_tcp:
   id: modbus_tcp_server
   modbus_server_id: modbus_server1
