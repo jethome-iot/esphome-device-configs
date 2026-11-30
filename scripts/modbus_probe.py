@@ -298,7 +298,9 @@ class ModbusTCP(Modbus):
             transaction = int.from_bytes(head[0:2], "big")
             protocol = int.from_bytes(head[2:4], "big")
             length = int.from_bytes(head[4:6], "big")
-            if protocol != 0 or length < 3:
+            # Unit id + PDU: at least function and one byte, at most a 253-byte PDU. A longer
+            # length is no Modbus reply, and waiting for its bytes would only end in a timeout.
+            if protocol != 0 or not 3 <= length <= 254:
                 raise ModbusError(f"malformed MBAP header {head.hex(' ')}")
             body = self._read(length - 1, "response PDU")
             self.out_of_step = False
