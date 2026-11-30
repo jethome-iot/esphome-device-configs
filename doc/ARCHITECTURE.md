@@ -545,8 +545,9 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   On/Off slot is a level on its first value because of `set_trigger_on_initial_state(false)`:
   `StatefulEntityBase` skips the plain callbacks on a first state, also the first after
   `invalidate_state()`, and always calls the full-state ones. It relies on the client calling
-  subscription callbacks on the loop task with the whole payload; the client reserves the
-  announced length first, which is the abort the crash guard's suspension stage answers.
+  subscription callbacks on the loop task with the whole payload; the client buffers it whole
+  first, up to `max_payload_size`, and the crash guard's suspension stage answers a crash in
+  that path.
   - The client sends its whole subscription list at once on every connect, and the ESP32
     backend queues inbound events in a pool of 31 that the loop drains one per pass: 16 retained
     values on top of the command topics overflowed it. So the slots' topics enter the list only
@@ -554,12 +555,15 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
     or none has come for a second, and leave it on every disconnect.
   - Leaving means erasing our entries from the client's protected list, reached through an
     explicit template instantiation (which may name a protected member; the class is `final`)
-    and told apart by their callback's type. The client's `unsubscribe()` would ask the broker,
-    an error while disconnected, and drop a command topic of the same name too.
+    and told apart by their topic source's builder, a function of ours. They hold nothing the
+    client frees on its own removal: the topic source points at our topic string, and the
+    callback is one pointer, which the client stores inline rather than boxed. The client's
+    `unsubscribe()` would ask the broker, an error while disconnected, and drop a command topic
+    of the same name too.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic matching,
-  discovery info, resend pass and when a subscription goes out. A signature drift shows in the
-  ESP32 builds; a behaviour drift only by re-reading upstream's `mqtt_client.cpp`,
-  `mqtt_topic_match.h` and `mqtt_component.cpp`.
+  discovery info, resend pass, how it keeps a subscription and when one goes out. A signature
+  drift shows in the ESP32 builds; a behaviour drift only by re-reading upstream's
+  `mqtt_client.cpp`, `mqtt_topic_match.h` and `mqtt_component.cpp`.
 
 Re-check each of these on every ESPHome bump.

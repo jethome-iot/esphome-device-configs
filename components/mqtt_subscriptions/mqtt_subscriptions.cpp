@@ -226,8 +226,10 @@ std::string MqttSubscriptions::name_conflict_(size_t index, const SlotConfig &sl
       taken = entity_with_id(App.get_text_sensors(), id, skip);
       break;
   }
-  if (taken != nullptr)
-    return "'name' gives the same id as the entity '" + taken->get_name().str() + "'";
+  if (taken != nullptr) {
+    char name[ENTITY_NAME_BUF_SIZE];
+    return "'name' gives the same id as the entity '" + taken->get_name_to(name).str() + "'";
+  }
 
   // Probes are created after this setup and only for a bound slot, so none may exist yet.
   if (slot.kind == SlotKind::SENSOR) {
@@ -305,6 +307,13 @@ template<SubscriptionList mqtt::MQTTClientComponent::*List> struct ClientList {
 };
 template struct ClientList<&mqtt::MQTTClientComponent::subscriptions_>;
 SubscriptionList &client_list(mqtt::MQTTClientComponent &client);
+
+// Our entries' topic source: the topic is ours, kept for the boot, and this builder's address
+// tells our entries apart. Nothing in them is the client's to free: the topic is not copied and
+// the callback is stored inline.
+StringRef slot_topic(const void *context, std::span<char, mqtt::MQTT_DEFAULT_TOPIC_MAX_LEN> /*buf*/) {
+  return StringRef(*static_cast<const std::string *>(context));
+}
 }  // namespace
 
 static const char *const WAVE = "mqtt-subs-wave";
@@ -323,10 +332,9 @@ void MqttSubscriptions::on_disconnect_() {
 
 void MqttSubscriptions::drop_from_client_() {
   SubscriptionList &list = client_list(*this->config_->client());
-  list.erase(
-      std::remove_if(list.begin(), list.end(),
-                     [](const mqtt::MQTTSubscription &sub) { return sub.callback.target<Delivery>() != nullptr; }),
-      list.end());
+  list.erase(std::remove_if(list.begin(), list.end(),
+                            [](const mqtt::MQTTSubscription &sub) { return sub.topic.builder == slot_topic; }),
+             list.end());
   this->wave_begin_ = this->next_topic_ = 0;
 }
 
@@ -344,7 +352,9 @@ void MqttSubscriptions::send_wave_() {
   this->next_topic_ = std::min(this->wave_begin_ + SUBSCRIBE_WAVE, this->topics_.size());
   for (size_t i = this->wave_begin_; i < this->next_topic_; i++) {
     this->answered_[i] = false;
-    client->subscribe(this->topics_[i], Delivery{this}, 0);
+    static_assert(mqtt::mqtt_subscription_callback_t::fits_inline<Delivery>(),
+                  "a boxed callback would be the client's to free");
+    client->subscribe(mqtt::MQTTTopicSource{slot_topic, &this->topics_[i]}, Delivery{this}, 0);
   }
   if (this->next_topic_ < this->topics_.size())
     this->set_timeout(WAVE, this->wave_timeout_ms_, [this]() { this->send_wave_(); });

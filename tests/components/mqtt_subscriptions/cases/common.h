@@ -338,7 +338,7 @@ class SlotsTest : public ::testing::Test {
   size_t subscriptions_to(const std::string &topic) const {
     const auto &subs = this->client->subscriptions();
     return std::count_if(subs.begin(), subs.end(),
-                         [&topic](const mqtt::MQTTSubscription &s) { return s.topic == topic; });
+                         [&topic](const mqtt::MQTTSubscription &s) { return mqtt::topic_of(s) == topic; });
   }
 
   Board board;

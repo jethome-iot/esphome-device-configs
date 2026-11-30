@@ -112,8 +112,8 @@ class MQTTComponent : public Component {
   bool publish(const std::string &topic, const char *payload) {
     return global_mqtt_client->publish(topic, payload, std::strlen(payload), this->qos_, this->retain_);
   }
-  void subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos = 0) {
-    global_mqtt_client->subscribe(topic, std::move(callback), qos);
+  template<typename T, typename F> void subscribe(T &&topic, F &&callback, uint8_t qos = 0) {
+    global_mqtt_client->subscribe(std::forward<T>(topic), std::forward<F>(callback), qos);
   }
 
   bool is_internal() const { return this->is_internal_; }
@@ -329,7 +329,7 @@ class MQTTSensorComponent final : public MQTTEntityComponent<sensor::Sensor> {
 inline void MQTTClientComponent::take_connection_for_test() {
   this->connected_ = true;
   for (const MQTTSubscription &subscription : this->subscriptions_)
-    this->sent_subscribes.push_back(subscription.topic);
+    this->sent_subscribes.push_back(topic_of(subscription));
   for (MQTTComponent *child : this->children_)
     child->schedule_resend_state();
 }
