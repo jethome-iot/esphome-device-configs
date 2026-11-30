@@ -357,7 +357,7 @@ class BoardPage(unittest.TestCase):
             for script in yaml_util.load_yaml(DISPLAY / "status-page.yaml")["script"]
         }
         self.assertIn("board_page_show", scripts)
-        self.assertEqual(scripts["board_page_key"]["parameters"], {"key": "string"})
+        self.assertEqual(scripts["board_page_key"]["parameters"], {"button": "string"})
 
 
 if __name__ == "__main__":

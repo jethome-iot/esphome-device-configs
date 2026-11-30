@@ -58,7 +58,7 @@ Shared code and tooling stay at the repository root:
   `display_model` substitution (`SH1106_128X64` unless the device sets another); the other pages
   attach with `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
   through two scripts the board's display package defines: `board_page_show` and
-  `board_page_key(key)`. For the R6, `display/status-page.yaml` defines both.
+  `board_page_key(button)`. For the R6, `display/status-page.yaml` defines both.
 - `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
   has. The root rows of the relay board and its features come from their own packages, each with
   its boot lambda: `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures,
