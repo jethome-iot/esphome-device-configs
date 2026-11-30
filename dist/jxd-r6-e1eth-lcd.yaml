@@ -2276,37 +2276,14 @@ graphical_display_menu:
       - component.update: display1
   items:
     - type: menu
-      text: Relays
-      id: relays_menu
-    - type: menu
-      text: Inputs
-      id: inputs_menu
-    - type: menu
-      text: Temperatures
-      id: temperatures_menu
-      items:
-        - type: label
-          text: !lambda |-
-            auto *s = id(pcb_temp);
-            if (std::isnan(s->state))
-              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
-            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
-    - type: menu
-      text: Automations
-      id: automations_menu
-    - type: menu
-      text: Thermostats
-      id: thermostats_menu
-    - type: menu
-      text: Schedules
-      id: schedules_menu
-    - type: menu
       text: Info
       id: info_submenu
+      weight: 100
       items: null
     - type: menu
       text: Settings
       id: menu_settings_id
+      weight: 110
       items:
         - type: select
           text: Display off
@@ -2316,39 +2293,8 @@ graphical_display_menu:
           switch: esphome_ota_allowed
           weight: 10
         - type: menu
-          text: Modbus
-          weight: 10
-          items:
-            - type: number
-              text: Address
-              number: modbus_address
-              format: '%.0f'
-            - type: select
-              text: Baud rate
-              select: modbus_baud_rate
-            - type: select
-              text: Parity
-              select: modbus_parity
-            - type: select
-              text: Stop bits
-              select: modbus_stop_bits
-        - type: menu
-          text: Temp sensors
-          weight: 20
-          items:
-            - type: label
-              text: Forget all?
-            - type: command
-              text: Confirm
-              id: forget_temps_yes
-              on_value:
-                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
-                - script.execute:
-                    id: forget_temperatures
-                    slot: -1
-        - type: menu
           text: Forget HA
-          weight: 20
+          weight: 21
           on_leave:
             - lambda: id(forget_ha_yes)->set_text("Confirm");
           items:
@@ -2431,7 +2377,7 @@ graphical_display_menu:
           select: network_mode
         - type: menu
           text: Reset WiFi creds
-          weight: 20
+          weight: 22
           items:
             - type: label
               text: Reset?
@@ -2467,6 +2413,72 @@ graphical_display_menu:
             const panel_text::HasGlyph has = [font](uint32_t code_point) { return font->find_glyph(code_point) != nullptr; };
             const std::string zone = panel_text::panel_safe(id(device_timezone).zone_label(), 4 * ROW, has);
             return " " + panel_text::panel_fit(zone, ROW - 1);
+    - type: menu
+      text: Relays
+      id: relays_menu
+      weight: 10
+    - type: menu
+      text: Inputs
+      id: inputs_menu
+      weight: 20
+    - type: menu
+      text: Temperatures
+      id: temperatures_menu
+      weight: 30
+      items:
+        - type: label
+          text: !lambda |-
+            auto *s = id(pcb_temp);
+            if (std::isnan(s->state))
+              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
+            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Temp sensors
+          weight: 20
+          items:
+            - type: label
+              text: Forget all?
+            - type: command
+              text: Confirm
+              id: forget_temps_yes
+              on_value:
+                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
+                - script.execute:
+                    id: forget_temperatures
+                    slot: -1
+    - type: menu
+      text: Automations
+      id: automations_menu
+      weight: 40
+    - type: menu
+      text: Thermostats
+      id: thermostats_menu
+      weight: 50
+    - type: menu
+      text: Schedules
+      id: schedules_menu
+      weight: 60
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Modbus
+          weight: 11
+          items:
+            - type: number
+              text: Address
+              number: modbus_address
+              format: '%.0f'
+            - type: select
+              text: Baud rate
+              select: modbus_baud_rate
+            - type: select
+              text: Parity
+              select: modbus_parity
+            - type: select
+              text: Stop bits
+              select: modbus_stop_bits
 dashboard_import:
   package_import_url: github://jethome-iot/esphome-device-configs/dist/jxd-r6-e1eth-lcd.yaml@master
   import_full_config: true

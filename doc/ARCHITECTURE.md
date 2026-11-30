@@ -21,7 +21,7 @@ role:
 | -------------------- | -------- |
 | `packages/boards/`   | Platform and the chips sitting on each board — `jxd-cpu-e1eth.yaml` (ESP32, api/provisioning/ota/logger/web_server, TMP102, LED, FN button, the identity EEPROM) and `jxd-d6-r6-rev1.2.yaml` (PCA9554 expander, 6 relays, 6 inputs, DS2484 1-Wire bridge) |
 | `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update` |
-| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, `firmware-page.yaml`, `status-page.yaml`, `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
+| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the relay board's rows: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml`, `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
 | `packages/qemu/`     | Overlays that `scripts/qemu.sh` layers over the real config to run it in the emulator — never part of a firmware build |
 
 Shared code and tooling stay at the repository root:
@@ -55,12 +55,19 @@ Shared code and tooling stay at the repository root:
 - `display1` and `main_page` come from `display/display.yaml`; the other pages attach with
   `id: !extend display1`. `display/buttons.yaml` opens the board's own page and passes it keys
   through two scripts the board's display package defines: `board_page_show` and
-  `board_page_key(key)`. For the R6, `display/status-page.yaml` defines both. `display_menu` (`display/menu.yaml`) exposes `info_submenu` and
-  `menu_settings_id` as extension points that `menu-items-network.yaml`, `menu-serial.yaml`,
-  `menu-timezone.yaml` and `menu-firmware.yaml` fill via `!extend` (`firmware_rollback_id`, the
-  instance the Rollback row reads, is local to `menu-firmware.yaml`); their rows follow the device config's
-  package order unless a `weight` moves them, and rows added from C++ at boot come after all of
-  them. A submenu may be empty, and `info_submenu`, `relays_menu` and `inputs_menu` declare no
+  `board_page_key(key)`. For the R6, `display/status-page.yaml` defines both.
+- `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
+  has. The root rows of the relay board and its features come from their own packages, each with
+  its boot lambda: `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures,
+  and Settings → Temp sensors), `menu-automations.yaml`, `menu-thermostats.yaml`,
+  `menu-schedules.yaml`, and `menu-modbus.yaml` (Settings → Modbus). `info_submenu` and
+  `menu_settings_id` are extension points that these and `menu-items-network.yaml`,
+  `menu-serial.yaml`, `menu-timezone.yaml` and `menu-firmware.yaml` fill via `!extend`
+  (`firmware_rollback_id`, the instance the Rollback row reads, is local to
+  `menu-firmware.yaml`). Rows follow the device config's package order unless a `weight` moves
+  them: the root rows and the Settings rows of different packages carry weights of their own, so
+  their order does not depend on the package order, and rows added from C++ at boot come after
+  all of them. A submenu may be empty, and `info_submenu`, `relays_menu` and `inputs_menu` declare no
   rows of their own: the last two are filled at boot from the `relays` / `inputs` vectors, so the
   menu follows whatever the board package put there, and `inputs_menu` gets a row after them per
   virtual input set up at boot. `temperatures_menu` gets a `Temp N` submenu per
@@ -70,7 +77,7 @@ Shared code and tooling stay at the repository root:
   `thermostats_menu` is filled at boot with a submenu per loaded thermostat, or one
   `No thermostats` row, and `schedules_menu` with a submenu per loaded schedule, or one
   `No schedules` row.
-- `automations_engine` (`features/automations.yaml`) is the rule engine; `display/menu.yaml`
+- `automations_engine` (`features/automations.yaml`) is the rule engine; `display/menu-automations.yaml`
   reads `configs()` for the Automations rows and calls `set_enable_automation` from them.
 - `climates` (`features/climates.yaml`) is the `climate_hub` component: the thermostats, kept
   on `user_storage` under `climates/`, and each one's saved gain sets under `climates/gains/`,
@@ -78,27 +85,28 @@ Shared code and tooling stay at the repository root:
   so renaming a relay in YAML, or a `Temp N` slot that stays empty, leaves it not running. The
   QEMU overlay `qemu/climate-plant.yaml` gives it a room to control. `web_climate_editor`
   (`features/climate-editor.yaml`) edits the thermostats under `/climate-editor/api`;
-  `display/menu.yaml` reads `store()` and `sensor_reading()` for the Thermostats rows and calls
+  `display/menu-thermostats.yaml` reads `store()` and `sensor_reading()` for the Thermostats rows and calls
   `set_setpoint`, `apply_preset` and `set_enabled` from them.
 - `climates` is also the firmware's `switch_hold` holder: `switch_hold::holder(id(relay_N))`
   names the running thermostat that drives a relay, `""` when none does. Everything that moves
   a relay on its own asks it first — the status page's CENTER (`display/status-page.yaml`), the
-  menu's State and Inverted rows (`display/menu.yaml`), the Modbus coils, `automations`,
+  menu's State and Inverted rows (`display/menu-relays.yaml`), the Modbus coils, `automations`,
   `bindings`, `schedules` and the `switch_settings` Inverted field — and `bindings` and
   `schedules` hear from it when a relay is freed. Home Assistant and the web server's REST do
   not ask; the thermostat puts the relay back. The list of writers and what each gets is in
   [CLIMATE.md](CLIMATE.md#a-running-thermostats-relays); a new writer of a relay asks too.
   `features/climates.yaml`, `automations.yaml`, `entity-settings.yaml` and `schedules.yaml` load
-  `switch_hold`; `display/status-page.yaml` and `features/modbus-server.yaml` call `switch_hold::`
-  without loading it, so they count on one of those being in the same firmware, as
-  `display/menu.yaml` counts on all four.
+  `switch_hold`; `display/status-page.yaml`, `display/menu-relays.yaml` and
+  `features/modbus-server.yaml` call `switch_hold::` without loading it, so they count on one of
+  those being in the same firmware. Each of the menu packages counts on the feature package whose
+  rows it shows.
 - `schedules_engine` (`features/schedules.yaml`) is the `schedules` component: the weekly
   schedules, kept on `user_storage` under `schedules/` and read against `pcf8563_time` in local
   time. The id cannot be `schedules`, the component's C++ namespace. A schedule's actions name
   relays by object id and thermostats by their `climates` id, so renaming a relay in YAML leaves
   the actions on it skipped; `climates` tells it when a thermostat is created or removed or its
   presets change. `web_schedule_editor` (`features/schedule-editor.yaml`) edits the schedules
-  under `/schedule-editor/api`; `display/menu.yaml` reads `schedules()`, `get()`,
+  under `/schedule-editor/api`; `display/menu-schedules.yaml` reads `schedules()`, `get()`,
   `state()`, `now_and_next()` and `clock_minute()` for the Schedules rows and calls `set_enabled` from them.
 - `${link_icon}` is a substitution holding a C++ expression, defined in `features/network.yaml`
   and expanded inside the main-page lambda in `display/display.yaml`. Package substitutions share
@@ -121,7 +129,7 @@ Shared code and tooling stay at the repository root:
   `binary_sensor_settings`' records, which take no inversion for them. A delete also drops
   `switch_settings`' bindings to the slot, and codegen hands the pool two lambdas over the rule
   engine: one names the rules naming a slot, the other builds or drops them when the slot is set
-  up or deleted. `display/menu.yaml` reads `configured()` and `sensor()` for the Inputs rows, and
+  up or deleted. `display/menu-relays.yaml` reads `configured()` and `sensor()` for the Inputs rows, and
   `web_device_dashboard` finds the pool in the config for `/api/device/virtual-inputs`.
 - `switch_settings` and `binary_sensor_settings` (`features/entity-settings.yaml`) are the
   settings objects the menu's Relay N and Input N rows call, and whose `display_name()` names
