@@ -325,11 +325,13 @@ class MQTTSensorComponent final : public MQTTEntityComponent<sensor::Sensor> {
 #endif
 
 // Upstream calls the callbacks from its backend while its state is still CONNECTING;
-// check_connected() then sets CONNECTED and schedules the resends in one go.
+// check_connected() then sets CONNECTED, sends the subscriptions the pool has room for, the rest
+// waiting for later loop passes, and schedules the resends, in one go. The counts start over
+// with the connection.
 inline void MQTTClientComponent::take_connection_for_test() {
   this->connected_ = true;
-  for (const MQTTSubscription &subscription : this->subscriptions_)
-    this->sent_subscribes.push_back(topic_of(subscription));
+  this->subscribes_sent_ = this->subacks_received_ = 0;
+  this->resubscribe_for_test();
   for (MQTTComponent *child : this->children_)
     child->schedule_resend_state();
 }
