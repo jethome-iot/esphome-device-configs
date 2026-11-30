@@ -42,10 +42,11 @@ Shared code and tooling stay at the repository root:
   `group_relays` and `group_inputs` in `boards/jxd-d6-r6-rev1.2.yaml`, `group_temperature` in
   `features/temperature.yaml`, `group_climate` in `features/climates.yaml`, `group_modbus` in
   `features/modbus-server.yaml`, `group_modbus_tcp` in `features/modbus-tcp.yaml`. Every
-  visible entity names one.
-- `relays`, `inputs` (`boards/jxd-d6-r6-rev1.2.yaml`) are `globals` that the status page, buttons
-  and menu iterate over. `temps` (`features/temperature.yaml`) is the `dallas_scan` component; the
-  status page, the menu and the Modbus map read the temperatures through it (`used_slots()`,
+  visible entity names one; `features/virtual-inputs.yaml`
+  puts its inputs in `group_inputs`, so it needs the relay board as well.
+- `relays`, `inputs` (`boards/jxd-d6-r6-rev1.2.yaml`) are `globals` that the status page and
+  `display/menu-relays.yaml` iterate over. `temps` (`features/temperature.yaml`) is the
+  `dallas_scan` component; the status page, `display/menu-temperatures.yaml` and the Modbus map read the temperatures through it (`used_slots()`,
   `display_name(slot)`, `sensor(slot)`, `temperature(slot)`), and `forget_temperatures` (a script)
   clears slots. `features/temperature.yaml` also hands it to the dashboard as
   `dallas_scan_id`, for `/api/device/temperature-slots`, which forgets, assigns and sets offsets
