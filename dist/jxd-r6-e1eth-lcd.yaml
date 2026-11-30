@@ -143,6 +143,41 @@ script:
           if (id(display1).get_active_page() == id(blank_page)) {
             id(display1).show_page(id(main_page));
           }
+  - id: board_page_show
+    then:
+      - lambda: |-
+          id(status_relay_sel) = 0;
+          id(status_temp_scroll) = 0;
+          id(display1).show_page(id(status_page));
+  - id: board_page_key
+    parameters:
+      button: string
+    then:
+      - lambda: |-
+          if (id(display1).get_active_page() != id(status_page))
+            return;
+          const int n = id(relays).size();
+          if (button == "up" || button == "down") {
+            id(status_temp_scroll) += button == "up" ? -1 : 1;
+            id(display1).update();
+          } else if ((button == "left" || button == "right") && n > 0) {
+            id(status_relay_sel) = (id(status_relay_sel) + (button == "left" ? n - 1 : 1)) % n;
+            id(display1).update();
+          } else if (button == "center") {
+            const int sel = id(status_relay_sel);
+            if (sel >= 0 && sel < n) {
+              // A relay a thermostat drives is the thermostat's: the press only logs whose it is.
+              auto *relay = id(relays)[sel];
+              const std::string holder = switch_hold::holder(relay);
+              if (holder.empty()) {
+                relay->toggle();
+              } else {
+                ESP_LOGI("status_page", "'%s' left alone: thermostat '%s' drives it", LOG_STR_ARG(relay->get_log_name()),
+                         holder.c_str());
+              }
+              id(display1).update();
+            }
+          }
 esphome:
   on_boot:
     - priority: -100
@@ -1131,27 +1166,27 @@ web_server:
   port: 80
   version: 3
   sorting_groups:
-    - id: group_relays
-      name: Relays
-      sorting_weight: 10
-    - id: group_inputs
-      name: Inputs
-      sorting_weight: 20
-    - id: group_temperature
-      name: Temperature
-      sorting_weight: 30
-    - id: group_climate
-      name: Climate
-      sorting_weight: 35
-    - id: group_modbus
-      name: Modbus
-      sorting_weight: 40
     - id: group_network
       name: Network
       sorting_weight: 50
     - id: group_system
       name: System
       sorting_weight: 60
+    - id: group_relays
+      name: Relays
+      sorting_weight: 10
+    - id: group_inputs
+      name: Inputs
+      sorting_weight: 20
+    - id: group_climate
+      name: Climate
+      sorting_weight: 35
+    - id: group_modbus
+      name: Modbus
+      sorting_weight: 40
+    - id: group_temperature
+      name: Temperature
+      sorting_weight: 30
   auth:
     type: digest
     username: admin
@@ -1324,9 +1359,8 @@ binary_sensor:
       - lambda: |-
           if (id(display_menu).is_active()) {
             id(display_menu).up();
-          } else if (id(display1).get_active_page() == id(status_page)) {
-            id(status_temp_scroll)--;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("up");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1342,9 +1376,8 @@ binary_sensor:
       - lambda: |-
           if (id(display_menu).is_active()) {
             id(display_menu).down();
-          } else if (id(display1).get_active_page() == id(status_page)) {
-            id(status_temp_scroll)++;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("down");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1362,13 +1395,9 @@ binary_sensor:
           if (id(display_menu).is_active()) {
             id(display_menu).left();
           } else if (page == id(main_page) || page == id(blank_page)) {
-            id(status_relay_sel) = 0;
-            id(status_temp_scroll) = 0;
-            id(display1).show_page(id(status_page));
-          } else if (page == id(status_page) && !id(relays).empty()) {
-            int n = id(relays).size();
-            id(status_relay_sel) = (id(status_relay_sel) + n - 1) % n;
-            id(display1).update();
+            id(board_page_show)->execute();
+          } else {
+            id(board_page_key)->execute("left");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1387,10 +1416,8 @@ binary_sensor:
             id(display_menu).right();
           } else if (page == id(main_page) || page == id(blank_page)) {
             id(display1).show_page(id(time_page));
-          } else if (page == id(status_page) && !id(relays).empty()) {
-            int n = id(relays).size();
-            id(status_relay_sel) = (id(status_relay_sel) + 1) % n;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("right");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1409,20 +1436,8 @@ binary_sensor:
             id(display_menu).enter();
           } else if (page == id(main_page)) {
             id(display_menu).show_main();
-          } else if (page == id(status_page)) {
-            int sel = id(status_relay_sel);
-            if (sel >= 0 && sel < (int) id(relays).size()) {
-              // A relay a thermostat drives is the thermostat's: the press only logs whose it is.
-              auto *relay = id(relays)[sel];
-              const std::string holder = switch_hold::holder(relay);
-              if (holder.empty()) {
-                relay->toggle();
-              } else {
-                ESP_LOGI("status_page", "'%s' left alone: thermostat '%s' drives it", LOG_STR_ARG(relay->get_log_name()),
-                         holder.c_str());
-              }
-              id(display1).update();
-            }
+          } else {
+            id(board_page_key)->execute("center");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -2066,6 +2081,10 @@ dallas_scan:
   web_server:
     sorting_group_id: group_temperature
     sorting_weight: 1
+web_device_dashboard:
+  dallas_scan_id: temps
+  board_info_id: board_info
+  storage_id: user_storage
 uart:
   - id: jxm_uart1
     tx_pin: GPIO33
@@ -2085,10 +2104,6 @@ virtual_inputs:
     sorting_weight: 7
 web_auth:
   id: web_auth_credentials
-web_device_dashboard:
-  board_info_id: board_info
-  storage_id: user_storage
-  dallas_scan_id: temps
 web_file_browser:
   storage_id: user_storage
 display:
@@ -2099,7 +2114,7 @@ display:
         lambda: return;
   - platform: ssd1306_i2c
     id: display1
-    model: SH1106_128X64
+    model: ${display_model}
     address: 60
     update_interval: 200ms
     pages:
@@ -2261,37 +2276,14 @@ graphical_display_menu:
       - component.update: display1
   items:
     - type: menu
-      text: Relays
-      id: relays_menu
-    - type: menu
-      text: Inputs
-      id: inputs_menu
-    - type: menu
-      text: Temperatures
-      id: temperatures_menu
-      items:
-        - type: label
-          text: !lambda |-
-            auto *s = id(pcb_temp);
-            if (std::isnan(s->state))
-              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
-            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
-    - type: menu
-      text: Automations
-      id: automations_menu
-    - type: menu
-      text: Thermostats
-      id: thermostats_menu
-    - type: menu
-      text: Schedules
-      id: schedules_menu
-    - type: menu
       text: Info
       id: info_submenu
+      weight: 100
       items: null
     - type: menu
       text: Settings
       id: menu_settings_id
+      weight: 110
       items:
         - type: select
           text: Display off
@@ -2301,39 +2293,8 @@ graphical_display_menu:
           switch: esphome_ota_allowed
           weight: 10
         - type: menu
-          text: Modbus
-          weight: 10
-          items:
-            - type: number
-              text: Address
-              number: modbus_address
-              format: '%.0f'
-            - type: select
-              text: Baud rate
-              select: modbus_baud_rate
-            - type: select
-              text: Parity
-              select: modbus_parity
-            - type: select
-              text: Stop bits
-              select: modbus_stop_bits
-        - type: menu
-          text: Temp sensors
-          weight: 20
-          items:
-            - type: label
-              text: Forget all?
-            - type: command
-              text: Confirm
-              id: forget_temps_yes
-              on_value:
-                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
-                - script.execute:
-                    id: forget_temperatures
-                    slot: -1
-        - type: menu
           text: Forget HA
-          weight: 20
+          weight: 21
           on_leave:
             - lambda: id(forget_ha_yes)->set_text("Confirm");
           items:
@@ -2416,7 +2377,7 @@ graphical_display_menu:
           select: network_mode
         - type: menu
           text: Reset WiFi creds
-          weight: 20
+          weight: 22
           items:
             - type: label
               text: Reset?
@@ -2452,6 +2413,72 @@ graphical_display_menu:
             const panel_text::HasGlyph has = [font](uint32_t code_point) { return font->find_glyph(code_point) != nullptr; };
             const std::string zone = panel_text::panel_safe(id(device_timezone).zone_label(), 4 * ROW, has);
             return " " + panel_text::panel_fit(zone, ROW - 1);
+    - type: menu
+      text: Relays
+      id: relays_menu
+      weight: 10
+    - type: menu
+      text: Inputs
+      id: inputs_menu
+      weight: 20
+    - type: menu
+      text: Temperatures
+      id: temperatures_menu
+      weight: 30
+      items:
+        - type: label
+          text: !lambda |-
+            auto *s = id(pcb_temp);
+            if (std::isnan(s->state))
+              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
+            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Temp sensors
+          weight: 20
+          items:
+            - type: label
+              text: Forget all?
+            - type: command
+              text: Confirm
+              id: forget_temps_yes
+              on_value:
+                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
+                - script.execute:
+                    id: forget_temperatures
+                    slot: -1
+    - type: menu
+      text: Automations
+      id: automations_menu
+      weight: 40
+    - type: menu
+      text: Thermostats
+      id: thermostats_menu
+      weight: 50
+    - type: menu
+      text: Schedules
+      id: schedules_menu
+      weight: 60
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Modbus
+          weight: 11
+          items:
+            - type: number
+              text: Address
+              number: modbus_address
+              format: '%.0f'
+            - type: select
+              text: Baud rate
+              select: modbus_baud_rate
+            - type: select
+              text: Parity
+              select: modbus_parity
+            - type: select
+              text: Stop bits
+              select: modbus_stop_bits
 dashboard_import:
   package_import_url: github://jethome-iot/esphome-device-configs/dist/jxd-r6-e1eth-lcd.yaml@master
   import_full_config: true
@@ -2460,6 +2487,7 @@ substitutions:
   link_icon: 'id(ethernet_id).is_connected() ? id(icon_eth) : id(wifi_id).is_connected()
     || id(wifi_id).is_ap_active() ? id(icon_wifi) : (id(network_mode).active_index().value_or(0)
     == 2 ? id(icon_wifi_off) : id(icon_eth_off))'
+  display_model: SH1106_128X64
   name: jxd-r6-e1eth-lcd
   friendly_name: JXD-R6-E1ETH-LCD
   version: 1.0.0
