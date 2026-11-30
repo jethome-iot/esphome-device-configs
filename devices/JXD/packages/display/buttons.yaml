@@ -1,5 +1,5 @@
 # LEFT from the main page opens the board's own page, which the board's display package
-# provides with two scripts: board_page_show opens it, and board_page_key(key) gets "up",
+# provides with two scripts: board_page_show opens it, and board_page_key(button) gets "up",
 # "down", "left", "right" or "center" while the menu is closed and the key has no other use on
 # the page shown. A key reaches it on any page, so the script acts only while its page is up.
 pca9554:
