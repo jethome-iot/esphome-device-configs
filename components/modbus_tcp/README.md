@@ -38,6 +38,9 @@ exception `01` to any other. A request to unit 0 or 255 reaches the device as we
 `unit_id`; any other unit answers exception `0x0B`. A header whose protocol id is not 0, or whose
 length is out of range, closes the connection.
 
+TCP requests go to the server directly and do not pass the RTU hub. A `modbus_monitor` on that
+hub (`on_request`, `on_response`) sees the RS-485 traffic only.
+
 The settings change at run time, from lambdas, and apply in the component's next `loop()`:
 
 ```yaml
