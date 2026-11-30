@@ -232,8 +232,9 @@ class ModbusTCP(Modbus):
         self.host, self.port, self.timeout = host, port, timeout
         self.transaction = 0
         self.sock = socket.create_connection((host, port), timeout=timeout)
-        # A reply cut off midway, by a timeout or a header that is not Modbus, leaves the rest
-        # of its frame in the stream.
+        # The next request needs a new connection: a reply was cut off midway, by a timeout or a
+        # header that is not Modbus, so the rest of its frame is in the stream; or the device
+        # closed the connection, as it does with a client idle for its timeout.
         self.out_of_step = False
 
     def describe(self) -> str:
@@ -248,6 +249,7 @@ class ModbusTCP(Modbus):
             while len(data) < count:
                 chunk = self.sock.recv(count - len(data))
                 if not chunk:
+                    self.out_of_step = True
                     raise ModbusError(
                         f"connection closed reading {what} after {len(data)} bytes"
                     )
@@ -259,6 +261,7 @@ class ModbusTCP(Modbus):
                 f"timeout reading {what}: expected {count} bytes, got {len(data)}"
             ) from None
         except OSError as err:
+            self.out_of_step = True
             raise ModbusError(f"connection lost reading {what}: {err}") from None
         return data
 
@@ -289,6 +292,7 @@ class ModbusTCP(Modbus):
         try:
             self.sock.sendall(adu)
         except OSError as err:
+            self.out_of_step = True
             raise ModbusError(f"connection lost sending the request: {err}") from None
 
         while True:
