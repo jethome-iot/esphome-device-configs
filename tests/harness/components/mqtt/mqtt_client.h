@@ -9,9 +9,10 @@
 
 #ifdef USE_MQTT
 
-#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,16 +28,44 @@ namespace esphome::mqtt {
 
 using mqtt_on_connect_callback_t = std::function<void(bool session_present)>;
 using mqtt_on_disconnect_callback_t = std::function<void(MQTTClientDisconnectReason reason)>;
-using mqtt_callback_t = std::function<void(const std::string &, const std::string &)>;
-using mqtt_json_callback_t = std::function<void(const std::string &, JsonObject)>;
+// Upstream's, which static_asserts this length.
+static constexpr size_t MQTT_DEFAULT_TOPIC_MAX_LEN = 248;
+
+// Upstream's subscription types (mqtt_client.h): a topic rebuilt from its source when needed, and
+// a callback stored inline when it fits a pointer, boxed on the heap otherwise.
+using mqtt_subscription_callback_t = Callback<void(const std::string &, const std::string &)>;
+using mqtt_topic_builder_t = StringRef (*)(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf);
+
+struct MQTTTopicSource {
+  mqtt_topic_builder_t builder;
+  const void *context;
+  StringRef build(std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf) const { return this->builder(this->context, buf); }
+};
 
 struct MQTTSubscription {
-  std::string topic;
+  MQTTTopicSource topic;
+  mqtt_subscription_callback_t callback;
+  uint32_t resubscribe_timeout;
   uint8_t qos;
-  mqtt_callback_t callback;
-  // Unsubscribed during a delivery: skipped, and erased once the outermost delivery returns.
-  bool removed{false};
+  bool subscribed;
+  bool boxed;
+  bool removed;
 };
+
+inline StringRef static_topic_builder(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> /*buf*/) {
+  return StringRef(static_cast<const char *>(context));
+}
+// A distinct function, so its address marks the topics to free.
+inline StringRef copied_topic_builder(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> /*buf*/) {
+  return StringRef(static_cast<const char *>(context));
+}
+inline MQTTTopicSource static_topic(const char *topic) { return {static_topic_builder, topic}; }
+
+// A subscription's topic as a string, for a test to compare.
+inline std::string topic_of(const MQTTSubscription &subscription) {
+  char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+  return subscription.topic.build(buf).str();
+}
 
 struct MQTTCredentials {
   std::string address;
@@ -121,6 +150,12 @@ class MQTTClientComponent : public Component {
                                                 MAC_ADDRESS_BUFFER_SIZE - 1);
     this->credentials_.client_id.assign(client_id, len);
   }
+  // What upstream's unsubscribe() frees, for every entry still in the list.
+  ~MQTTClientComponent() {
+    for (MQTTSubscription &subscription : this->subscriptions_)
+      subscription.removed = true;
+    this->erase_removed_subscriptions_();
+  }
 
   void set_last_will(MQTTMessage &&message) {
     this->last_will_ = std::move(message);
@@ -179,16 +214,32 @@ class MQTTClientComponent : public Component {
   void disable_log_message() { this->log_message_.topic = ""; }
   bool is_log_message_enabled() const { return !this->log_message_.topic.empty(); }
 
-  // As upstream: kept in the list for every connect, and sent at once while connected.
-  void subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos = 0) {
-    this->subscriptions_.push_back(MQTTSubscription{topic, qos, std::move(callback)});
+  // As upstream: kept in the list for every connect, and sent at once while connected. A callback
+  // that fits a pointer is stored inline, a larger one boxed; a string topic is copied.
+  template<typename F> void subscribe(MQTTTopicSource topic, F &&callback, uint8_t qos = 0) {
+    constexpr bool boxed = !mqtt_subscription_callback_t::fits_inline<F>();
+    this->subscriptions_.push_back(MQTTSubscription{
+        .topic = topic,
+        .callback = boxed ? mqtt_subscription_callback_t::create_boxed(std::forward<F>(callback))
+                          : mqtt_subscription_callback_t::create(std::forward<F>(callback)),
+        .resubscribe_timeout = 0,
+        .qos = qos,
+        .subscribed = this->connected_,
+        .boxed = boxed,
+        .removed = false,
+    });
     if (this->connected_)
-      this->sent_subscribes.push_back(topic);
+      this->sent_subscribes.push_back(topic_of(this->subscriptions_.back()));
   }
-  void subscribe_json(const std::string &topic, const mqtt_json_callback_t &callback, uint8_t qos = 0) {
+  template<typename F> void subscribe(const std::string &topic, F &&callback, uint8_t qos = 0) {
+    char *copy = new char[topic.size() + 1];  // NOLINT(cppcoreguidelines-owning-memory)
+    std::memcpy(copy, topic.c_str(), topic.size() + 1);
+    this->subscribe(MQTTTopicSource{copied_topic_builder, copy}, std::forward<F>(callback), qos);
+  }
+  template<typename F> void subscribe_json(const std::string &topic, F &&callback, uint8_t qos = 0) {
     this->subscribe(
         topic,
-        [callback](const std::string &t, const std::string &payload) {
+        [callback = std::forward<F>(callback)](const std::string &t, const std::string &payload) {
           json::parse_json(payload, [&t, &callback](JsonObject root) -> bool {
             callback(t, root);
             return true;
@@ -196,18 +247,13 @@ class MQTTClientComponent : public Component {
         },
         qos);
   }
-  // As upstream: every entry of the topic goes; a callback may be running, and then the
-  // outermost delivery erases them once it returns.
+  // As upstream: every entry of the topic goes, a command topic's too.
   void unsubscribe(const std::string &topic) {
     for (MQTTSubscription &subscription : this->subscriptions_) {
-      if (subscription.topic == topic)
+      if (topic_of(subscription) == topic)
         subscription.removed = true;
     }
-    if (this->dispatching_) {
-      this->removed_while_dispatching_ = true;
-    } else {
-      this->erase_removed_subscriptions_();
-    }
+    this->erase_removed_subscriptions_();
   }
 
   // As upstream: nothing goes out while disconnected, and the caller is told so.
@@ -217,7 +263,7 @@ class MQTTClientComponent : public Component {
     this->published.push_back(Published{topic, std::string(payload, payload_length), qos, retain});
     // A broker hands a client its own message on a topic it subscribes to.
     for (const auto &subscription : this->subscriptions_) {
-      if (!subscription.removed && topic_match(topic, subscription.topic.c_str())) {
+      if (topic_match(topic, topic_of(subscription).c_str())) {
         this->echoes_.push_back(this->published.back());
         break;
       }
@@ -303,34 +349,14 @@ class MQTTClientComponent : public Component {
     for (auto &callback : this->on_disconnect_)
       callback(reason);
   }
-  // A message on `topic`, to every subscription that matches it.
-  // As upstream, indexed with the count taken up front: a callback may subscribe, and the new
-  // entry waits for the next message; one may unsubscribe, and the entry stays until the
-  // outermost delivery returns. Each callback runs from a copy, so a subscribe that moves the
-  // list leaves the running one whole. One over max_payload_size reaches none: upstream's
-  // message hook drops it before on_message() and only logs.
+  // A message on `topic`, to every subscription that matches it. As upstream, indexed with the
+  // count taken up front: a callback may subscribe, and the new entry waits for the next message.
   void deliver_for_test(const std::string &topic, const std::string &payload) {
-#ifdef MQTT_MAX_PAYLOAD_SIZE
-    if (payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
-      this->dropped_for_test++;
-      return;
-    }
-#endif
-    const bool outermost = !this->dispatching_;
-    this->dispatching_ = true;
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
-      if (this->subscriptions_[i].removed || !topic_match(topic.c_str(), this->subscriptions_[i].topic.c_str()))
-        continue;
-      const mqtt_callback_t callback = this->subscriptions_[i].callback;
-      callback(topic, payload);
-    }
-    if (!outermost)
-      return;
-    this->dispatching_ = false;
-    if (this->removed_while_dispatching_) {
-      this->removed_while_dispatching_ = false;
-      this->erase_removed_subscriptions_();
+      MQTTSubscription &subscription = this->subscriptions_[i];
+      if (!subscription.removed && topic_match(topic.c_str(), topic_of(subscription).c_str()))
+        subscription.callback.call(topic, payload);
     }
   }
   // The echoes the broker owes, delivered as the loop delivers inbound messages. Returns how many.
@@ -368,15 +394,23 @@ class MQTTClientComponent : public Component {
   std::vector<std::string> sent_subscribes;
   // Makes every publish fail, as a full outbox does.
   bool fail_publishes{false};
-  // Messages dropped for being over max_payload_size.
-  int dropped_for_test{0};
 
  protected:
   void erase_removed_subscriptions_() {
-    this->subscriptions_.erase(std::remove_if(this->subscriptions_.begin(), this->subscriptions_.end(),
-                                              [](const MQTTSubscription &s) { return s.removed; }),
-                               this->subscriptions_.end());
+    auto it = this->subscriptions_.begin();
+    while (it != this->subscriptions_.end()) {
+      if (it->removed) {
+        if (it->boxed)
+          it->callback.free_boxed();
+        if (it->topic.builder == copied_topic_builder)
+          delete[] static_cast<const char *>(it->topic.context);  // NOLINT(cppcoreguidelines-owning-memory)
+        it = this->subscriptions_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
+
   void recalculate_availability_() {
     if (this->birth_message_.topic.empty() || this->birth_message_.topic != this->last_will_.topic) {
       this->availability_.topic = "";
@@ -411,8 +445,6 @@ class MQTTClientComponent : public Component {
   bool enable_on_boot_{true};
   bool enabled_{false};
   bool connected_{false};
-  bool dispatching_{false};
-  bool removed_while_dispatching_{false};
   bool publish_nan_as_none_{false};
   bool wait_for_connection_{false};
   size_t discovery_info_calls_{0};
