@@ -12,7 +12,7 @@ static constexpr size_t BROKER_MAX = 128;
 static constexpr size_t USERNAME_MAX = 64;
 static constexpr size_t PASSWORD_MAX = 128;
 static constexpr size_t CLIENT_ID_MAX = 64;
-static constexpr size_t TOPIC_PREFIX_MAX = 64;  // upstream's topic buffers assume it (mqtt_component.h)
+static constexpr size_t TOPIC_PREFIX_MAX = 64;  // upstream's topic buffers assume it (mqtt_client.h)
 static constexpr uint16_t DEFAULT_PORT = 1883;
 
 // The layout this firmware writes, and the newest it applies.

@@ -73,10 +73,9 @@ void MqttConfig::setup() {
 #endif
 
   // Topics apply even with MQTT off: entity components build theirs from the prefix at their
-  // own setup, and a first start later in this boot keeps them. The empty check value never
-  // matches, so the stored prefix is taken literally.
+  // own setup, and a first start later in this boot keeps them.
   if (!this->stored_.topic_prefix.empty())
-    this->client_->set_topic_prefix(this->stored_.topic_prefix, "");
+    this->client_->set_topic_prefix(this->stored_.topic_prefix);
   this->applied_.topic_prefix = this->effective_prefix_(this->stored_);
   this->apply_status_topics_(this->applied_.topic_prefix);
 
