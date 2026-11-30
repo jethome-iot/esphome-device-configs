@@ -476,10 +476,11 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
     first start waits too once the effective prefix differs from the boot's, whichever save
     changed it. `disable()` does not take an ESP32 client off
     the broker, so nothing calls it.
-  - `set_topic_prefix(prefix, check)` takes `prefix` literally unless it equals `check`; an empty
-    check value makes a stored prefix literal. The birth, will and shutdown topics are compiled
-    as `<CORE.name>/status` and re-targeted at boot to the effective prefix, which carries the
-    MAC; final_validate holds the YAML to that.
+  - `set_topic_prefix()` stores the prefix as given: codegen decides the MAC, passing
+    `App.get_name()` when the YAML prefix is the node name and `name_add_mac_suffix` is on, and
+    builds the birth, will and shutdown topics on it the same way (`esphome/mqtt_topics.py`), so
+    all of them carry the MAC; final_validate holds the YAML to that. A stored prefix re-targets
+    the three status topics at boot.
   - The default client id has no getter: the component rebuilds it with the client
     constructor's formula (node name, `-`, MAC).
   - `state_topic: null` hides an entity because an empty custom state topic makes
@@ -501,9 +502,7 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   - `USE_NETWORK_IPV6` is defined with a value, `false` on these builds, so it is tested with
     `#if`, never `#ifdef`.
   - Upstream's default `clean_session: false` would keep removed topics subscribed on the
-    broker; final_validate requires `true`. The client reserves the whole announced length of an
-    inbound message before it matches the topic, which with exceptions off can abort the device;
-    that is what the crash guard counts.
+    broker; final_validate requires `true`.
   - Upstream's `MQTTSwitchComponent` is `final`, so a switch's commands cannot be checked against
     `switch_hold` inside it. Codegen gives every visible switch a `HoldAwareSwitch` with the same
     options instead, whose setup, discovery and state copy upstream's, and `setup()` sets an
@@ -521,8 +520,8 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
     and `tls: true`. The device's settings, port 1883 by default, are for plain MQTT. An option
     upstream adds to that list has to be added to `TLS_KEYS` or `TLS_FLAGS`.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
-  codegen are upstream's own module, its C++ copies the client's setters, topic prefix rule,
-  topic matching, discovery info and resend pass. A signature drift shows in the ESP32 builds; a
+  codegen are upstream's own module, its C++ copies the client's setters, topic matching,
+  discovery info and resend pass. A signature drift shows in the ESP32 builds; a
   behaviour drift only by re-reading upstream's `mqtt_client.cpp`, `mqtt_topic_match.h` and
   `mqtt_component.cpp`.
 

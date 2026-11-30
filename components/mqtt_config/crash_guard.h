@@ -4,9 +4,9 @@
 
 namespace esphome::mqtt_config {
 
-// A crash streak counted across resets in RTC memory: a large message on a subscribed topic
-// can abort the device, and a retained one does it again on every connect. A connection that
-// lasts DISARM_AFTER_MS proves the client harmless and resets the count.
+// A crash streak counted across resets in RTC memory: what crashes the device while MQTT is
+// connected, a retained message for one, comes back on every connect. A connection that lasts
+// DISARM_AFTER_MS proves the client harmless and resets the count.
 struct CrashGuardRecord {
   uint32_t magic;
   uint8_t streak;  // crashes in a row while armed, as of this boot
