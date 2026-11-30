@@ -87,8 +87,8 @@ class MqttSubscriptions : public Component {
   static constexpr size_t SUBSCRIBE_WAVE = 4;
 
  protected:
-  // The callback our entries in the client's list carry: its type tells them apart from a
-  // command topic of the same name.
+  // The callback our entries in the client's list carry: one pointer, so the client keeps it
+  // inline and has nothing to free when our entries leave its list.
   struct Delivery {
     MqttSubscriptions *owner;
     void operator()(const std::string &topic, const std::string &payload) const {

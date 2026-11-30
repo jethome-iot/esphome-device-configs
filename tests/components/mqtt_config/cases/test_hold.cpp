@@ -64,7 +64,7 @@ TEST_F(HoldTest, UpstreamsComponentGoesQuietAndTheHeldOneTakesItsTopics) {
   EXPECT_EQ(std::count(children.begin(), children.end(), this->relay1.get()), 0);
   const std::string topic = std::string(NODE_PREFIX) + "/switch/relay_1/command";
   const auto &subs = this->client->subscriptions();
-  EXPECT_EQ(std::count_if(subs.begin(), subs.end(), [&topic](const auto &s) { return s.topic == topic; }), 1);
+  EXPECT_EQ(std::count_if(subs.begin(), subs.end(), [&topic](const auto &s) { return mqtt::topic_of(s) == topic; }), 1);
   // Walked for the discovery cleanup, next to the four codegen gave.
   EXPECT_EQ(c.walked(), 5u);
 }
