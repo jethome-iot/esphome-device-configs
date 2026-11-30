@@ -180,9 +180,8 @@ one lose it.
 - Exact topics only, at QoS 0. The client connects with a clean session, so what is published
   while the device is offline is lost, except the retained message, which arrives on every
   connect.
-- After each connect the subscriptions go out four at a time, so the retained messages of all
-  16 arrive within about two seconds; a topic with no retained message holds the ones after it
-  back by a second.
+- After each connect the device subscribes again as fast as it has room for the retained
+  messages coming back, so the retained values of all 16 arrive whole.
 - A message over 4 KiB is dropped unread, and a subscription reads none over 2 KiB. Pick topics
   that carry small messages; not `zigbee2mqtt/bridge/…`, camera snapshots or `frigate/…`.
 

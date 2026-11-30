@@ -223,8 +223,7 @@ started lwIP's client on its own servers, and restarts it on the first server to
 `mqtt_subscriptions` sets up at `HARDWARE + 3`: after the mount, and before the entity settings
 apply at `HARDWARE + 1`, which is what lets a relay's Bound input be a slot's entity. It is also
 ahead of `dallas_scan` at `DATA`, so the `Temp N` names are kept free by reservation, since no
-probe exists yet, and ahead of the MQTT client, so the connect callback that subscribes the
-slots' topics is in place before the first connect. It is the first to ask `mqtt_config` for the crash streak.
+probe exists yet. It is the first to ask `mqtt_config` for the crash streak.
 
 ## Settings
 
@@ -548,22 +547,19 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   subscription callbacks on the loop task with the whole payload; the client buffers it whole
   first, up to `max_payload_size`, and the crash guard's suspension stage answers a crash in
   that path.
-  - The client sends its whole subscription list at once on every connect, and the ESP32
-    backend queues inbound events in a pool of 31 that the loop drains one per pass: 16 retained
-    values on top of the command topics overflowed it. So the slots' topics enter the list only
-    once the client is connected, four at a time, the next four once each has had its message
-    or none has come for a second, and leave it on every disconnect.
-  - Leaving means erasing our entries from the client's protected list, reached through an
-    explicit template instantiation (which may name a protected member; the class is `final`)
-    and told apart by their topic source's builder, a function of ours. They hold nothing the
-    client frees on its own removal: the topic source points at our topic string, and the
-    callback is one pointer, which the client stores inline rather than boxed. The client's
-    `unsubscribe()` would ask the broker, an error while disconnected, and drop a command topic
-    of the same name too.
+  - The slots' topics join the client's list once, at setup, and stay for the boot; the topic
+    source points at the component's own string, which nothing resizes after. The client sends
+    the list again on every connect and paces it so the retained messages fit the ESP32
+    backend's inbound event pool of 31: `resubscribe_subscription_()` waits for
+    `can_subscribe()`, which allows one more SUBSCRIBE while (unanswered + 1) * 2 slots are free
+    (`subscribe_fits()` in `mqtt_subscription_fingerprint.h`). Sixteen slots on top of the
+    command topics rely on that pacing.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic matching,
-  discovery info, resend pass, how it keeps a subscription and when one goes out. A signature
-  drift shows in the ESP32 builds; a behaviour drift only by re-reading upstream's
-  `mqtt_client.cpp`, `mqtt_topic_match.h` and `mqtt_component.cpp`.
+  discovery info, resend pass, how it keeps a subscription and the pacing of SUBSCRIBEs by
+  `subscribe_fits()`, with every pool slot free since it delivers a message at once. A
+  signature drift shows in the ESP32 builds; a behaviour drift only by re-reading upstream's
+  `mqtt_client.cpp`, `mqtt_backend_esp32.h`, `mqtt_subscription_fingerprint.h`,
+  `mqtt_topic_match.h` and `mqtt_component.cpp`.
 
 Re-check each of these on every ESPHome bump.
