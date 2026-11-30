@@ -162,6 +162,16 @@ class FinalValidate(unittest.TestCase):
         # Upstream's default on ESP32 is off.
         self.assert_refused(message, idf_send_async=...)
 
+    def test_a_message_larger_than_the_heap_can_buffer_is_refused(self):
+        message = (
+            "set 'max_payload_size' to 8192 or less: a message is buffered whole before it is "
+            "read, and 48 KiB aborted the device"
+        )
+        self.assert_refused(message, max_payload_size=8193)
+        # Upstream's default on ESP32 is 32 KiB.
+        self.assert_refused(message, max_payload_size=...)
+        self.final_validate(self.mqtt_block(max_payload_size=8192))
+
     def test_the_host_has_no_send_task_to_ask_for(self):
         # Upstream's schema refuses the host outright, so the block is validated as ESP32's.
         block = self.mqtt_block()

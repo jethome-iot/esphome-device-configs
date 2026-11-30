@@ -1159,6 +1159,7 @@ mqtt:
   discover_ip: false
   log_topic: null
   idf_send_async: true
+  max_payload_size: 4096
 mqtt_config:
   id: mqtt_settings
 network:

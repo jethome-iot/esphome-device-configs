@@ -27,6 +27,7 @@ mqtt:
   discover_ip: false
   log_topic: null
   idf_send_async: true
+  max_payload_size: 4096
 
 mqtt_config:
   id: mqtt_settings
@@ -57,6 +58,7 @@ refused with its own message:
 | `log_topic` | `null` | Every log line would go to the broker |
 | `wait_for_connection` | `false` | The boot would wait for a broker nobody may have set |
 | `idf_send_async` | `true` (ESP32) | A broker that stops reading would otherwise stall the loop, and the relays and Modbus with it, for up to 10 s a message |
+| `max_payload_size` | 8192 or less | A larger inbound message is buffered whole before it is read; 48 KiB aborted the device |
 | `topic_prefix`, `client_id` | left out | Set on the device; empty there means the stock default |
 | `birth_message`, `will_message`, `shutdown_message` | left out, `null`, or `topic: <name>/status` | The device sends them to its own `<topic prefix>/status`; a payload of its own is kept |
 | `certificate_authority`, `client_certificate`, `client_certificate_key` | left out | No TLS yet |
