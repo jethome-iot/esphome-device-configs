@@ -516,6 +516,10 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   - final_validate caps `max_payload_size` at 8192: the client buffers an inbound message whole
     before it matches the topic, and from 2026.11 drops a larger one unread. Before that, a
     message of 48 KiB aborted the device.
+  - final_validate refuses a `transport` other than `tcp` and every option upstream's
+    `_derive_tls()` turns TLS on for: the certificates, `verify_ssl`, `skip_cert_cn_check: true`
+    and `tls: true`. The device's settings, port 1883 by default, are for plain MQTT. An option
+    upstream adds to that list has to be added to `TLS_KEYS` or `TLS_FLAGS`.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic prefix rule,
   topic matching, discovery info and resend pass. A signature drift shows in the ESP32 builds; a

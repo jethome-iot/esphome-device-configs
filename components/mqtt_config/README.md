@@ -61,7 +61,8 @@ refused with its own message:
 | `max_payload_size` | 8192 or less | A larger inbound message is buffered whole before it is read; 48 KiB aborted the device |
 | `topic_prefix`, `client_id` | left out | Set on the device; empty there means the stock default |
 | `birth_message`, `will_message`, `shutdown_message` | left out, `null`, or `topic: <name>/status` | The device sends them to its own `<topic prefix>/status`; a payload of its own is kept |
-| `certificate_authority`, `client_certificate`, `client_certificate_key` | left out | No TLS yet |
+| `transport` | `tcp` or left out | No WebSocket transport: the settings, port 1883 by default, are for plain MQTT |
+| `certificate_authority`, `client_certificate`, `client_certificate_key`, `verify_ssl`, `skip_cert_cn_check`, `tls` | left out (or `false` for the last two) | No TLS yet |
 
 ## Entities kept off MQTT
 
