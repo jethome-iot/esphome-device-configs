@@ -2,14 +2,16 @@
 
 The JXD-PM380-E1ETH measures a three-phase line through its metering board, the JXD-D3-PM3-3
 (an ATM90E32AS), on the same CPU board as the R6. Like the R6, it reaches Home Assistant over
-Ethernet or WiFi, takes firmware updates over the network and has the web dashboard, the
-display and the status LED. It has no relays, inputs, 1-Wire, thermostats, automations,
+Ethernet or WiFi, takes firmware uploads over the network (from the web dashboard, or from
+ESPHome once Home Assistant has set the API key) and has the web dashboard, the display and the
+status LED. It has no relays, inputs, 1-Wire, thermostats, automations,
 schedules or Modbus: the metering board uses the connector pins those would need.
 
 ## Boards
 
 CPU board JXD-CPU-E1ETH 1.4 with the metering board JXD-D3-PM3-3 rev 1.2, which selects the chip
-on GPIO15. The firmware is built by CI but not published to the update server yet.
+on GPIO15. The firmware is built by CI but not published to the update server yet, so its
+**Check for updates** finds nothing until it is.
 
 ## What it measures
 
@@ -55,4 +57,5 @@ reset, or a number of red blinks for each code that holds, in turn:
 | 1 | no network, and no WiFi setup access point |
 | 2 | no network, the WiFi setup access point is up |
 | 3 | for a minute, a sensor has given no readings: PCB Temp or the metering chip |
-| 4 | a saved change waits for a reboot |
+
+The meter page shows `--` while the metering chip does not answer.
