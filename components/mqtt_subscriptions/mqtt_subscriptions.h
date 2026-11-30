@@ -82,20 +82,7 @@ class MqttSubscriptions : public Component {
 
   static const char *state_key(SlotState state);
 
-  // Topics subscribed at once after a connect; the next ones wait until each has its retained
-  // value, or until none has come for wave_timeout_ms_.
-  static constexpr size_t SUBSCRIBE_WAVE = 4;
-
  protected:
-  // The callback our entries in the client's list carry: one pointer, so the client keeps it
-  // inline and has nothing to free when our entries leave its list.
-  struct Delivery {
-    MqttSubscriptions *owner;
-    void operator()(const std::string &topic, const std::string &payload) const {
-      this->owner->on_message_(topic, payload);
-    }
-  };
-
   struct Running {
     EntityBase *entity{nullptr};  // of the slot's kind; nullptr when the slot runs nothing
     std::string off_reason;       // why an enabled slot runs nothing
@@ -119,14 +106,6 @@ class MqttSubscriptions : public Component {
   // 64 bits: a value may go unchanged longer than millis() takes to wrap, 49.7 days.
   virtual uint64_t now_ms_() const { return millis_64(); }
   void on_message_(const std::string &topic, const std::string &payload);
-
-  // The client sends its whole list at once on every connect, and 16 retained values overflow its
-  // inbound event pool: the slots' topics join that list only once connected, in waves.
-  void on_connect_();
-  void on_disconnect_();
-  void send_wave_();
-  void note_answer_(const std::string &topic);
-  void drop_from_client_();
 
   std::string folder_path_() const;
   std::string file_path_() const;
@@ -185,11 +164,9 @@ class MqttSubscriptions : public Component {
   Seen seen_;
   uint32_t check_interval_ms_{30000};
 
-  std::vector<std::string> topics_;  // of the running slots, each once, in slot order
-  std::vector<bool> answered_;       // a message came since the topic's subscription went out
-  size_t wave_begin_{0};             // the wave out now is topics_[wave_begin_, next_topic_)
-  size_t next_topic_{0};
-  uint32_t wave_timeout_ms_{1000};
+  // Of the running slots, each once, in slot order. The client's entries point at these, so
+  // setup() fills it once and nothing resizes it after.
+  std::vector<std::string> topics_;
   std::atomic<bool> pending_any_{false};
 };
 

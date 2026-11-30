@@ -9,6 +9,7 @@
 
 #ifdef USE_MQTT
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -105,6 +106,18 @@ class MQTTComponent;
 class MQTTClientComponent;
 
 inline MQTTClientComponent *global_mqtt_client = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Upstream's ESP32 backend paces SUBSCRIBEs so the retained messages they bring fit its inbound
+// event pool: MQTT_EVENT_POOL_SIZE and subscribe_fits() with INBOUND_SLOTS_PER_SUBSCRIBE, from
+// mqtt_backend_esp32.h and mqtt_subscription_fingerprint.h.
+static constexpr size_t MQTT_EVENT_POOL_SIZE = 31;
+static constexpr size_t INBOUND_SLOTS_PER_SUBSCRIBE = 2;
+constexpr bool subscribe_fits(uint16_t sent, uint16_t answered, size_t free_slots,
+                              size_t slots_per_subscribe = INBOUND_SLOTS_PER_SUBSCRIBE) {
+  const auto diff = static_cast<int16_t>(sent - answered);
+  const size_t unanswered = diff > 0 ? diff : 0;
+  return (unanswered + 1) * slots_per_subscribe <= free_slots;
+}
 
 // Upstream's topic_match (mqtt_topic_match.h): `+` and `#` match, except at the top level of a
 // `$` topic, and an exhausted topic fails before `#` is looked at, so `a/#` misses `a` there
@@ -214,8 +227,9 @@ class MQTTClientComponent : public Component {
   void disable_log_message() { this->log_message_.topic = ""; }
   bool is_log_message_enabled() const { return !this->log_message_.topic.empty(); }
 
-  // As upstream: kept in the list for every connect, and sent at once while connected. A callback
-  // that fits a pointer is stored inline, a larger one boxed; a string topic is copied.
+  // As upstream: kept in the list for every connect, and sent at once while connected if the
+  // pool has room, else by a later loop pass. A callback that fits a pointer is stored inline, a
+  // larger one boxed; a string topic is copied.
   template<typename F> void subscribe(MQTTTopicSource topic, F &&callback, uint8_t qos = 0) {
     constexpr bool boxed = !mqtt_subscription_callback_t::fits_inline<F>();
     this->subscriptions_.push_back(MQTTSubscription{
@@ -224,12 +238,11 @@ class MQTTClientComponent : public Component {
                           : mqtt_subscription_callback_t::create(std::forward<F>(callback)),
         .resubscribe_timeout = 0,
         .qos = qos,
-        .subscribed = this->connected_,
+        .subscribed = false,
         .boxed = boxed,
         .removed = false,
     });
-    if (this->connected_)
-      this->sent_subscribes.push_back(topic_of(this->subscriptions_.back()));
+    this->resubscribe_subscription_(this->subscriptions_.back());
   }
   template<typename F> void subscribe(const std::string &topic, F &&callback, uint8_t qos = 0) {
     char *copy = new char[topic.size() + 1];  // NOLINT(cppcoreguidelines-owning-memory)
@@ -328,8 +341,8 @@ class MQTTClientComponent : public Component {
   // --- Test drivers, in place of the broker ---
 
   // The broker took the connection, in upstream's order: the callbacks run while the client
-  // still reads as not connected, then it is connected, subscribes its whole list and every
-  // child is due a resend.
+  // still reads as not connected, then it is connected, the subscriptions go out as far as the
+  // pool has room and every child is due a resend.
   void connect_for_test(bool session_present = false) {
     this->backend_connect_for_test(session_present);
     this->take_connection_for_test();
@@ -342,12 +355,38 @@ class MQTTClientComponent : public Component {
       callback(session_present);
   }
   void take_connection_for_test();
-  // The connection went, or never came: each disconnect callback hears the reason once.
+  // The connection went, or never came: each disconnect callback hears the reason once, and every
+  // subscription is due again, as upstream's start_dnslookup_() leaves them.
   void drop_for_test(MQTTClientDisconnectReason reason) {
     this->connected_ = false;
     this->echoes_.clear();
+    for (MQTTSubscription &subscription : this->subscriptions_)
+      subscription.subscribed = false;
     for (auto &callback : this->on_disconnect_)
       callback(reason);
+  }
+  // The broker answered every SUBSCRIBE sent so far; their retained messages, if any, the test
+  // delivers itself.
+  void answer_subscribes_for_test() { this->subacks_received_ = this->subscribes_sent_; }
+  // A loop pass's subscribing, as upstream's resubscribe_subscriptions_(): each entry not yet
+  // subscribed goes out while the pool has room. Returns how many went.
+  size_t resubscribe_for_test() {
+    const size_t before = this->sent_subscribes.size();
+    for (MQTTSubscription &subscription : this->subscriptions_)
+      this->resubscribe_subscription_(subscription);
+    return this->sent_subscribes.size() - before;
+  }
+  // Loop passes, the broker answering between them, until the whole list is out.
+  void settle_subscriptions_for_test() {
+    while (this->connected_ && !this->all_subscribed_()) {
+      this->answer_subscribes_for_test();
+      if (this->resubscribe_for_test() == 0)
+        break;
+    }
+  }
+  bool can_subscribe() const {
+    // Messages are delivered at once here, so no event holds a pool slot.
+    return subscribe_fits(this->subscribes_sent_, this->subacks_received_, MQTT_EVENT_POOL_SIZE);
   }
   // A message on `topic`, to every subscription that matches it. As upstream, indexed with the
   // count taken up front: a callback may subscribe, and the new entry waits for the next message.
@@ -390,12 +429,23 @@ class MQTTClientComponent : public Component {
   int enable_calls{0};
   int disable_calls{0};
   std::vector<Published> published;
-  // Every SUBSCRIBE that went to the broker, in order.
+  // Every SUBSCRIBE that went to the broker, in order, over every connection.
   std::vector<std::string> sent_subscribes;
   // Makes every publish fail, as a full outbox does.
   bool fail_publishes{false};
 
  protected:
+  void resubscribe_subscription_(MQTTSubscription &subscription) {
+    if (subscription.subscribed || subscription.removed || !this->connected_ || !this->can_subscribe())
+      return;
+    subscription.subscribed = true;
+    this->subscribes_sent_++;
+    this->sent_subscribes.push_back(topic_of(subscription));
+  }
+  bool all_subscribed_() const {
+    return std::all_of(this->subscriptions_.begin(), this->subscriptions_.end(),
+                       [](const MQTTSubscription &s) { return s.subscribed || s.removed; });
+  }
   void erase_removed_subscriptions_() {
     auto it = this->subscriptions_.begin();
     while (it != this->subscriptions_.end()) {
@@ -445,6 +495,8 @@ class MQTTClientComponent : public Component {
   bool enable_on_boot_{true};
   bool enabled_{false};
   bool connected_{false};
+  uint16_t subscribes_sent_{0};  // on this connection
+  uint16_t subacks_received_{0};
   bool publish_nan_as_none_{false};
   bool wait_for_connection_{false};
   size_t discovery_info_calls_{0};

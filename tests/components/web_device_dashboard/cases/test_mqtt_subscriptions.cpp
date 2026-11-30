@@ -46,16 +46,11 @@ class SlotsMqttConfig : public mqtt_config::MqttConfig {
 
 class TestSlots : public MqttSubscriptions {
  public:
-  void forget_schedule() {
-    this->cancel_interval("mqtt-subs-check");
-    this->cancel_timeout("mqtt-subs-wave");
-  }
+  void forget_schedule() { this->cancel_interval("mqtt-subs-check"); }
   // Connected, with every subscription out.
   void online(mqtt::MQTTClientComponent *client) {
     client->connect_for_test();
-    while (client->is_connected() && this->next_topic_ < this->topics_.size())
-      this->send_wave_();
-    this->cancel_timeout("mqtt-subs-wave");
+    client->settle_subscriptions_for_test();
   }
 };
 

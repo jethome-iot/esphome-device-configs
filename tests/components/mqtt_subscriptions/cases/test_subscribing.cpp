@@ -16,191 +16,112 @@ static std::vector<std::string> topics(size_t begin, size_t end) {
   return out;
 }
 
-// Nine slots on topics t0…t8, three of each kind: waves of four, four and one.
+// Twelve slots on topics t0…t11, four of each kind, as many as the test's entity tables hold,
+// and four command topics of the client's own: one entry more than the pool lets out
+// unanswered, (15 + 1) * 2 > 31.
 class SubscribingTest : public SlotsTest {
  protected:
-  TestSubscriptions &boot_nine(uint32_t wave_timeout_ms = 60000) {
+  static constexpr size_t SLOTS = 12;
+
+  TestSubscriptions &boot_twelve() {
     const SlotKind kinds[] = {SlotKind::SENSOR, SlotKind::BINARY_SENSOR, SlotKind::TEXT_SENSOR};
     std::vector<SlotConfig> slots;
-    for (size_t i = 0; i < 9; i++)
+    for (size_t i = 0; i < SLOTS; i++)
       slots.push_back(slot_of(("S" + std::to_string(i)).c_str(), ("t" + std::to_string(i)).c_str(), kinds[i % 3]));
     this->plant(slots);
-    TestSubscriptions &s = this->boot([wave_timeout_ms](TestSubscriptions &before) {
-      before.set_max_slots(9);
-      before.set_wave_timeout(wave_timeout_ms);
-    });
-    this->client->subscribe(COMMAND, [this](const std::string &, const std::string &) { this->commands++; });
+    TestSubscriptions &s = this->boot([](TestSubscriptions &before) { before.set_max_slots(SLOTS); });
+    for (const std::string &command : commands())
+      this->client->subscribe(command, [this](const std::string &, const std::string &) { this->commands_heard++; });
     return s;
   }
-
-  void tick() { App.scheduler.call(millis()); }
-  void wait_ms(uint32_t ms) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-    this->tick();
-  }
-  // Our SUBSCRIBEs, in order: everything but the command topic.
-  std::vector<std::string> ours() const {
+  static std::vector<std::string> commands() {
     std::vector<std::string> out;
-    for (const std::string &topic : this->client->sent_subscribes) {
-      if (topic != COMMAND)
-        out.push_back(topic);
-    }
+    for (int i = 1; i <= 4; i++)
+      out.push_back("mqtt-subscriptions-test/switch/relay_" + std::to_string(i) + "/command");
     return out;
   }
+
   size_t ours_in_the_list() const {
     size_t count = 0;
-    for (const std::string &topic : topics(0, 9))
+    for (const std::string &topic : topics(0, SLOTS))
       count += this->subscriptions_to(topic);
     return count;
   }
+  // The client's list in order: ours from setup, then the command topics.
+  static std::vector<std::string> everything() {
+    std::vector<std::string> all = topics(0, SLOTS);
+    for (const std::string &command : commands())
+      all.push_back(command);
+    return all;
+  }
 
-  int commands{0};
+  int commands_heard{0};
 };
 
-TEST_F(SubscribingTest, TheClientsOwnListGoesFirstThenOursFourAtATime) {
-  EXPECT_EQ(MqttSubscriptions::SUBSCRIBE_WAVE, 4u);
-  this->boot_nine();
-  EXPECT_EQ(this->ours_in_the_list(), 0u);
-  this->client->connect_for_test();
-  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>{COMMAND});
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-
-  // A wave is in once each topic has had its message; a second one of the same topic is not
-  // another topic's.
-  this->deliver("t0", "1");
-  this->deliver("t0", "2");
-  this->deliver("t1", "ON");
-  this->deliver("t2", "x");
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->deliver("t3", "1");
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 8));
-  for (const std::string &topic : topics(4, 8))
-    this->deliver(topic, "1");
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 9));
-
-  // The last wave's answer sends nothing more, and each topic is in the list once.
-  this->deliver("t8", "1");
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 9));
-  EXPECT_EQ(this->ours_in_the_list(), 9u);
-  EXPECT_EQ(this->subscriptions_to(COMMAND), 1u);
+// The slots join the client's list once, at setup; nothing goes out before a connection.
+TEST_F(SubscribingTest, TheSlotsJoinTheClientsListOnceAtSetup) {
+  this->boot_twelve();
+  EXPECT_EQ(this->ours_in_the_list(), SLOTS);
+  for (const std::string &topic : topics(0, SLOTS))
+    EXPECT_EQ(this->subscriptions_to(topic), 1u) << topic;
+  EXPECT_TRUE(this->client->sent_subscribes.empty());
 }
 
-// A topic with no retained value never answers: its wave is in after the timeout.
-TEST_F(SubscribingTest, UnansweredTheNextWaveWaitsForTheTimeout) {
-  this->boot_nine(200);
+// The client sends the list as the pool has room: fifteen unanswered at most, the rest once the
+// broker has answered, and each entry once.
+TEST_F(SubscribingTest, AConnectSendsTheWholeListAsThePoolHasRoom) {
+  this->boot_twelve();
+  const std::vector<std::string> all = everything();
   this->client->connect_for_test();
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->wait_ms(250);
-  EXPECT_EQ(this->ours(), topics(0, 8));
-  this->wait_ms(250);
-  EXPECT_EQ(this->ours(), topics(0, 9));
-  this->wait_ms(250);
-  EXPECT_EQ(this->ours(), topics(0, 9));
-}
+  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>(all.begin(), all.begin() + 15));
+  EXPECT_EQ(this->client->resubscribe_for_test(), 0u);  // nothing answered yet
 
-// A first answer restarts the wait, a repeated one does not: chatter on one topic cannot hold
-// back the rest.
-TEST_F(SubscribingTest, AFirstAnswerRestartsTheTimeout) {
-  this->boot_nine(1000);
-  this->client->connect_for_test();
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->wait_ms(500);
-  ASSERT_EQ(this->ours(), topics(0, 4));
-  this->deliver("t0", "1");  // due now at +1500
-  this->wait_ms(700);
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->deliver("t0", "2");
-  this->wait_ms(500);
-  EXPECT_EQ(this->ours(), topics(0, 8));
-}
+  this->client->answer_subscribes_for_test();
+  EXPECT_EQ(this->client->resubscribe_for_test(), 1u);
+  EXPECT_EQ(this->client->sent_subscribes, all);
+  this->client->answer_subscribes_for_test();
+  EXPECT_EQ(this->client->resubscribe_for_test(), 0u);
 
-// The client sends its whole list again on every connect; ours are not in it by then.
-TEST_F(SubscribingTest, AReconnectStartsOverAndOursNeverRideTheClientsBurst) {
-  this->boot_nine();
-  this->online();
-  EXPECT_EQ(this->ours_in_the_list(), 9u);
-  this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
-  EXPECT_EQ(this->ours_in_the_list(), 0u);
-  EXPECT_EQ(this->subscriptions_to(COMMAND), 1u);
-
-  this->client->sent_subscribes.clear();
-  this->client->connect_for_test();
-  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>{COMMAND});
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
   this->deliver("t1", "ON");
   EXPECT_EQ(this->subs->binary(1)->state, true);
 }
 
-TEST_F(SubscribingTest, ADisconnectMidWaveStopsTheWaves) {
-  this->boot_nine(30);
-  this->client->connect_for_test();
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-  this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
-  EXPECT_EQ(this->ours_in_the_list(), 0u);
-  this->wait_ms(60);
-  this->wait_ms(60);
-  EXPECT_EQ(this->ours(), topics(0, 4));
-
-  this->client->sent_subscribes.clear();
-  this->client->connect_for_test();
-  this->tick();
-  EXPECT_EQ(this->ours(), topics(0, 4));
-}
-
-// esp-mqtt may report a reconnect whose disconnect never reached the loop.
-TEST_F(SubscribingTest, AConnectWithNoDisconnectBeforeItLeavesOursInOnce) {
-  this->boot_nine();
+// Ours stay in the client's list over a disconnect, and every entry goes out again once.
+TEST_F(SubscribingTest, AReconnectSendsEveryEntryAgainOnce) {
+  this->boot_twelve();
   this->online();
+  this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
+  EXPECT_EQ(this->ours_in_the_list(), SLOTS);
+  EXPECT_EQ(this->subscriptions_to(COMMAND), 1u);
+
   this->client->sent_subscribes.clear();
   this->client->connect_for_test();
-  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>{COMMAND});
-  this->subs->subscribe_all();
-  EXPECT_EQ(this->ours(), topics(0, 9));
-  for (const std::string &topic : topics(0, 9))
-    EXPECT_EQ(this->subscriptions_to(topic), 1u) << topic;
+  EXPECT_EQ(this->client->sent_subscribes.size(), 15u);
+  this->client->settle_subscriptions_for_test();
+  EXPECT_EQ(this->client->sent_subscribes, everything());
+  EXPECT_EQ(this->ours_in_the_list(), SLOTS);
+  this->deliver("t4", "ON");
+  EXPECT_EQ(this->subs->binary(4)->state, true);
+  this->deliver(COMMAND, "ON");
+  EXPECT_EQ(this->commands_heard, 1);
 }
 
-// esp-mqtt reconnects on its own; the client calls the connection its own only once its state
-// machine is back.
-TEST_F(SubscribingTest, TheWavesWaitForTheClientToTakeTheConnection) {
-  this->boot_nine(30);
-  this->client->backend_connect_for_test();
-  this->tick();
-  EXPECT_TRUE(this->client->sent_subscribes.empty());
-  this->wait_ms(60);
-  EXPECT_TRUE(this->client->sent_subscribes.empty());
-  this->client->take_connection_for_test();
-  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>{COMMAND});
-  this->wait_ms(60);
-  EXPECT_EQ(this->ours(), topics(0, 4));
-}
-
-// Ours are told apart by their callback, not their topic.
+// A slot on a command topic is an entry of its own; the command's entry keeps working.
 TEST_F(SubscribingTest, ASlotOnACommandTopicLeavesTheCommandSubscriptionAlone) {
   this->plant({slot_of("Mirror", COMMAND, SlotKind::TEXT_SENSOR)});
   TestSubscriptions &s = this->boot();
-  this->client->subscribe(COMMAND, [this](const std::string &, const std::string &) { this->commands++; });
+  this->client->subscribe(COMMAND, [this](const std::string &, const std::string &) { this->commands_heard++; });
   this->online();
   EXPECT_EQ(this->subscriptions_to(COMMAND), 2u);
   this->deliver(COMMAND, "ON");
   EXPECT_EQ(s.text(0)->state, "ON");
-  EXPECT_EQ(this->commands, 1);
+  EXPECT_EQ(this->commands_heard, 1);
   this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
-  EXPECT_EQ(this->subscriptions_to(COMMAND), 1u);
+  this->online();
+  EXPECT_EQ(this->subscriptions_to(COMMAND), 2u);
   this->deliver(COMMAND, "OFF");
-  EXPECT_EQ(s.text(0)->state, "ON");
-  EXPECT_EQ(this->commands, 2);
+  EXPECT_EQ(s.text(0)->state, "OFF");
+  EXPECT_EQ(this->commands_heard, 2);
 }
 
 TEST_F(SubscribingTest, SuspendedSlotsAreNeverSubscribed) {
@@ -209,9 +130,9 @@ TEST_F(SubscribingTest, SuspendedSlotsAreNeverSubscribed) {
   this->board.panic = true;
   TestSubscriptions &s = this->boot();
   ASSERT_TRUE(s.suspended());
+  EXPECT_TRUE(this->client->subscriptions().empty());
   for (int i = 0; i < 2; i++) {
-    this->client->connect_for_test();
-    this->tick();
+    this->online();
     this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
   }
   EXPECT_TRUE(this->client->sent_subscribes.empty());
