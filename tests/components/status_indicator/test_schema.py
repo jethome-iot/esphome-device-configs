@@ -533,6 +533,7 @@ FEATURES = Path(__file__).resolve().parents[3] / "devices/JXD/packages/features"
 OWNERS = {
     "temperature.yaml": ("sensor_fault_bits", "reboot_reason_bits"),
     "climates.yaml": ("sensor_fault_bits",),
+    "../boards/jxd-d3-pm3-3-rev1.2.yaml": ("sensor_fault_bits",),
 }
 
 

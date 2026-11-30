@@ -1,0 +1,35 @@
+# The meter's board page (LEFT from the main page, see buttons.yaml): voltage, current and active
+# power per phase, and the line frequency. It takes no keys.
+script:
+  - id: board_page_show
+    then:
+      - lambda: id(display1).show_page(id(meter_page));
+
+  - id: board_page_key
+    parameters:
+      button: string
+    then:
+      - lambda: return;
+
+display:
+  - platform: ssd1306_i2c
+    id: !extend display1
+    pages:
+      - id: meter_page
+        lambda: |-
+          auto value = [](float v, const char *fmt) {
+            return std::isnan(v) ? std::string("--") : str_sprintf(fmt, v);
+          };
+          const char *names[3] = {"L1", "L2", "L3"};
+          sensor::Sensor *u[3] = {id(voltage_l1), id(voltage_l2), id(voltage_l3)};
+          sensor::Sensor *i[3] = {id(current_l1), id(current_l2), id(current_l3)};
+          sensor::Sensor *p[3] = {id(power_l1), id(power_l2), id(power_l3)};
+          const int row = 14;
+          for (int n = 0; n < 3; n++) {
+            const int y = n * row;
+            it.printf(0, y, id(f6x12), "%s", names[n]);
+            it.printf(16, y, id(f6x12), "%s", value(u[n]->state, "%.0fV").c_str());
+            it.printf(52, y, id(f6x12), "%s", value(i[n]->state, "%.2fA").c_str());
+            it.printf(127, y, id(f6x12), TextAlign::TOP_RIGHT, "%s", value(p[n]->state, "%.0fW").c_str());
+          }
+          it.printf(0, 3 * row + 4, id(f6x12), "%s", value(id(line_frequency).state, "%.2f Hz").c_str());

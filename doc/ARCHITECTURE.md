@@ -19,9 +19,9 @@ role:
 
 | Directory            | Contents |
 | -------------------- | -------- |
-| `packages/boards/`   | Platform and the chips sitting on each board — `jxd-cpu-e1eth.yaml` (ESP32, api/provisioning/ota/logger/web_server, TMP102, LED, FN button, the identity EEPROM) and `jxd-d6-r6-rev1.2.yaml` (PCA9554 expander, 6 relays, 6 inputs, DS2484 1-Wire bridge) |
+| `packages/boards/`   | Platform and the chips sitting on each board — `jxd-cpu-e1eth.yaml` (ESP32, api/provisioning/ota/logger/web_server, TMP102, LED, FN button, the identity EEPROM) and `jxd-d6-r6-rev1.2.yaml` (PCA9554 expander, 6 relays, 6 inputs, DS2484 1-Wire bridge), `jxd-d3-pm3-3-rev1.2.yaml` (the PM380's metering board: SPI, the ATM90E32 and its entities) |
 | `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update` |
-| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the relay board's rows: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml`, `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
+| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the relay board's rows: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml` (the R6's board page), `meter-page.yaml` (the PM380's), `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
 | `packages/qemu/`     | Overlays that `scripts/qemu.sh` layers over the real config to run it in the emulator — never part of a firmware build |
 
 Shared code and tooling stay at the repository root:
@@ -168,7 +168,8 @@ Shared code and tooling stay at the repository root:
 - `sensor_fault_bits` and `reboot_reason_bits` (`boards/jxd-cpu-e1eth.yaml`) are `globals` that
   carry the reasons of features a device may leave out: each owning package sets and clears its
   own bit from `esphome: on_loop` (`features/temperature.yaml` bit 0 of both,
-  `features/climates.yaml` bit 1 of `sensor_fault_bits`), so the status LED and
+  `features/climates.yaml` bit 1, `boards/jxd-d3-pm3-3-rev1.2.yaml` bit 2 of
+  `sensor_fault_bits`), so the status LED and
   `reboot_required` name none of those features. A new reason takes the next free bit, listed in
   the CPU package.
 - `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a

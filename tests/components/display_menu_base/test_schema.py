@@ -351,13 +351,17 @@ class BoardPage(unittest.TestCase):
         self.assertIn("id(board_page_show)->execute()", buttons)
         self.assertIn("id(board_page_key)->execute(", buttons)
 
-    def test_the_status_page_provides_both_scripts(self):
-        scripts = {
-            script["id"]: script
-            for script in yaml_util.load_yaml(DISPLAY / "status-page.yaml")["script"]
-        }
-        self.assertIn("board_page_show", scripts)
-        self.assertEqual(scripts["board_page_key"]["parameters"], {"button": "string"})
+    def test_each_board_page_provides_both_scripts(self):
+        for name in ("status-page.yaml", "meter-page.yaml"):
+            scripts = {
+                script["id"]: script
+                for script in yaml_util.load_yaml(DISPLAY / name)["script"]
+            }
+            with self.subTest(page=name):
+                self.assertIn("board_page_show", scripts)
+                self.assertEqual(
+                    scripts["board_page_key"]["parameters"], {"button": "string"}
+                )
 
 
 if __name__ == "__main__":

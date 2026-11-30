@@ -1,0 +1,176 @@
+# JXD-D3-PM3-3 rev 1.2: three-phase metering board, an ATM90E32AS on hardware SPI behind a
+# digital isolator. Chip select on connector pin 20 (GPIO15), measured on the board this is built
+# for. The metering board also takes pins 11-14, so a meter carries no UART package.
+# Details: doc/METER.md
+substitutions:
+  # Gains for the board's dividers and an SCT-013-000 100 A / 50 mA current transformer at PGA 2X
+  # (Outline, JXD-D3-PM3-3). The factory calibration record replaces them later (#302).
+  meter_gain_voltage: "39470"
+  meter_gain_ct: "65327"
+
+spi:
+  - id: meter_spi
+    interface: hardware
+    clk_pin: GPIO14
+    mosi_pin: GPIO13
+    miso_pin:
+      number: GPIO12
+      # MTDI must read low at reset. Rev 1.0 needed a pull-down on SDO for it (Outline); the
+      # bench rev 1.2 boots as it is.
+      ignore_strapping_warning: true
+
+web_server:
+  sorting_groups:
+    - id: group_meter
+      name: "Meter"
+      sorting_weight: 10
+    - id: group_energy
+      name: "Energy"
+      sorting_weight: 15
+
+sensor:
+  - platform: atm90e32
+    id: atm90e32_meter
+    spi_id: meter_spi
+    cs_pin: GPIO15
+    line_frequency: 50Hz
+    current_phases: 3
+    gain_pga: 2X
+    update_interval: 2s
+    phase_a:
+      gain_voltage: ${meter_gain_voltage}
+      gain_ct: ${meter_gain_ct}
+      voltage:
+        name: "Voltage L1"
+        id: voltage_l1
+        web_server: {sorting_group_id: group_meter, sorting_weight: 1}
+      current:
+        name: "Current L1"
+        id: current_l1
+        web_server: {sorting_group_id: group_meter, sorting_weight: 2}
+      power:
+        name: "Power L1"
+        id: power_l1
+        web_server: {sorting_group_id: group_meter, sorting_weight: 3}
+      reactive_power:
+        name: "Reactive Power L1"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 4}
+      apparent_power:
+        name: "Apparent Power L1"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 5}
+      power_factor:
+        name: "Power Factor L1"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 6}
+      phase_angle:
+        name: "Phase Angle L1"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 7}
+      forward_active_energy:
+        name: "Energy L1"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 1}
+      reverse_active_energy:
+        name: "Returned Energy L1"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 2}
+    phase_b:
+      gain_voltage: ${meter_gain_voltage}
+      gain_ct: ${meter_gain_ct}
+      voltage:
+        name: "Voltage L2"
+        id: voltage_l2
+        web_server: {sorting_group_id: group_meter, sorting_weight: 11}
+      current:
+        name: "Current L2"
+        id: current_l2
+        web_server: {sorting_group_id: group_meter, sorting_weight: 12}
+      power:
+        name: "Power L2"
+        id: power_l2
+        web_server: {sorting_group_id: group_meter, sorting_weight: 13}
+      reactive_power:
+        name: "Reactive Power L2"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 14}
+      apparent_power:
+        name: "Apparent Power L2"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 15}
+      power_factor:
+        name: "Power Factor L2"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 16}
+      phase_angle:
+        name: "Phase Angle L2"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 17}
+      forward_active_energy:
+        name: "Energy L2"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 11}
+      reverse_active_energy:
+        name: "Returned Energy L2"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 12}
+    phase_c:
+      gain_voltage: ${meter_gain_voltage}
+      gain_ct: ${meter_gain_ct}
+      voltage:
+        name: "Voltage L3"
+        id: voltage_l3
+        web_server: {sorting_group_id: group_meter, sorting_weight: 21}
+      current:
+        name: "Current L3"
+        id: current_l3
+        web_server: {sorting_group_id: group_meter, sorting_weight: 22}
+      power:
+        name: "Power L3"
+        id: power_l3
+        web_server: {sorting_group_id: group_meter, sorting_weight: 23}
+      reactive_power:
+        name: "Reactive Power L3"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 24}
+      apparent_power:
+        name: "Apparent Power L3"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 25}
+      power_factor:
+        name: "Power Factor L3"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 26}
+      phase_angle:
+        name: "Phase Angle L3"
+        web_server: {sorting_group_id: group_meter, sorting_weight: 27}
+      forward_active_energy:
+        name: "Energy L3"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 21}
+      reverse_active_energy:
+        name: "Returned Energy L3"
+        web_server: {sorting_group_id: group_energy, sorting_weight: 22}
+    frequency:
+      name: "Frequency"
+      id: line_frequency
+      web_server: {sorting_group_id: group_meter, sorting_weight: 30}
+    chip_temperature:
+      name: "Meter Temperature"
+      web_server: {sorting_group_id: group_system, sorting_weight: 2}
+
+text_sensor:
+  - platform: atm90e32
+    id: atm90e32_meter
+    phase_status:
+      phase_a:
+        name: "Status L1"
+        entity_category: diagnostic
+        web_server: {sorting_group_id: group_meter, sorting_weight: 41}
+      phase_b:
+        name: "Status L2"
+        entity_category: diagnostic
+        web_server: {sorting_group_id: group_meter, sorting_weight: 42}
+      phase_c:
+        name: "Status L3"
+        entity_category: diagnostic
+        web_server: {sorting_group_id: group_meter, sorting_weight: 43}
+    frequency_status:
+      name: "Frequency Status"
+      entity_category: diagnostic
+      web_server: {sorting_group_id: group_meter, sorting_weight: 44}
+
+esphome:
+  on_loop:
+    # The meter's bit in the CPU package's sensor flags: the chip stopped answering.
+    - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(atm90e32_meter)->status_has_warning() || id(atm90e32_meter)->status_has_error())
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;

@@ -137,6 +137,7 @@ preferences:
 # overwrites another's and features/status-led.yaml and reboot-required.yaml name none of them.
 #   sensor_fault_bits:  bit 0 temperature slots (features/temperature.yaml)
 #                       bit 1 thermostats (features/climates.yaml)
+#                       bit 2 the metering chip (boards/jxd-d3-pm3-3-rev1.2.yaml)
 #   reboot_reason_bits: bit 0 temperature slots (features/temperature.yaml)
 globals:
   - id: sensor_fault_bits

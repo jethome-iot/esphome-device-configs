@@ -1,0 +1,10 @@
+# Per-device QEMU overlay, applied last by `scripts/qemu.sh`: the display panel this device
+# carries. The emulator has no model of the meter's SPI chip, so the meter's entities stay and
+# are never polled.
+
+packages:
+  panel: !include panel-jxd-display.yaml
+
+sensor:
+  - id: !extend atm90e32_meter
+    update_interval: never
