@@ -31,8 +31,8 @@ namespace esphome::web_origin_guard {
 bool host_names_device(std::string_view host, std::string_view name);
 
 /// Whether the captive portal runs: it answers every host then, since a phone looks for it by
-/// probing a host of its own vendor's. Its access point too: WiFi turned off (Network mode
-/// Ethernet) takes the access point down without ending the portal.
+/// probing a host of its own vendor's. Its access point too: before ESPHome 2026.11, WiFi turned
+/// off (Network mode Ethernet) took the access point down without ending the portal.
 inline bool captive_portal_active() {
 #ifdef USE_CAPTIVE_PORTAL
   return captive_portal::global_captive_portal != nullptr && captive_portal::global_captive_portal->is_active() &&
@@ -182,8 +182,9 @@ class WebOriginGuard : public AsyncWebHandler {
 };
 
 // Claims a request only in order to refuse it: an allowed request is not claimed and falls
-// through to the handler that would have served it. Registered ahead of every other handler,
-// so it covers what neither our wrapper nor upstream's add_handler() guard reaches: whatever is
+// through to the handler that would have served it. Registered ahead of every other handler, so
+// its Host check covers every one of them, upstream's add_handler() guard checking Origin alone,
+// and its Origin check covers what neither our wrapper nor that guard reaches: whatever is
 // registered with add_handler_without_auth(), the captive portal among it.
 class CrossOriginRefuser : public AsyncWebHandler, public Component {
  public:

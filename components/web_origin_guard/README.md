@@ -62,11 +62,13 @@ a handler may stream straight to a file. A refused `POST /files/write` opens no 
 no bytes.
 
 **The catch-all.** `CrossOriginRefuser` is a component with no YAML of its own, registered ahead
-of every handler on the server, whose `canHandle` is exactly "this request is cross-origin". It
-claims a request only in order to refuse it, so an allowed request falls through to whatever
-would have served it. It covers what nothing else does: whatever is registered with
-`add_handler_without_auth()`, the captive portal among it; before 2026.11 that also took in
-`web_server`'s REST routes and its OTA handler at `/update`. It is
+of every handler on the server, whose `canHandle` is exactly "this request is refused": its
+`Host` does not name the device, or it is cross-origin. It claims a request only in order to
+refuse it, so an allowed request falls through to whatever would have served it. Its `Host`
+check covers every handler, `web_server`'s REST routes, `/events` and its OTA handler at
+`/update` among them, since upstream's guard reads `Origin` alone. Its `Origin` check covers
+what nothing else does: whatever is registered with `add_handler_without_auth()`, the captive
+portal among it; before 2026.11 that also took in `web_server`'s routes. It is
 registered without authentication on purpose — a request from another site should be refused
 outright, not answered with a challenge that makes the browser ask the person for credentials.
 

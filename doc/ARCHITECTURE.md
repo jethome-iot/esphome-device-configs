@@ -325,10 +325,11 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   (`host_names_device()`, against `App.get_name()`), which upstream does not check, except for a
   `GET` that comes in on the access point's address while `captive_portal` is active. Upstream
   does not wrap what `add_handler_without_auth()` registers, `captive_portal` among it, so only
-  the catch-all covers that; for everything else the two checks run one after the other (#348). The catch-all sits in front of every handler only
-  because it sets up at `setup_priority::WIFI`, above `web_server` and ours at `WIFI - 1` and
-  above the web_server OTA platform at `AFTER_WIFI`, and registers without auth, so it answers
-  before upstream's wrapper of the handler behind it. It writes its `403` through `httpd_resp_*`,
+  the catch-all covers that; for everything else the two checks run one after the other (#348).
+  The catch-all sits in front of every handler only because it sets up at
+  `setup_priority::WIFI`, above `web_server` and ours at `WIFI - 1` and above the web_server OTA
+  platform at `AFTER_WIFI`, and registers without auth, so it answers before upstream's wrapper of
+  the handler behind it. It writes its `403` through `httpd_resp_*`,
   as it did when `AsyncWebServerRequest::send()` mapped `403` to a 500. `send()` still maps every
   status outside 200, 204, 400, 401, 403, 404, 409 and 422 to a 500, which is why
   `web_device_dashboard` and the three editors each carry a `send_status_` of their own and
