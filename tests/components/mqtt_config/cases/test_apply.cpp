@@ -6,8 +6,8 @@ class ApplyTest : public MqttTest {};
 
 static const std::string STATUS_TOPIC = std::string(NODE_PREFIX) + "/status";
 
-// Codegen compiles `<node>/status`; each device's own prefix carries the MAC.
-TEST_F(ApplyTest, NothingStoredRetargetsTheStatusTopicsAndLeavesTheClientIdle) {
+// Codegen compiles the status topics on the prefix with the MAC; nothing stored keeps them.
+TEST_F(ApplyTest, NothingStoredKeepsTheStatusTopicsAndLeavesTheClientIdle) {
   TestConfig &c = this->boot();
   EXPECT_EQ(this->client->birth_message().topic, STATUS_TOPIC);
   EXPECT_EQ(this->client->birth_message().payload, "online");
