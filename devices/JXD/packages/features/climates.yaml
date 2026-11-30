@@ -10,6 +10,25 @@ web_server:
       name: "Climate"
       sorting_weight: 35
 
+esphome:
+  on_loop:
+    # The thermostats' bit in the CPU package's sensor flags: a running thermostat whose sensor
+    # went stale.
+    - lambda: |-
+        const uint32_t bit = 1u << 1;
+        bool stale = false;
+        for (const auto &doc : id(climates)->store().all()) {
+          const auto *runtime = id(climates)->runtime(doc->id);
+          if (runtime != nullptr && runtime->fault() == climate_hub::HubFault::SENSOR_STALE) {
+            stale = true;
+            break;
+          }
+        }
+        if (stale)
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+
 climate_hub:
   id: climates
   storage: user_storage

@@ -34,3 +34,18 @@ script:
 # The slots the dashboard lists, forgets and assigns. Needs the web-device-dashboard package.
 web_device_dashboard:
   dallas_scan_id: temps
+
+esphome:
+  on_loop:
+    # The slots' bits in the CPU package's flags, every pass as the readers check them: a slot
+    # without readings, and a slot assigned or forgotten since boot.
+    - lambda: |-
+        const uint32_t bit = 1u << 0;
+        if (id(temps)->status_has_warning())
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+        if (id(temps)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
