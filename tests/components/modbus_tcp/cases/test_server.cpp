@@ -23,7 +23,7 @@ class TestableServer : public ModbusTcpServer {
 /// local end of one of the cases' own client connections, which the kernel takes from the same range.
 static uint16_t free_port() {
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  struct sockaddr_in address {};
+  struct sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   socklen_t length = sizeof(address);
@@ -60,7 +60,7 @@ class Sockets : public Server {
   /// A connected client, or -1 with errno set when nothing listens.
   int connect_to(uint16_t port) {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in address {};
+    struct sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -279,7 +279,7 @@ TEST_F(Sockets, MovesToANewPort) {
 // Another server holds the port: the component listens once it is free again.
 TEST_F(Sockets, TriesAgainWhileThePortIsTaken) {
   const int holder = ::socket(AF_INET, SOCK_STREAM, 0);
-  struct sockaddr_in address {};
+  struct sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_port = htons(this->port);
   address.sin_addr.s_addr = htonl(INADDR_ANY);
