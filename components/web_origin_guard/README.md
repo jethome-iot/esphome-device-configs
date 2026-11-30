@@ -68,8 +68,8 @@ of every handler on the server, whose `canHandle` is exactly "this request is re
 refuse it, so an allowed request falls through to whatever would have served it. Its `Host`
 check covers every handler, `web_server`'s REST routes, `/events` and its OTA handler at
 `/update` among them, since upstream's guard takes any `Host` the `Origin` matches. Its `Origin`
-check covers what nothing else does: whatever is registered with `add_handler_without_auth()`, the captive
-portal among it; before 2026.11 that also took in `web_server`'s routes. It is
+check covers what nothing else does: whatever is registered with `add_handler_without_auth()`,
+the captive portal among it; before 2026.11 that also took in `web_server`'s routes. It is
 registered without authentication on purpose — a request from another site should be refused
 outright, not answered with a challenge that makes the browser ask the person for credentials.
 
