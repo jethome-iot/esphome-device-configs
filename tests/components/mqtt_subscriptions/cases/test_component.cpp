@@ -6,6 +6,12 @@ namespace esphome::mqtt_subscriptions::testing {
 
 using Result = MqttSubscriptions::Result;
 
+// get_name() is deprecated from ESPHome 2026.11 on.
+static std::string name_of(const EntityBase *entity) {
+  char buf[ENTITY_NAME_BUF_SIZE];
+  return entity->get_name_to(buf).str();
+}
+
 static mqtt_config::CrashGuardRecord armed_streak(uint8_t streak) {
   return mqtt_config::CrashGuardRecord{mqtt_config::CRASH_GUARD_MAGIC, streak, 1, {0, 0}};
 }
@@ -43,16 +49,16 @@ TEST_F(ComponentTest, EachEnabledSlotIsAnEntityOfItsKind) {
   ASSERT_EQ(App.get_text_sensors().size(), texts + 1);
   sensor::Sensor *sensor = s.sensor(0);
   EXPECT_EQ(App.get_sensors()[sensors], sensor);
-  EXPECT_EQ(sensor->get_name(), "Outdoor temperature");
+  EXPECT_EQ(name_of(sensor), "Outdoor temperature");
   EXPECT_EQ(sensor->get_object_id_hash(), fnv1_hash("outdoor_temperature"));
   EXPECT_EQ(sensor->get_unit_of_measurement_ref(), "°C");
   EXPECT_EQ(sensor->get_accuracy_decimals(), 2);
   EXPECT_EQ(sensor->get_state_class(), sensor::STATE_CLASS_MEASUREMENT);
   EXPECT_FALSE(sensor->is_internal());
   EXPECT_EQ(App.get_binary_sensors()[binaries], s.binary(1));
-  EXPECT_EQ(s.binary(1)->get_name(), "Garage door");
+  EXPECT_EQ(name_of(s.binary(1)), "Garage door");
   EXPECT_EQ(App.get_text_sensors()[texts], s.text(2));
-  EXPECT_EQ(s.text(2)->get_name(), "Weather");
+  EXPECT_EQ(name_of(s.text(2)), "Weather");
   EXPECT_FALSE(s.active(3));
   EXPECT_EQ(s.state(3), SlotState::OFF);
   EXPECT_FALSE(s.reboot_required());
