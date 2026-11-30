@@ -2,8 +2,9 @@
 
 Its schema and codegen are upstream's own, loaded from the installed ESPHome under a private
 name because this module shadows it: the keys, the defaults and every setter call stay exact,
-so mqtt_config's final_validate sees the real block and its tests see what codegen set. Only
-the platform check and the socket accounting are dropped. The C++ next to this file replaces
+so mqtt_config's final_validate sees the real block and its tests see what codegen set. The
+platform check, the socket accounting and the IPv4 request are dropped, and max_payload_size
+gets ESP32's default, which upstream gives no host build. The C++ next to this file replaces
 the client and the entity classes with ones a test drives in place of a broker.
 """
 
