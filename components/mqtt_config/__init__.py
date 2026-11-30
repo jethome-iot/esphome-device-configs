@@ -9,6 +9,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.components import logger, mqtt
+from esphome.components.const import CONF_VERIFY_SSL
 from esphome.const import (
     CONF_BIRTH_MESSAGE,
     CONF_BROKER,
@@ -32,6 +33,7 @@ from esphome.const import (
     CONF_REBOOT_TIMEOUT,
     CONF_RETAIN,
     CONF_SHUTDOWN_MESSAGE,
+    CONF_SKIP_CERT_CN_CHECK,
     CONF_STATE_TOPIC,
     CONF_TOPIC,
     CONF_TOPIC_PREFIX,
@@ -50,6 +52,8 @@ CONF_MQTT_PARENT_ID = "mqtt_parent_id"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
+CONF_TLS = "tls"
+CONF_TRANSPORT = "transport"
 # Upstream buffers an inbound message whole before it reads the topic; 48 KiB aborted the
 # device (#152). Larger ones are dropped unread from 2026.11 on.
 MAX_INBOUND_PAYLOAD = 8192
@@ -76,7 +80,10 @@ TLS_KEYS = (
     CONF_CERTIFICATE_AUTHORITY,
     CONF_CLIENT_CERTIFICATE,
     CONF_CLIENT_CERTIFICATE_KEY,
+    CONF_VERIFY_SSL,
 )
+# Upstream turns TLS on for these when true, skip_cert_cn_check having a default of false.
+TLS_FLAGS = (CONF_SKIP_CERT_CN_CHECK, CONF_TLS)
 
 
 def _check_mqtt_block(conf):
@@ -145,8 +152,16 @@ def _check_mqtt_block(conf):
                 f"mqtt_config sends '{key}' to each device's '<topic prefix>/status': set "
                 f"its 'topic' to '{CORE.name}/status' or leave the block out"
             )
+    # The settings, the port's default 1883 among them, are for MQTT over a plain socket.
+    if (transport := conf.get(CONF_TRANSPORT, "tcp")) != "tcp":
+        return (
+            f"mqtt_config has no WebSocket transport: remove 'transport: {transport}'"
+        )
     for key in TLS_KEYS:
         if key in conf:
+            return f"mqtt_config has no TLS yet: remove '{key}'"
+    for key in TLS_FLAGS:
+        if conf.get(key):
             return f"mqtt_config has no TLS yet: remove '{key}'"
     return None
 

@@ -219,6 +219,27 @@ class FinalValidate(unittest.TestCase):
             client_certificate="cert",
             client_certificate_key="key",
         )
+        # Each of these turns TLS on in upstream's schema since 2026.11.
+        self.assert_refused("mqtt_config has no TLS yet: remove 'tls'", tls=True)
+        self.assert_refused(
+            "mqtt_config has no TLS yet: remove 'verify_ssl'", verify_ssl=False
+        )
+        self.assert_refused(
+            "mqtt_config has no TLS yet: remove 'skip_cert_cn_check'",
+            skip_cert_cn_check=True,
+        )
+
+    def test_tls_turned_off_passes(self):
+        self.final_validate(self.mqtt_block(tls=False, skip_cert_cn_check=False))
+
+    def test_a_websocket_transport_is_refused(self):
+        for transport in ("ws", "wss"):
+            with self.subTest(transport=transport):
+                self.assert_refused(
+                    f"mqtt_config has no WebSocket transport: remove 'transport: {transport}'",
+                    transport=transport,
+                )
+        self.final_validate(self.mqtt_block(transport="tcp"))
 
     def test_the_first_fault_is_the_answer(self):
         self.assert_refused(
