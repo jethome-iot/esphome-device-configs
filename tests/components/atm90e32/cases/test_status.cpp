@@ -137,8 +137,10 @@ TEST(Status, AWarnOutChangeReadsTheFlagsAtOnce) {
   access.component.add_status_flag(&warning, WARNOUT, 1);
   access.component.add_status_flag(&crc, CRC, 1 << 0);
   access.chip.set(ATM90E32_REGISTER_CRCERRSTATUS, 1);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
 
   warnout.level = true;
+  delay(101);
   access.loop_pins();
 
   EXPECT_TRUE(warning.state);
@@ -176,6 +178,7 @@ TEST(Status, Irq0IsServedAtMostEvery100ms) {
   binary_sensor::BinarySensor over_current_a;
   access.component.set_irq0_pin(&irq0);
   access.component.add_status_flag(&over_current_a, EMMSTATE0, 1 << 15);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
   irq0.level = true;
   delay(101);
   access.loop_pins();
@@ -189,23 +192,31 @@ TEST(Status, Irq0IsServedAtMostEvery100ms) {
   EXPECT_GT(access.chip.reads(), after_first);
 }
 
-TEST(Status, WhileTheChipIsSilentTheIrqPinReadsNothing) {
+TEST(Status, ASilentChipGetsNoFlagsFromTheIrqPin) {
   Access access;
   FakePin irq0;
   binary_sensor::BinarySensor over_current_a;
   access.component.set_irq0_pin(&irq0);
   access.component.add_status_flag(&over_current_a, EMMSTATE0, 1 << 15);
+  // The chip went silent after the last update: no warning status yet, MeterEn reads 0.
   access.chip.set(ATM90E32_REGISTER_METEREN, 0);
-  access.component.update();  // MeterEn reads 0: the comm status goes to warning
-  ASSERT_TRUE(access.component.status_has_warning());
+  access.chip.set(ATM90E32_REGISTER_EMMSTATE0, 1 << 15);
+  access.chip.set(ATM90E32_REGISTER_EMMINTSTATE0, 1 << 15);
+  ASSERT_FALSE(access.component.status_has_warning());
   irq0.level = true;
   delay(101);
-  const size_t before = access.chip.reads();
 
   access.loop_pins();
 
-  EXPECT_EQ(access.chip.reads(), before);
   EXPECT_FALSE(over_current_a.has_state());
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTSTATE0), 1 << 15);
+
+  // It answers again: the next service, 100 ms on, reads and clears.
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
+  delay(101);
+  access.loop_pins();
+  EXPECT_TRUE(over_current_a.state);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTSTATE0), 0);
 }
 
 TEST(Status, AQuietIrq0ReadsNothing) {

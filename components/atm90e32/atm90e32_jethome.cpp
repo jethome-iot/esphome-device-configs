@@ -329,24 +329,25 @@ void ATM90E32Component::configure_jethome_() {
 
 void ATM90E32Component::loop_jethome_() {
 #ifdef USE_BINARY_SENSOR
-  // update() sets the warning status when the chip stops answering (MeterEn reads back wrong;
-  // nothing else in the component sets it). Flags read from a dead bus mean nothing, so the pins
-  // wait until it answers again.
-  if (this->status_has_warning())
+  // WarnOut is a level: the flags are read when it changes. IRQ0 latches: it stays asserted until
+  // the events are cleared.
+  const bool warn = this->jh_warnout_pin_ != nullptr && this->jh_warnout_pin_->digital_read();
+  const bool warn_changed = this->jh_warnout_pin_ != nullptr && warn != this->jh_last_warn_;
+  const bool irq = this->jh_irq0_pin_ != nullptr && this->jh_irq0_pin_->digital_read();
+  if (!warn_changed && !irq)
     return;
-  bool read_flags = false;
-  if (this->jh_warnout_pin_ != nullptr) {
-    // WarnOut is a level: the flags are read when it changes.
-    const bool warn = this->jh_warnout_pin_->digital_read();
-    if (warn != this->jh_last_warn_) {
-      this->jh_last_warn_ = warn;
-      read_flags = true;
-    }
-  }
-  // A flag that keeps changing would hold IRQ0; it is served at most every 100 ms.
+  // A flag that keeps changing would hold IRQ0, and a silent chip keeps a change pending: the pins
+  // are served at most every 100 ms.
   const uint32_t now = millis();
-  if (this->jh_irq0_pin_ != nullptr && this->jh_irq0_pin_->digital_read() && now - this->jh_last_irq_ms_ >= 100) {
-    this->jh_last_irq_ms_ = now;
+  if (now - this->jh_last_irq_ms_ < 100)
+    return;
+  this->jh_last_irq_ms_ = now;
+  // Flags read from a dead bus mean nothing. The warning status update() leaves can be an update
+  // interval old, so the chip is asked itself, as update() does: MeterEn reads back 1.
+  if (this->read16_(ATM90E32_REGISTER_METEREN) != 1)
+    return;
+  this->jh_last_warn_ = warn;
+  if (irq) {
     // The interrupt status bits latch a change; clearing them (write 1 to clear) releases IRQ0.
     const uint16_t int0 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE0);
     const uint16_t int1 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE1);
@@ -354,10 +355,8 @@ void ATM90E32Component::loop_jethome_() {
       this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, int0);
     if (int1 != 0)
       this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, int1);
-    read_flags = true;
   }
-  if (read_flags)
-    this->poll_jethome_status_();
+  this->poll_jethome_status_();
 #endif
 }
 
