@@ -142,6 +142,36 @@ TEST(ChipQuantities, SetupStartsTheOneSecondDrainOnlyForConfiguredEnergies) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_RPENERGYA), 700);
 }
 
+TEST(ChipQuantities, AChipTotalEnergyAloneStartsTheDrain) {
+  static auto &access = *new Access;  // the interval outlives the case, as above
+  static auto &total = *new sensor::Sensor;
+  access.component.set_total_reverse_active_energy_sensor(&total);
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.configure_chip();
+  access.chip.set(ATM90E32_REGISTER_ANENERGYT, 900);
+
+  delay(1001);
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_ANENERGYT), 0);
+}
+
+TEST(ChipQuantities, NoEnergySensorStartsNoDrain) {
+  static auto &access = *new Access;
+  static auto &neutral = *new sensor::Sensor;
+  access.component.set_neutral_current_sensor(&neutral);
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.configure_chip();
+  const size_t before = access.chip.reads();
+
+  delay(1001);
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(access.chip.reads(), before);
+}
+
 TEST(ChipQuantities, NoDrainWhileTheChipIsSilent) {
   Access access;
   sensor::Sensor total;
