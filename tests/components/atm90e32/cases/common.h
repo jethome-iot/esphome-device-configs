@@ -21,6 +21,7 @@ class ATM90E32CalibrationTestAccess {
   void configure_chip() { this->component.configure_chip_(); }
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
   void update_chip() { this->component.update_jethome_chip_(); }
+  float peak_current(uint8_t phase) { return this->component.get_phase_peak_current_(phase); }
   void drain_energy() { this->component.drain_jethome_energy_(); }
   // The count behind the total forward active energy, to start a case near a boundary.
   uint64_t &total_forward_active_count() { return this->component.jh_chip_.forward_active_energy; }
