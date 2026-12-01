@@ -215,6 +215,24 @@ TEST(ChipQuantities, EachDrainedRegisterFeedsItsOwnEnergy) {
   }
 }
 
+TEST(ChipQuantities, AnEnergyTotalCarriesPast32BitsWithoutLosingADrain) {
+  Access access;
+  sensor::Sensor total;
+  access.component.set_total_forward_active_energy_sensor(&total);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
+  // 2^32 counts are 13.4 MWh: eight days at 69 kW.
+  access.total_forward_active_count() = 0xFFFFFFFFull - 10;
+
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
+  access.drain_energy();  // crosses 2^32 between two publications
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 100);
+  access.update_chip();
+
+  EXPECT_EQ(access.total_forward_active_count(), 0xFFFFFFFFull - 10 + 60100);
+  EXPECT_FLOAT_EQ(total.get_state(),
+                  static_cast<float>(static_cast<double>(0xFFFFFFFFull - 10 + 60100) * 10.0 / 3200.0));
+}
+
 TEST(ChipQuantities, AChipTotalEnergyAloneStartsTheDrain) {
   static auto &access = *new Access;  // the interval outlives the case, as above
   static auto &total = *new sensor::Sensor;
