@@ -353,13 +353,13 @@ class ATM90E32Component final : public PollingComponent,
     sensor::Sensor *reverse_fundamental_energy_sensor{nullptr};
     sensor::Sensor *forward_harmonic_energy_sensor{nullptr};
     sensor::Sensor *reverse_harmonic_energy_sensor{nullptr};
-    uint32_t forward_reactive_energy{0};
-    uint32_t reverse_reactive_energy{0};
-    uint32_t apparent_energy{0};
-    uint32_t forward_fundamental_energy{0};
-    uint32_t reverse_fundamental_energy{0};
-    uint32_t forward_harmonic_energy{0};
-    uint32_t reverse_harmonic_energy{0};
+    uint64_t forward_reactive_energy{0};
+    uint64_t reverse_reactive_energy{0};
+    uint64_t apparent_energy{0};
+    uint64_t forward_fundamental_energy{0};
+    uint64_t reverse_fundamental_energy{0};
+    uint64_t forward_harmonic_energy{0};
+    uint64_t reverse_harmonic_energy{0};
   } jh_phase_[3];
   struct JetHomeChip {
     sensor::Sensor *neutral_current_sensor{nullptr};
@@ -378,15 +378,15 @@ class ATM90E32Component final : public PollingComponent,
     sensor::Sensor *total_reverse_fundamental_energy_sensor{nullptr};
     sensor::Sensor *total_forward_harmonic_energy_sensor{nullptr};
     sensor::Sensor *total_reverse_harmonic_energy_sensor{nullptr};
-    uint32_t forward_active_energy{0};
-    uint32_t reverse_active_energy{0};
-    uint32_t forward_reactive_energy{0};
-    uint32_t reverse_reactive_energy{0};
-    uint32_t apparent_energy{0};
-    uint32_t forward_fundamental_energy{0};
-    uint32_t reverse_fundamental_energy{0};
-    uint32_t forward_harmonic_energy{0};
-    uint32_t reverse_harmonic_energy{0};
+    uint64_t forward_active_energy{0};
+    uint64_t reverse_active_energy{0};
+    uint64_t forward_reactive_energy{0};
+    uint64_t reverse_reactive_energy{0};
+    uint64_t apparent_energy{0};
+    uint64_t forward_fundamental_energy{0};
+    uint64_t reverse_fundamental_energy{0};
+    uint64_t forward_harmonic_energy{0};
+    uint64_t reverse_harmonic_energy{0};
   } jh_chip_;
 #ifdef USE_BINARY_SENSOR
   struct JetHomeFlag {
@@ -402,7 +402,7 @@ class ATM90E32Component final : public PollingComponent,
 #endif
   GPIOPin *jh_irq0_pin_{nullptr};
   GPIOPin *jh_warnout_pin_{nullptr};
-  uint32_t jh_last_irq_ms_{0};
+  uint64_t jh_last_irq_ms_{0};
   bool jh_last_warn_{false};
   float jh_threshold_phase_loss_v_{NAN};
   float jh_threshold_neutral_current_a_{NAN};
@@ -412,7 +412,7 @@ class ATM90E32Component final : public PollingComponent,
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();
-  float accumulate_energy_(uint16_t a_register, uint32_t &total);
+  float accumulate_energy_(uint16_t a_register, uint64_t &total);
   bool has_jethome_energy_() const;
   void drain_jethome_energy_();
 

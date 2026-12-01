@@ -22,15 +22,11 @@ static constexpr float ENERGY_WH_PER_COUNT = 10.0f / 3200.0f;
 // Mean power registers: 32-bit two's complement, 0.00032 W (var, VA) per count (Table-13, -14).
 static constexpr float POWER_PER_COUNT = 0.00032f;
 
-float ATM90E32Component::accumulate_energy_(uint16_t a_register, uint32_t &total) {
-  // The register clears when read, so each read is the energy since the last one.
-  const uint16_t val = this->read16_(a_register);
-  if (UINT32_MAX - total > val) {
-    total += val;
-  } else {
-    total = val;
-  }
-  return total * ENERGY_WH_PER_COUNT;
+float ATM90E32Component::accumulate_energy_(uint16_t a_register, uint64_t &total) {
+  // The register clears when read, so each read is the energy since the last one. 64 bits never
+  // wrap: 32 would at 13.4 MWh, eight days at 69 kW, and lose what the sensor had not published.
+  total += this->read16_(a_register);
+  return static_cast<float>(static_cast<double>(total) * ENERGY_WH_PER_COUNT);
 }
 
 // The energy registers are 16-bit and clear on read: 65535 counts hold 204.8 Wh, which a 69 kW
@@ -40,7 +36,7 @@ static constexpr uint32_t ENERGY_DRAIN_MS = 1000;
 
 struct JetHomeEnergy {
   uint16_t a_register;
-  uint32_t *total;
+  uint64_t *total;
   sensor::Sensor *sensor;
 };
 
