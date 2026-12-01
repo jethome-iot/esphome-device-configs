@@ -33,6 +33,7 @@ tests/
       web_server_base       # stand-in for upstream's, so HTTP handlers run on the host
   components/
     atm90e32/                 # the copy over a fake ATM90E32AS: frames, lock, registers after setup
+    atm90e32_no_flags/        # the copy on a firmware without its binary_sensor platform
     automations/
       test.yaml             # host config: the component under test, its entities, the harness
       cases/                # the tests; common.h holds what they share
