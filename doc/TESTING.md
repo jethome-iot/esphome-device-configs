@@ -27,9 +27,13 @@ tests/
       one_wire_host         # test-only 1-Wire bus: the cases set what the boot scan found
       pid_host              # test-only key that pulls upstream's pid in: climate_hub's
                             # autotuner is checked against upstream's own
+      spi                   # stand-in for upstream's, which validates for ESP and RP2 only: an
+                            # SPI device builds on the host and talks to the case's fake chip
       web_server            # stand-in for upstream's, which builds for ESP platforms only
       web_server_base       # stand-in for upstream's, so HTTP handlers run on the host
   components/
+    atm90e32/                 # the copy over a fake ATM90E32AS: frames, lock, registers after setup
+    atm90e32_no_flags/        # the copy on a firmware without its binary_sensor platform
     automations/
       test.yaml             # host config: the component under test, its entities, the harness
       cases/                # the tests; common.h holds what they share
@@ -191,6 +195,10 @@ What it checks and its options are in [QEMU.md](QEMU.md#the-thermostat-smoke-che
   instead, and the hand-set flags would clash with it.
 - An I2C component validates on the host only with an `i2c:` bus that names a `device:`;
   nothing opens it. The suite drives the component over a fake `i2c::I2CBus` of its own.
+- An SPI component validates on the host with the harness `spi` in `external_components` and
+  an `spi:` block that has only an `id`; the device keeps upstream's `cs_pin`. The case attaches
+  a `spi::HostSPITarget` with `set_host_target()`, and every byte the component clocks goes to
+  it, chip select as `select()`.
 - A 1-Wire component needs `one_wire: - platform: one_wire_host` from the harness: upstream's
   `gpio` bus compiles on the host but does not link. The case sets the devices the boot scan
   found with `set_devices()`; every device answers all ones, so no scratch pad passes its

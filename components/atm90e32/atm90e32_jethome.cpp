@@ -1,0 +1,398 @@
+// JetHome: what this copy adds to upstream's atm90e32 (#382, #383). Upstream's own code stays in
+// atm90e32.cpp; scaling follows the datasheet, Atmel-46003, sections 5.5 and 5.6.
+
+#include "atm90e32.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
+
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
+namespace esphome::atm90e32 {
+
+static const char *const TAG = "atm90e32";
+
+// One count of an energy register is 0.01 CF; at upstream's meter constant of 3200 imp/kWh
+// (PLconst 0861C468H) that is 10/3200 Wh, the scale upstream's active energy uses.
+static constexpr float ENERGY_WH_PER_COUNT = 10.0f / 3200.0f;
+// Mean power registers: 32-bit two's complement, 0.00032 W (var, VA) per count (Table-13, -14).
+static constexpr float POWER_PER_COUNT = 0.00032f;
+
+float ATM90E32Component::accumulate_energy_(uint16_t a_register, uint64_t &total) {
+  // The register clears when read, so each read is the energy since the last one. 64 bits never
+  // wrap: 32 would at 13.4 MWh, eight days at 69 kW, and lose what the sensor had not published.
+  total += this->read16_(a_register);
+  return static_cast<float>(static_cast<double>(total) * ENERGY_WH_PER_COUNT);
+}
+
+// The energy registers are 16-bit and clear on read: 65535 counts hold 204.8 Wh, which a 69 kW
+// meter fills in under 11 s. Reading them only at the publish interval (60 s by default) would
+// lose energy, so every second a timer drains them into the 32-bit totals the sensors publish.
+static constexpr uint32_t ENERGY_DRAIN_MS = 1000;
+
+struct JetHomeEnergy {
+  uint16_t a_register;
+  uint64_t *total;
+  sensor::Sensor *sensor;
+};
+
+bool ATM90E32Component::has_jethome_energy_() const {
+  for (const auto &jh : this->jh_phase_) {
+    for (const auto *s :
+         {jh.forward_reactive_energy_sensor, jh.reverse_reactive_energy_sensor, jh.apparent_energy_sensor,
+          jh.forward_fundamental_energy_sensor, jh.reverse_fundamental_energy_sensor, jh.forward_harmonic_energy_sensor,
+          jh.reverse_harmonic_energy_sensor}) {
+      if (s != nullptr)
+        return true;
+    }
+  }
+  const auto &c = this->jh_chip_;
+  for (const auto *s :
+       {c.total_forward_active_energy_sensor, c.total_reverse_active_energy_sensor,
+        c.total_forward_reactive_energy_sensor, c.total_reverse_reactive_energy_sensor, c.total_apparent_energy_sensor,
+        c.total_forward_fundamental_energy_sensor, c.total_reverse_fundamental_energy_sensor,
+        c.total_forward_harmonic_energy_sensor, c.total_reverse_harmonic_energy_sensor}) {
+    if (s != nullptr)
+      return true;
+  }
+  return false;
+}
+
+void ATM90E32Component::drain_jethome_energy_() {
+  // A silent chip reads garbage. The warning status update() leaves can be up to an update
+  // interval old, too long for the registers to wait, so each drain asks the chip itself, as
+  // update() does: MeterEn reads back 1.
+  if (this->read16_(ATM90E32_REGISTER_METEREN) != 1)
+    return;
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    auto &jh = this->jh_phase_[phase];
+    const JetHomeEnergy energies[] = {
+        {static_cast<uint16_t>(ATM90E32_REGISTER_RPENERGYA + phase), &jh.forward_reactive_energy,
+         jh.forward_reactive_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_RNENERGYA + phase), &jh.reverse_reactive_energy,
+         jh.reverse_reactive_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_SENERGYA + phase), &jh.apparent_energy, jh.apparent_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_APENERGYAF + phase), &jh.forward_fundamental_energy,
+         jh.forward_fundamental_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_ANENERGYAF + phase), &jh.reverse_fundamental_energy,
+         jh.reverse_fundamental_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_APENERGYAH + phase), &jh.forward_harmonic_energy,
+         jh.forward_harmonic_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_ANENERGYAH + phase), &jh.reverse_harmonic_energy,
+         jh.reverse_harmonic_energy_sensor},
+    };
+    for (const auto &e : energies) {
+      if (e.sensor != nullptr)
+        this->accumulate_energy_(e.a_register, *e.total);
+    }
+  }
+  auto &c = this->jh_chip_;
+  const JetHomeEnergy totals[] = {
+      {ATM90E32_REGISTER_APENERGYT, &c.forward_active_energy, c.total_forward_active_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYT, &c.reverse_active_energy, c.total_reverse_active_energy_sensor},
+      {ATM90E32_REGISTER_RPENERGYT, &c.forward_reactive_energy, c.total_forward_reactive_energy_sensor},
+      {ATM90E32_REGISTER_RNENERGYT, &c.reverse_reactive_energy, c.total_reverse_reactive_energy_sensor},
+      {ATM90E32_REGISTER_SAENERGYT, &c.apparent_energy, c.total_apparent_energy_sensor},
+      {ATM90E32_REGISTER_APENERGYTF, &c.forward_fundamental_energy, c.total_forward_fundamental_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYTF, &c.reverse_fundamental_energy, c.total_reverse_fundamental_energy_sensor},
+      {ATM90E32_REGISTER_APENERGYTH, &c.forward_harmonic_energy, c.total_forward_harmonic_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYTH, &c.reverse_harmonic_energy, c.total_reverse_harmonic_energy_sensor},
+  };
+  for (const auto &e : totals) {
+    if (e.sensor != nullptr)
+      this->accumulate_energy_(e.a_register, *e.total);
+  }
+}
+
+void ATM90E32Component::update_jethome_phase_(uint8_t phase) {
+  auto &jh = this->jh_phase_[phase];
+
+  if (jh.voltage_phase_angle_sensor != nullptr) {
+    // UangleX (FDH-FFH): 0.1 degree, 0-360, phase A always 0. Shown as upstream's phase angle is,
+    // within +-180, so phase B of an ABC sequence reads -120.
+    float angle = this->read16_(ATM90E32_REGISTER_UANGLEA + phase) / 10.0f;
+    jh.voltage_phase_angle_sensor->publish_state(angle > 180.0f ? angle - 360.0f : angle);
+  }
+
+  if (jh.peak_voltage_sensor != nullptr) {
+    // UPeakX (F1H-F3H), p. 71: UPeak = register * Ugain / (100 * 2^13), with the gain in effect.
+    const int16_t raw = static_cast<int16_t>(this->read16_(ATM90E32_REGISTER_UPEAKA + phase));
+    const float gain = this->gain_phase_[phase].voltage_gain;
+    jh.peak_voltage_sensor->publish_state(std::abs(raw) * gain / (100.0f * 8192.0f));
+  }
+
+  if (jh.fundamental_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANAF + phase, ATM90E32_REGISTER_PMEANAFLSB + phase);
+    jh.fundamental_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+
+  if (jh.forward_reactive_energy_sensor != nullptr) {
+    jh.forward_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RPENERGYA + phase, jh.forward_reactive_energy));
+  }
+  if (jh.reverse_reactive_energy_sensor != nullptr) {
+    jh.reverse_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RNENERGYA + phase, jh.reverse_reactive_energy));
+  }
+  if (jh.apparent_energy_sensor != nullptr) {
+    jh.apparent_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_SENERGYA + phase, jh.apparent_energy));
+  }
+
+  // Fundamental and harmonic active energies (Table-12): the same 0.01 CF counts.
+  if (jh.forward_fundamental_energy_sensor != nullptr) {
+    jh.forward_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYAF + phase, jh.forward_fundamental_energy));
+  }
+  if (jh.reverse_fundamental_energy_sensor != nullptr) {
+    jh.reverse_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYAF + phase, jh.reverse_fundamental_energy));
+  }
+  if (jh.forward_harmonic_energy_sensor != nullptr) {
+    jh.forward_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYAH + phase, jh.forward_harmonic_energy));
+  }
+  if (jh.reverse_harmonic_energy_sensor != nullptr) {
+    jh.reverse_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYAH + phase, jh.reverse_harmonic_energy));
+  }
+}
+
+void ATM90E32Component::update_jethome_chip_() {
+  auto &jh = this->jh_chip_;
+
+  // IrmsN (DCH): the neutral current the chip calculates from the three phases, 0.001 A.
+  PUBLISH_STATE(jh.neutral_current_sensor, this->read16_(ATM90E32_REGISTER_IRMSN) / 1000.0f);
+
+  // The all-phase sums, at the per-phase scale (Table-13). MMode0 decides which phases count:
+  // with current_phases: 2 phase B does not.
+  if (jh.total_active_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANT, ATM90E32_REGISTER_PMEANTLSB);
+    jh.total_active_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_reactive_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_QMEANT, ATM90E32_REGISTER_QMEANTLSB);
+    jh.total_reactive_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_apparent_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_SMEANT, ATM90E32_REGISTER_SAMEANTLSB);
+    jh.total_apparent_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_power_factor_sensor != nullptr) {
+    const int16_t pf = static_cast<int16_t>(this->read16_(ATM90E32_REGISTER_PFMEANT));
+    jh.total_power_factor_sensor->publish_state(pf / 1000.0f);
+  }
+  if (jh.total_fundamental_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANTF, ATM90E32_REGISTER_PMEANTFLSB);
+    jh.total_fundamental_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_harmonic_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANTH, ATM90E32_REGISTER_PMEANTHLSB);
+    jh.total_harmonic_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+
+  if (jh.total_forward_active_energy_sensor != nullptr) {
+    jh.total_forward_active_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYT, jh.forward_active_energy));
+  }
+  if (jh.total_reverse_active_energy_sensor != nullptr) {
+    jh.total_reverse_active_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYT, jh.reverse_active_energy));
+  }
+  if (jh.total_forward_reactive_energy_sensor != nullptr) {
+    jh.total_forward_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RPENERGYT, jh.forward_reactive_energy));
+  }
+  if (jh.total_reverse_reactive_energy_sensor != nullptr) {
+    jh.total_reverse_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RNENERGYT, jh.reverse_reactive_energy));
+  }
+  if (jh.total_apparent_energy_sensor != nullptr) {
+    jh.total_apparent_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_SAENERGYT, jh.apparent_energy));
+  }
+  if (jh.total_forward_fundamental_energy_sensor != nullptr) {
+    jh.total_forward_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYTF, jh.forward_fundamental_energy));
+  }
+  if (jh.total_reverse_fundamental_energy_sensor != nullptr) {
+    jh.total_reverse_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYTF, jh.reverse_fundamental_energy));
+  }
+  if (jh.total_forward_harmonic_energy_sensor != nullptr) {
+    jh.total_forward_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYTH, jh.forward_harmonic_energy));
+  }
+  if (jh.total_reverse_harmonic_energy_sensor != nullptr) {
+    jh.total_reverse_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYTH, jh.reverse_harmonic_energy));
+  }
+}
+
+void ATM90E32Component::dump_jethome_config_() {
+  static const char *const PHASES[3] = {"A", "B", "C"};
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    const auto &jh = this->jh_phase_[phase];
+    ESP_LOGCONFIG(TAG, "  Phase %s:", PHASES[phase]);
+    LOG_SENSOR("    ", "Voltage Angle", jh.voltage_phase_angle_sensor);
+    LOG_SENSOR("    ", "Peak Voltage", jh.peak_voltage_sensor);
+    LOG_SENSOR("    ", "Fundamental Power", jh.fundamental_power_sensor);
+    LOG_SENSOR("    ", "Forward Reactive Energy", jh.forward_reactive_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Reactive Energy", jh.reverse_reactive_energy_sensor);
+    LOG_SENSOR("    ", "Apparent Energy", jh.apparent_energy_sensor);
+    LOG_SENSOR("    ", "Forward Fundamental Energy", jh.forward_fundamental_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Fundamental Energy", jh.reverse_fundamental_energy_sensor);
+    LOG_SENSOR("    ", "Forward Harmonic Energy", jh.forward_harmonic_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Harmonic Energy", jh.reverse_harmonic_energy_sensor);
+  }
+  const auto &jh = this->jh_chip_;
+  LOG_SENSOR("  ", "Neutral Current", jh.neutral_current_sensor);
+  LOG_SENSOR("  ", "Total Active Power", jh.total_active_power_sensor);
+  LOG_SENSOR("  ", "Total Reactive Power", jh.total_reactive_power_sensor);
+  LOG_SENSOR("  ", "Total Apparent Power", jh.total_apparent_power_sensor);
+  LOG_SENSOR("  ", "Total Power Factor", jh.total_power_factor_sensor);
+  LOG_SENSOR("  ", "Total Fundamental Power", jh.total_fundamental_power_sensor);
+  LOG_SENSOR("  ", "Total Harmonic Power", jh.total_harmonic_power_sensor);
+  LOG_SENSOR("  ", "Total Forward Active Energy", jh.total_forward_active_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Active Energy", jh.total_reverse_active_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Reactive Energy", jh.total_forward_reactive_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Reactive Energy", jh.total_reverse_reactive_energy_sensor);
+  LOG_SENSOR("  ", "Total Apparent Energy", jh.total_apparent_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Fundamental Energy", jh.total_forward_fundamental_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Fundamental Energy", jh.total_reverse_fundamental_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Harmonic Energy", jh.total_forward_harmonic_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Harmonic Energy", jh.total_reverse_harmonic_energy_sensor);
+  LOG_PIN("  IRQ0 Pin: ", this->jh_irq0_pin_);
+  LOG_PIN("  WarnOut Pin: ", this->jh_warnout_pin_);
+  if (!std::isnan(this->jh_threshold_phase_loss_v_))
+    ESP_LOGCONFIG(TAG, "  Phase Loss Threshold: %.1f V", this->jh_threshold_phase_loss_v_);
+  if (!std::isnan(this->jh_threshold_neutral_current_a_))
+    ESP_LOGCONFIG(TAG, "  Neutral Current Warning: %.3f A", this->jh_threshold_neutral_current_a_);
+#ifdef USE_BINARY_SENSOR
+  ESP_LOGCONFIG(TAG, "  Status Flags: %u", this->jh_flag_count_);
+#endif
+}
+
+// Upstream's write_thresholds_() calls this with the configuration unlocked, whenever it writes the
+// gains: at setup and after every calibration, so PhaseLossTh follows the gain as SagTh does.
+void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {
+  if (!std::isnan(this->jh_threshold_phase_loss_v_)) {
+    // PhaseLossTh is scaled as SagTh is (both map 0xFFFF to the ADC's full-scale peak), at the
+    // lowest voltage gain of the configured phases, so no phase reports a loss above the level.
+    const uint16_t th = calculate_voltage_threshold_from_volts(this->jh_threshold_phase_loss_v_, min_voltage_gain);
+    ESP_LOGD(TAG, "PhaseLossTh=0x%04X", th);
+    this->write16_(ATM90E32_REGISTER_PHASELOSSTH, th);
+  }
+  if (!std::isnan(this->jh_threshold_neutral_current_a_)) {
+    // InWarnTh: the calculated neutral current in mA (p. 46).
+    const float ma = std::round(this->jh_threshold_neutral_current_a_ * 1000.0f);
+    this->write16_(ATM90E32_REGISTER_INWARNTH, static_cast<uint16_t>(std::clamp(ma, 0.0f, 65535.0f)));
+  }
+}
+
+// Written with the configuration unlocked, at the end of upstream's setup.
+void ATM90E32Component::configure_jethome_() {
+  if (this->has_jethome_energy_())
+    this->set_interval("jethome_energy", ENERGY_DRAIN_MS, [this]() { this->drain_jethome_energy_(); });
+  if (this->jh_irq0_pin_ != nullptr)
+    this->jh_irq0_pin_->setup();
+  if (this->jh_warnout_pin_ != nullptr)
+    this->jh_warnout_pin_->setup();
+
+#ifdef USE_BINARY_SENSOR
+  if (this->jh_irq0_pin_ != nullptr) {
+    // IRQ0 follows EMMIntState0, and IRQ1 (EMMIntState1) is merged into it (IRQ0MergeCfg, p. 47):
+    // on the meter's boards IRQ1 does not reach the CPU. WarnOut is not merged: it is a level, so a
+    // lasting CRC error would hold IRQ0 and keep the loop reading. It has its own pin, or the CRC
+    // bits read at each update.
+    uint16_t enable[2]{0, 0};
+    for (uint8_t i = 0; i < this->jh_flag_count_; i++) {
+      if (this->jh_flags_[i].reg < 2)
+        enable[this->jh_flags_[i].reg] |= this->jh_flags_[i].mask;
+    }
+    this->write16_(ATM90E32_REGISTER_EMMINTEN0, enable[0]);
+    this->write16_(ATM90E32_REGISTER_EMMINTEN1, enable[1]);
+    this->write16_(ATM90E32_REGISTER_IRQ0MERGECFG, 0x0001);
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, 0xFFFF);
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, 0xFFFF);
+  }
+#endif
+}
+
+void ATM90E32Component::loop_jethome_() {
+#ifdef USE_BINARY_SENSOR
+  // WarnOut is a level: the flags are read when it changes. IRQ0 latches: it stays asserted until
+  // the events are cleared.
+  const bool warn = this->jh_warnout_pin_ != nullptr && this->jh_warnout_pin_->digital_read();
+  const bool warn_changed = this->jh_warnout_pin_ != nullptr && warn != this->jh_last_warn_;
+  const bool irq = this->jh_irq0_pin_ != nullptr && this->jh_irq0_pin_->digital_read();
+  if (!warn_changed && !irq)
+    return;
+  // A flag that keeps changing would hold IRQ0, and a silent chip keeps a change pending: the pins
+  // are served at most every 100 ms.
+  const uint32_t now = millis();
+  if (now - this->jh_last_irq_ms_ < 100)
+    return;
+  this->jh_last_irq_ms_ = now;
+  // Flags read from a dead bus mean nothing. The warning status update() leaves can be an update
+  // interval old, so the chip is asked itself, as update() does: MeterEn reads back 1.
+  if (this->read16_(ATM90E32_REGISTER_METEREN) != 1)
+    return;
+  this->jh_last_warn_ = warn;
+  if (irq) {
+    // The interrupt status bits latch a change; clearing them (write 1 to clear) releases IRQ0.
+    const uint16_t int0 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE0);
+    const uint16_t int1 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE1);
+    if (int0 != 0)
+      this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, int0);
+    if (int1 != 0)
+      this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, int1);
+  }
+  this->poll_jethome_status_();
+#endif
+}
+
+#ifdef USE_BINARY_SENSOR
+void ATM90E32Component::add_status_flag(binary_sensor::BinarySensor *sensor, uint8_t reg, uint16_t mask) {
+  // Codegen refuses more flags than the table holds; this only guards a hand-written call.
+  if (this->jh_flag_count_ >= JH_MAX_FLAGS || reg > 3) {
+    ESP_LOGE(TAG, "Status flag dropped: reg %u, mask 0x%04X (table of %u full or reg unknown)", reg, mask,
+             JH_MAX_FLAGS);
+    return;
+  }
+  this->jh_flags_[this->jh_flag_count_++] = {sensor, reg, mask};
+  if (reg < 3)
+    this->jh_reads_reg_[reg] = true;
+}
+
+void ATM90E32Component::poll_jethome_status_() {
+  if (this->jh_flag_count_ == 0)
+    return;
+  bool warn_from_pin = this->jh_warnout_pin_ != nullptr;
+  bool read_crc = this->jh_reads_reg_[2];
+  for (uint8_t i = 0; i < this->jh_flag_count_; i++)
+    read_crc |= this->jh_flags_[i].reg == 3 && !warn_from_pin;
+
+  uint16_t value[4]{0, 0, 0, 0};
+  if (this->jh_reads_reg_[0])
+    value[0] = this->read16_(ATM90E32_REGISTER_EMMSTATE0);
+  if (this->jh_reads_reg_[1])
+    value[1] = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
+  if (read_crc)
+    value[2] = this->read16_(ATM90E32_REGISTER_CRCERRSTATUS);
+  // WarnOut is the OR of the internal and the configuration CRC errors (Figure-20); without its
+  // pin, the same two bits of CRCErrStatus stand in for it.
+  value[3] = warn_from_pin ? (this->jh_warnout_pin_->digital_read() ? 1 : 0) : ((value[2] & 0x0003) != 0 ? 1 : 0);
+
+  for (uint8_t i = 0; i < this->jh_flag_count_; i++) {
+    const auto &flag = this->jh_flags_[i];
+    flag.sensor->publish_state((value[flag.reg] & flag.mask) != 0);
+  }
+}
+#endif
+
+}  // namespace esphome::atm90e32
