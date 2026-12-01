@@ -40,3 +40,8 @@ OTA** on the display. The switch turns itself off:
 
 Firmware updates from JetHome, an upload encrypted with the API key, and an upload through the
 dashboard behind the web password do not need it.
+
+A config imported into the Builder from `dist/` after 2026.11.0.0 builds for a flash layout that
+a board flashed with 2026.11.0.0 or earlier does not have. Uploaded over the network, it fails to
+start and the board goes back to the firmware it had. Install it once over USB after a full
+erase, as in the README, "Moving from 2026.11 or earlier"; later uploads go over the network.

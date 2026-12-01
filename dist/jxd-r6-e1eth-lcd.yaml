@@ -963,6 +963,7 @@ external_components:
     components:
       - i2c_eeprom
       - jethome_board_info
+      - jethome_partitions
       - status_indicator
   - source:
       type: git
@@ -1118,6 +1119,7 @@ external_components:
       - display_menu_base
       - graphical_display_menu
       - panel_text
+jethome_partitions: null
 i2c_eeprom:
   - id: eeprom_cpu
     size: 64KB
@@ -2051,8 +2053,7 @@ schedules:
   time_id: pcf8563_time
 littlefs_storage:
   id: user_storage
-  partition_label: littlefs
-  partition_size: 4MB
+  partition_label: jc_store
   base_path: /littlefs
 config_json:
   id: config_json_keeper

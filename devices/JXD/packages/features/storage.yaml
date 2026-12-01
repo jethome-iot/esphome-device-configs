@@ -1,14 +1,13 @@
 # A LittleFS partition for data that must survive OTA updates, and the JSON settings
-# store on it. Changing the partition table needs a USB flash: OTA keeps the table it
-# finds.
+# store on it. The partition is jc_store of the board's table (jethome_partitions), which
+# jetcontrol-cpp keeps its record store in.
 external_components:
   - source: ${components}
     components: [filesystem_storage_abstract, littlefs_storage, config_base, config_json]
 
 littlefs_storage:
   id: user_storage
-  partition_label: littlefs
-  partition_size: 4MB
+  partition_label: jc_store
   base_path: /littlefs
 
 config_json:

@@ -126,6 +126,12 @@ Prereleases go to `nightly`, full releases to `release`; picking a channel the
 pipeline has never published to leaves the entity in an error state, with the
 channel the manifest lacked named in the log.
 
+A board flashed with 2026.11.0.0 or an earlier release keeps that firmware's flash layout, and the
+releases after it use another one, under the same slug. Such a board is offered them, installs
+one, fails to start it and goes back to its firmware by itself, so the offer stays. The way
+across is one USB flash, after a full erase (README, "Moving from 2026.11 or earlier";
+[JETCONTROL.md](JETCONTROL.md)).
+
 The display carries the same under **Settings → Firmware**: the running and the offered
 version, the channel, a check, an install behind a confirmation, and a rollback to the firmware
 in the other slot, also behind one. The rollback row says whether there is a firmware to go back

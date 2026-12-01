@@ -134,7 +134,11 @@ preferences:
 
 external_components:
   - source: ${components}
-    components: [i2c_eeprom, jethome_board_info, status_indicator]
+    components: [i2c_eeprom, jethome_board_info, jethome_partitions, status_indicator]
+
+# The partition table jetcontrol-cpp uses on this board, so either firmware can replace the other
+# by OTA. A board flashed under ESPHome's default table needs a USB flash to take it.
+jethome_partitions:
 
 i2c_eeprom:
   - id: eeprom_cpu

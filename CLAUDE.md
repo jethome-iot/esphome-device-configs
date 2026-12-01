@@ -17,6 +17,7 @@ generated files and runs the pre-commit hooks.
 | touch `dist/`, `dashboard_import`, assets, or add a device | [doc/DIST.md](doc/DIST.md) |
 | touch CI, firmware versions, channels, publishing, or how a device updates itself | [doc/RELEASE.md](doc/RELEASE.md) |
 | run a device config in the emulator, or touch the QEMU overlays | [doc/QEMU.md](doc/QEMU.md) |
+| touch the partition table, `jc_store`, or a board's handover to jetcontrol-cpp | [doc/JETCONTROL.md](doc/JETCONTROL.md) |
 | change how Dallas sensors get their slots | [doc/ONEWIRE_WORKFLOW.md](doc/ONEWIRE_WORKFLOW.md) |
 | use or change the HTTP file API over the user partition | [components/web_file_browser/README.md](components/web_file_browser/README.md) |
 | change the web server's credentials or how they are stored | [components/web_auth/README.md](components/web_auth/README.md) |

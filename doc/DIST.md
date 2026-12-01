@@ -25,6 +25,9 @@ so `${name}` and `${friendly_name}` stay symbolic for the Builder to rename. It:
 - refuses to run while a device config is missing from `firmwares.yaml`, or while a config's
   `fw_device` is not the slug that file publishes it under.
 
+The partition table travels as the `jethome_partitions` component, CSV included, so a firmware
+built from `dist/` lays out the flash as the published one does ([JETCONTROL.md](JETCONTROL.md)).
+
 ## Adding a device
 
 1. `devices/<family>/<device>.yaml` with the path substitutions (`assets`, `components`, `boards`,
