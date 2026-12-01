@@ -58,6 +58,8 @@ hunk.
   | `fundamental_power` | PmeanXF D1H-D3H with E1H-E3H | W |
   | `forward_reactive_energy`, `reverse_reactive_energy` | RPenergyX 89H-8BH, RNenergyX 8DH-8FH | varh |
   | `apparent_energy` | SenergyX 91H-93H | VAh |
+  | `forward_fundamental_energy`, `reverse_fundamental_energy` | APenergyXF A1H-A3H, ANenergyXF A5H-A7H | Wh |
+  | `forward_harmonic_energy`, `reverse_harmonic_energy` | APenergyXH A9H-ABH, ANenergyXH ADH-AFH | Wh |
 
   Energies count from boot, as upstream's active energy does. The code is in
   `atm90e32_jethome.cpp` and `extra_sensors.py`.
@@ -72,6 +74,8 @@ hunk.
   | `total_forward_active_energy`, `total_reverse_active_energy` | APenergyT 80H, ANenergyT 84H | Wh |
   | `total_forward_reactive_energy`, `total_reverse_reactive_energy` | RPenergyT 88H, RNenergyT 8CH | varh |
   | `total_apparent_energy` | SAenergyT 90H | VAh |
+  | `total_forward_fundamental_energy`, `total_reverse_fundamental_energy` | APenergyTF A0H, ANenergyTF A4H | Wh |
+  | `total_forward_harmonic_energy`, `total_reverse_harmonic_energy` | APenergyTH A8H, ANenergyTH ACH | Wh |
 
   The sums are the chip's: MMode0 decides which phases count into them. The datasheet gives
   them the per-phase scale; that is still to be confirmed on a meter.

@@ -110,6 +110,18 @@ class ATM90E32Component final : public PollingComponent,
   void set_apparent_energy_sensor(int phase, sensor::Sensor *obj) {
     this->jh_phase_[phase].apparent_energy_sensor = obj;
   }
+  void set_forward_fundamental_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].forward_fundamental_energy_sensor = obj;
+  }
+  void set_reverse_fundamental_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].reverse_fundamental_energy_sensor = obj;
+  }
+  void set_forward_harmonic_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].forward_harmonic_energy_sensor = obj;
+  }
+  void set_reverse_harmonic_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].reverse_harmonic_energy_sensor = obj;
+  }
   // JetHome: whole-meter quantities upstream leaves out: the calculated neutral current and the
   // chip's all-phase sums.
   void set_neutral_current_sensor(sensor::Sensor *obj) { this->jh_chip_.neutral_current_sensor = obj; }
@@ -132,6 +144,18 @@ class ATM90E32Component final : public PollingComponent,
     this->jh_chip_.total_reverse_reactive_energy_sensor = obj;
   }
   void set_total_apparent_energy_sensor(sensor::Sensor *obj) { this->jh_chip_.total_apparent_energy_sensor = obj; }
+  void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
+  }
+  void set_total_reverse_fundamental_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_reverse_fundamental_energy_sensor = obj;
+  }
+  void set_total_forward_harmonic_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_forward_harmonic_energy_sensor = obj;
+  }
+  void set_total_reverse_harmonic_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_reverse_harmonic_energy_sensor = obj;
+  }
   void set_volt_gain(int phase, uint16_t gain) {
     this->phase_[phase].voltage_gain_ = gain;
     this->has_config_voltage_gain_[phase] = true;
@@ -312,9 +336,17 @@ class ATM90E32Component final : public PollingComponent,
     sensor::Sensor *forward_reactive_energy_sensor{nullptr};
     sensor::Sensor *reverse_reactive_energy_sensor{nullptr};
     sensor::Sensor *apparent_energy_sensor{nullptr};
+    sensor::Sensor *forward_fundamental_energy_sensor{nullptr};
+    sensor::Sensor *reverse_fundamental_energy_sensor{nullptr};
+    sensor::Sensor *forward_harmonic_energy_sensor{nullptr};
+    sensor::Sensor *reverse_harmonic_energy_sensor{nullptr};
     uint32_t forward_reactive_energy{0};
     uint32_t reverse_reactive_energy{0};
     uint32_t apparent_energy{0};
+    uint32_t forward_fundamental_energy{0};
+    uint32_t reverse_fundamental_energy{0};
+    uint32_t forward_harmonic_energy{0};
+    uint32_t reverse_harmonic_energy{0};
   } jh_phase_[3];
   struct JetHomeChip {
     sensor::Sensor *neutral_current_sensor{nullptr};
@@ -329,11 +361,19 @@ class ATM90E32Component final : public PollingComponent,
     sensor::Sensor *total_forward_reactive_energy_sensor{nullptr};
     sensor::Sensor *total_reverse_reactive_energy_sensor{nullptr};
     sensor::Sensor *total_apparent_energy_sensor{nullptr};
+    sensor::Sensor *total_forward_fundamental_energy_sensor{nullptr};
+    sensor::Sensor *total_reverse_fundamental_energy_sensor{nullptr};
+    sensor::Sensor *total_forward_harmonic_energy_sensor{nullptr};
+    sensor::Sensor *total_reverse_harmonic_energy_sensor{nullptr};
     uint32_t forward_active_energy{0};
     uint32_t reverse_active_energy{0};
     uint32_t forward_reactive_energy{0};
     uint32_t reverse_reactive_energy{0};
     uint32_t apparent_energy{0};
+    uint32_t forward_fundamental_energy{0};
+    uint32_t reverse_fundamental_energy{0};
+    uint32_t forward_harmonic_energy{0};
+    uint32_t reverse_harmonic_energy{0};
   } jh_chip_;
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();

@@ -61,6 +61,10 @@ sensor:
       name: Total Returned Reactive Energy
     total_apparent_energy:
       name: Total Apparent Energy
+    total_forward_fundamental_energy:
+      name: Total Fundamental Energy
+    total_reverse_harmonic_energy:
+      name: Total Returned Harmonic Energy
     phase_a:
       voltage:
         name: Voltage L1
@@ -76,3 +80,7 @@ sensor:
         name: Returned Reactive Energy L1
       apparent_energy:
         name: Apparent Energy L1
+      forward_harmonic_energy:
+        name: Harmonic Energy L1
+      reverse_fundamental_energy:
+        name: Returned Fundamental Energy L1

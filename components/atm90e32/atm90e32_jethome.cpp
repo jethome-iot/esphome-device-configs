@@ -59,6 +59,24 @@ void ATM90E32Component::update_jethome_phase_(uint8_t phase) {
     jh.apparent_energy_sensor->publish_state(
         this->accumulate_energy_(ATM90E32_REGISTER_SENERGYA + phase, jh.apparent_energy));
   }
+
+  // Fundamental and harmonic active energies (Table-12): the same 0.01 CF counts.
+  if (jh.forward_fundamental_energy_sensor != nullptr) {
+    jh.forward_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYAF + phase, jh.forward_fundamental_energy));
+  }
+  if (jh.reverse_fundamental_energy_sensor != nullptr) {
+    jh.reverse_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYAF + phase, jh.reverse_fundamental_energy));
+  }
+  if (jh.forward_harmonic_energy_sensor != nullptr) {
+    jh.forward_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYAH + phase, jh.forward_harmonic_energy));
+  }
+  if (jh.reverse_harmonic_energy_sensor != nullptr) {
+    jh.reverse_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYAH + phase, jh.reverse_harmonic_energy));
+  }
 }
 
 void ATM90E32Component::update_jethome_chip_() {
@@ -113,6 +131,22 @@ void ATM90E32Component::update_jethome_chip_() {
   if (jh.total_apparent_energy_sensor != nullptr) {
     jh.total_apparent_energy_sensor->publish_state(
         this->accumulate_energy_(ATM90E32_REGISTER_SAENERGYT, jh.apparent_energy));
+  }
+  if (jh.total_forward_fundamental_energy_sensor != nullptr) {
+    jh.total_forward_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYTF, jh.forward_fundamental_energy));
+  }
+  if (jh.total_reverse_fundamental_energy_sensor != nullptr) {
+    jh.total_reverse_fundamental_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYTF, jh.reverse_fundamental_energy));
+  }
+  if (jh.total_forward_harmonic_energy_sensor != nullptr) {
+    jh.total_forward_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYTH, jh.forward_harmonic_energy));
+  }
+  if (jh.total_reverse_harmonic_energy_sensor != nullptr) {
+    jh.total_reverse_harmonic_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYTH, jh.reverse_harmonic_energy));
   }
 }
 

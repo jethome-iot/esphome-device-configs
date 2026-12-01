@@ -60,6 +60,10 @@ class AddedPhaseSensors(unittest.TestCase):
         "forward_reactive_energy",
         "reverse_reactive_energy",
         "apparent_energy",
+        "forward_fundamental_energy",
+        "reverse_fundamental_energy",
+        "forward_harmonic_energy",
+        "reverse_harmonic_energy",
     )
 
     def test_each_added_sensor_is_accepted_on_a_phase(self):
