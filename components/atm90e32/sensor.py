@@ -47,7 +47,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 from . import atm90e32_ns
-from . import extra_sensors  # JetHome: the sensors this copy adds
+from . import extra_config, extra_sensors  # JetHome: what this copy adds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,6 +208,8 @@ THRESHOLDS_SCHEMA = cv.Schema(
         cv.Optional(CONF_FREQUENCY_HIGH_HZ): REGISTER_FREQUENCY,
     }
 )
+# JetHome: the phase loss and neutral current thresholds upstream leaves at their defaults.
+THRESHOLDS_SCHEMA = THRESHOLDS_SCHEMA.extend(extra_config.THRESHOLDS_SCHEMA)
 
 
 def _default_voltage_nominal(line_frequency: int) -> float:
@@ -365,6 +367,7 @@ CONFIG_SCHEMA = cv.All(
         }
     )
     .extend(extra_sensors.CHIP_SCHEMA)  # JetHome: whole-meter sensors (#382)
+    .extend(extra_config.PIN_SCHEMA)  # JetHome: the IRQ0 and WarnOut pins
     .extend(cv.polling_component_schema("60s"))
     .extend(spi.spi_device_schema()),
     _validate_thresholds,
@@ -425,6 +428,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_FREQUENCY, var.set_freq_sensor)
     await sensors(CONF_CHIP_TEMPERATURE, var.set_chip_temperature_sensor)
     await extra_sensors.chip_to_code(var, config)  # JetHome
+    await extra_config.to_code(var, config, config[CONF_THRESHOLDS])  # JetHome
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))
     cg.add(var.set_current_phases(config[CONF_CURRENT_PHASES]))
     cg.add(var.set_pga_gain(config[CONF_GAIN_PGA]))

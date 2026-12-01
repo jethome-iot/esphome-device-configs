@@ -21,6 +21,10 @@ class ATM90E32CalibrationTestAccess {
   void configure_chip() { this->component.configure_chip_(); }
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
   void update_chip() { this->component.update_jethome_chip_(); }
+  void loop_pins() { this->component.loop_jethome_(); }
+#ifdef USE_BINARY_SENSOR
+  void poll_status() { this->component.poll_jethome_status_(); }
+#endif
   // The gains the component holds as written to the chip, as setup or a restore leaves them.
   void set_applied_gains(uint8_t phase, uint16_t voltage, uint16_t current) {
     this->component.gain_phase_[phase].voltage_gain = voltage;
@@ -36,6 +40,23 @@ class ATM90E32CalibrationTestAccess {
 
 namespace testing {
 using Access = ATM90E32CalibrationTestAccess;
+
+// An input the case sets, as the chip's IRQ0 or WarnOut line would.
+class FakePin : public GPIOPin {
+ public:
+  bool level{false};
+  bool was_set_up{false};
+  void setup() override { this->was_set_up = true; }
+  void pin_mode(gpio::Flags flags) override {}
+  gpio::Flags get_flags() const override { return gpio::Flags::FLAG_INPUT; }
+  bool digital_read() override { return this->level; }
+  void digital_write(bool value) override {}
+  size_t dump_summary(char *buffer, size_t len) const override {
+    if (len > 0)
+      buffer[0] = '\0';
+    return 0;
+  }
+};
 }  // namespace testing
 
 }  // namespace esphome::atm90e32
