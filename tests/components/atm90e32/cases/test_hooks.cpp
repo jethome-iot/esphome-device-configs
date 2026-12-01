@@ -69,6 +69,7 @@ TEST(Hooks, TheLoopServesAnAssertedIrq0) {
   binary_sensor::BinarySensor over_voltage_c;
   access.component.set_irq0_pin(&irq0);
   access.component.add_status_flag(&over_voltage_c, 0, 1 << 10);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
   access.chip.set(ATM90E32_REGISTER_EMMSTATE0, 1 << 10);
   access.chip.set(ATM90E32_REGISTER_EMMINTSTATE0, 1 << 10);
   irq0.level = true;
