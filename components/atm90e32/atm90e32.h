@@ -477,6 +477,7 @@ class ATM90E32Component final : public PollingComponent,
   uint8_t collect_jethome_calibration_(JetHomeRegister (&out)[JH_MAX_CALIBRATION]) const;
   void write_jethome_calibration_();
   bool verify_jethome_calibration_();
+  bool verify_jethome_thresholds_();
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();
