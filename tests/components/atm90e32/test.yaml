@@ -1,0 +1,42 @@
+# Google Test binary for components/atm90e32, built through esphome compile by tests/run.py.
+# Nothing declared here is set up: the cases build the component themselves and drive it over a
+# fake ATM90E32AS. The spi: block is the harness stand-in, which only makes the component compile
+# on the host; no bus is opened.
+esphome:
+  name: atm90e32-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+
+host:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../../components
+    components: [atm90e32]
+  - source: ../../harness/components
+    components: [spi]
+
+spi:
+  - id: meter_spi
+
+sensor:
+  - platform: atm90e32
+    id: meter
+    spi_id: meter_spi
+    cs_pin: 15
+    line_frequency: 50Hz
+    phase_a:
+      voltage:
+        name: Voltage L1
