@@ -5,6 +5,7 @@ the WarnOut output. The component reads them at each update, and at once when it
 """
 
 import esphome.codegen as cg
+from esphome import final_validate as fv
 from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.const import (
@@ -92,6 +93,37 @@ CONFIG_SCHEMA = cv.Schema(
         **{cv.Optional(key): _flag_schema(key) for key in CHIP_FLAGS},
     }
 )
+
+
+# The component's table of flags (JH_MAX_FLAGS in atm90e32.h): one per configured flag, over every
+# atm90e32 binary_sensor block of the meter.
+MAX_FLAGS = 40
+
+
+def _count_flags(config: ConfigType) -> int:
+    count = sum(1 for key in CHIP_FLAGS if key in config)
+    for phase_key in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C):
+        count += sum(1 for key in PHASE_FLAGS if key in config.get(phase_key, {}))
+    return count
+
+
+def _final_validate(config: ConfigType) -> ConfigType:
+    meter = str(config[CONF_ATM90E32_ID])
+    total = sum(
+        _count_flags(entry)
+        for entry in fv.full_config.get().get("binary_sensor", [])
+        if entry.get("platform") == "atm90e32"
+        and str(entry.get(CONF_ATM90E32_ID)) == meter
+    )
+    if total > MAX_FLAGS:
+        raise cv.Invalid(
+            f"atm90e32 {meter}: {total} status flags across its binary_sensor blocks; "
+            f"the component holds at most {MAX_FLAGS}."
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
