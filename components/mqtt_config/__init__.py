@@ -198,10 +198,10 @@ def _check_mqtt_buffer(full):
 
 def _final_validate(config):
     full = fv.full_config.get()
+    # External: ESPHome would put mqtt_config's own path in front of a plain Invalid.
     if (fault := _check_mqtt_block(full[CONF_MQTT])) is not None:
-        raise cv.Invalid(fault, path=[CONF_MQTT])
+        raise cv.FinalExternalInvalid(fault, path=[CONF_MQTT])
     if (fault := _check_mqtt_buffer(full)) is not None:
-        # External: ESPHome would put mqtt_config's own path in front of a plain Invalid.
         raise cv.FinalExternalInvalid(
             fault, path=[CONF_ESP32, CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS]
         )

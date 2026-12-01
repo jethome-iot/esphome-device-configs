@@ -99,6 +99,7 @@ class FinalValidate(unittest.TestCase):
         with self.assertRaises(cv.Invalid) as refused:
             self.final_validate(block)
         self.assertEqual(refused.exception.msg, message)
+        self.assertIsInstance(refused.exception, cv.FinalExternalInvalid)
         self.assertEqual(refused.exception.path, ["mqtt"])
 
     def test_the_shipped_block_passes(self):
