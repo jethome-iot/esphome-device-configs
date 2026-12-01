@@ -21,6 +21,7 @@ class ATM90E32CalibrationTestAccess {
   void configure_chip() { this->component.configure_chip_(); }
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
   void update_chip() { this->component.update_jethome_chip_(); }
+  void drain_energy() { this->component.drain_jethome_energy_(); }
   void loop_pins() { this->component.loop_jethome_(); }
   // As a gain calibration or its clear does: the new gains go to the chip with the thresholds.
   void write_gains(uint8_t phase, uint16_t voltage, uint16_t current) {

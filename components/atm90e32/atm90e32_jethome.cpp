@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -30,6 +31,83 @@ float ATM90E32Component::accumulate_energy_(uint16_t a_register, uint32_t &total
     total = val;
   }
   return total * ENERGY_WH_PER_COUNT;
+}
+
+// The energy registers are 16-bit and clear on read: 65535 counts hold 204.8 Wh, which a 69 kW
+// meter fills in under 11 s. Reading them only at the publish interval (60 s by default) would
+// lose energy, so every second a timer drains them into the 32-bit totals the sensors publish.
+static constexpr uint32_t ENERGY_DRAIN_MS = 1000;
+
+struct JetHomeEnergy {
+  uint16_t a_register;
+  uint32_t *total;
+  sensor::Sensor *sensor;
+};
+
+bool ATM90E32Component::has_jethome_energy_() const {
+  for (const auto &jh : this->jh_phase_) {
+    for (const auto *s :
+         {jh.forward_reactive_energy_sensor, jh.reverse_reactive_energy_sensor, jh.apparent_energy_sensor,
+          jh.forward_fundamental_energy_sensor, jh.reverse_fundamental_energy_sensor, jh.forward_harmonic_energy_sensor,
+          jh.reverse_harmonic_energy_sensor}) {
+      if (s != nullptr)
+        return true;
+    }
+  }
+  const auto &c = this->jh_chip_;
+  for (const auto *s :
+       {c.total_forward_active_energy_sensor, c.total_reverse_active_energy_sensor,
+        c.total_forward_reactive_energy_sensor, c.total_reverse_reactive_energy_sensor, c.total_apparent_energy_sensor,
+        c.total_forward_fundamental_energy_sensor, c.total_reverse_fundamental_energy_sensor,
+        c.total_forward_harmonic_energy_sensor, c.total_reverse_harmonic_energy_sensor}) {
+    if (s != nullptr)
+      return true;
+  }
+  return false;
+}
+
+void ATM90E32Component::drain_jethome_energy_() {
+  // A silent chip reads garbage; update() sets the warning status for it.
+  if (this->status_has_warning())
+    return;
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    auto &jh = this->jh_phase_[phase];
+    const JetHomeEnergy energies[] = {
+        {static_cast<uint16_t>(ATM90E32_REGISTER_RPENERGYA + phase), &jh.forward_reactive_energy,
+         jh.forward_reactive_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_RNENERGYA + phase), &jh.reverse_reactive_energy,
+         jh.reverse_reactive_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_SENERGYA + phase), &jh.apparent_energy, jh.apparent_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_APENERGYAF + phase), &jh.forward_fundamental_energy,
+         jh.forward_fundamental_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_ANENERGYAF + phase), &jh.reverse_fundamental_energy,
+         jh.reverse_fundamental_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_APENERGYAH + phase), &jh.forward_harmonic_energy,
+         jh.forward_harmonic_energy_sensor},
+        {static_cast<uint16_t>(ATM90E32_REGISTER_ANENERGYAH + phase), &jh.reverse_harmonic_energy,
+         jh.reverse_harmonic_energy_sensor},
+    };
+    for (const auto &e : energies) {
+      if (e.sensor != nullptr)
+        this->accumulate_energy_(e.a_register, *e.total);
+    }
+  }
+  auto &c = this->jh_chip_;
+  const JetHomeEnergy totals[] = {
+      {ATM90E32_REGISTER_APENERGYT, &c.forward_active_energy, c.total_forward_active_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYT, &c.reverse_active_energy, c.total_reverse_active_energy_sensor},
+      {ATM90E32_REGISTER_RPENERGYT, &c.forward_reactive_energy, c.total_forward_reactive_energy_sensor},
+      {ATM90E32_REGISTER_RNENERGYT, &c.reverse_reactive_energy, c.total_reverse_reactive_energy_sensor},
+      {ATM90E32_REGISTER_SAENERGYT, &c.apparent_energy, c.total_apparent_energy_sensor},
+      {ATM90E32_REGISTER_APENERGYTF, &c.forward_fundamental_energy, c.total_forward_fundamental_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYTF, &c.reverse_fundamental_energy, c.total_reverse_fundamental_energy_sensor},
+      {ATM90E32_REGISTER_APENERGYTH, &c.forward_harmonic_energy, c.total_forward_harmonic_energy_sensor},
+      {ATM90E32_REGISTER_ANENERGYTH, &c.reverse_harmonic_energy, c.total_reverse_harmonic_energy_sensor},
+  };
+  for (const auto &e : totals) {
+    if (e.sensor != nullptr)
+      this->accumulate_energy_(e.a_register, *e.total);
+  }
 }
 
 void ATM90E32Component::update_jethome_phase_(uint8_t phase) {
@@ -220,6 +298,8 @@ void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {
 
 // Written with the configuration unlocked, at the end of upstream's setup.
 void ATM90E32Component::configure_jethome_() {
+  if (this->has_jethome_energy_())
+    this->set_interval("jethome_energy", ENERGY_DRAIN_MS, [this]() { this->drain_jethome_energy_(); });
   if (this->jh_irq0_pin_ != nullptr)
     this->jh_irq0_pin_->setup();
   if (this->jh_warnout_pin_ != nullptr)
