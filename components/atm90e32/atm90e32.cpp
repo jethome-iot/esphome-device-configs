@@ -422,6 +422,7 @@ void ATM90E32Component::dump_config() {
   LOG_SENSOR("  ", "Peak Current C", this->phase_[PHASEC].peak_current_sensor_);
   LOG_SENSOR("  ", "Frequency", this->freq_sensor_);
   LOG_SENSOR("  ", "Chip Temp", this->chip_temperature_sensor_);
+  this->dump_jethome_config_();  // JetHome: what this copy adds
   if (this->restored_offset_calibration_ || this->restored_power_offset_calibration_ ||
       this->restored_gain_calibration_ || !this->enable_offset_calibration_ || !this->enable_gain_calibration_) {
     this->log_calibration_status_();

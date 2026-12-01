@@ -194,6 +194,34 @@ class PhaseLossRange(unittest.TestCase):
         extra_config.validate_thresholds({"thresholds": {}})
 
 
+class InertPins(unittest.TestCase):
+    def setUp(self):
+        from esphome.core import CORE
+
+        self.core = CORE
+        self.saved = CORE.config
+        self.addCleanup(setattr, CORE, "config", self.saved)
+
+    def test_a_meter_with_an_atm90e32_binary_sensor_has_status_flags(self):
+        self.core.config = {
+            "binary_sensor": [
+                {"platform": "gpio"},
+                {"platform": "atm90e32", "atm90e32_id": "meter"},
+            ]
+        }
+        self.assertTrue(extra_config._has_status_flags("meter"))
+
+    def test_another_meter_s_flags_do_not_count(self):
+        self.core.config = {
+            "binary_sensor": [{"platform": "atm90e32", "atm90e32_id": "other"}]
+        }
+        self.assertFalse(extra_config._has_status_flags("meter"))
+
+    def test_no_binary_sensor_block_means_no_flags(self):
+        self.core.config = {}
+        self.assertFalse(extra_config._has_status_flags("meter"))
+
+
 class Pins(unittest.TestCase):
     def test_the_platform_takes_both_pins(self):
         keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
