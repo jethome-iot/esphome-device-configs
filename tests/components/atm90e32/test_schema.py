@@ -268,6 +268,90 @@ class InertPins(unittest.TestCase):
         self.assertFalse(extra_config._has_status_flags("meter"))
 
 
+class Calibration(unittest.TestCase):
+    def config(self, line="50HZ", **phases):
+        return {
+            "line_frequency": cv.enum(atm90e32.LINE_FREQS, upper=True)(line),
+            **phases,
+        }
+
+    def test_the_phase_keys_are_accepted(self):
+        conf = atm90e32.ATM90E32_PHASE_SCHEMA(
+            {
+                "gain_pga": "2x",
+                "phase_compensation": 0.5,
+                "gain_energy": -100,
+                "offset_fundamental_power": 3,
+                "gain_fundamental_power": -3,
+                "current_input": "i2",
+                "voltage_input": "zero",
+                "segment_compensation": {"phase": [1, 2, 3], "gain": [4, 5, 6]},
+                "voltage_temperature_compensation": 200,
+            }
+        )
+        self.assertEqual(conf["gain_pga"].enum_value, 1)
+        self.assertEqual(conf["current_input"].enum_value, 2)
+        self.assertEqual(conf["voltage_input"].enum_value, 3)
+
+    def test_a_register_byte_past_255_is_refused(self):
+        with self.assertRaises(cv.Invalid):
+            atm90e32.ATM90E32_PHASE_SCHEMA({"voltage_temperature_compensation": 256})
+        with self.assertRaises(cv.Invalid):
+            atm90e32.ATM90E32_PHASE_SCHEMA(
+                {"segment_compensation": {"phase": [1, 2], "gain": [4, 5, 6]}}
+            )
+
+    def test_an_energy_gain_past_16_bits_is_refused(self):
+        with self.assertRaises(cv.Invalid):
+            atm90e32.ATM90E32_PHASE_SCHEMA({"gain_energy": 40000})
+
+    def test_phase_compensation_within_255_cycles_passes(self):
+        extra_config.validate_calibration(
+            self.config(phase_a={"phase_compensation": -2.2})
+        )
+
+    def test_phase_compensation_past_255_cycles_is_refused_for_the_line(self):
+        with self.assertRaisesRegex(cv.Invalid, "2.241"):
+            extra_config.validate_calibration(
+                self.config(phase_a={"phase_compensation": 2.3})
+            )
+        # A cycle is more of a 60 Hz period, so the ceiling is higher there.
+        extra_config.validate_calibration(
+            self.config("60HZ", phase_b={"phase_compensation": 2.5})
+        )
+        with self.assertRaisesRegex(cv.Invalid, "2.689"):
+            extra_config.validate_calibration(
+                self.config("60HZ", phase_b={"phase_compensation": 2.8})
+            )
+
+    def test_two_phases_on_one_input_with_different_pga_are_refused(self):
+        pga = cv.enum(extra_config.PGA_CODES, upper=True)
+        inp = cv.enum(extra_config.INPUTS, upper=True)
+        with self.assertRaisesRegex(cv.Invalid, "the PGA belongs to the input"):
+            extra_config.validate_calibration(
+                self.config(
+                    phase_a={"gain_pga": pga("1X")},
+                    phase_b={"gain_pga": pga("2X"), "current_input": inp("I0")},
+                )
+            )
+
+    def test_two_phases_on_one_input_with_the_same_pga_pass(self):
+        pga = cv.enum(extra_config.PGA_CODES, upper=True)
+        inp = cv.enum(extra_config.INPUTS, upper=True)
+        extra_config.validate_calibration(
+            self.config(
+                phase_a={"gain_pga": pga("2X")},
+                phase_b={"gain_pga": pga("2X"), "current_input": inp("I0")},
+            )
+        )
+
+    def test_the_reference_defaults(self):
+        conf = extra_config.CHIP_CALIBRATION_SCHEMA({"compensation_reference": {}})
+        ref = conf["compensation_reference"]
+        self.assertEqual(ref["nominal_temperature"], 25)
+        self.assertNotIn("nominal_frequency", ref)
+
+
 class Pins(unittest.TestCase):
     def test_the_platform_takes_both_pins(self):
         keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
