@@ -3,9 +3,12 @@
 sensor.py extends upstream's schemas with these and calls the codegen below (#382).
 """
 
+import math
+
 import esphome.codegen as cg
 from esphome import pins
 import esphome.config_validation as cv
+from esphome.const import CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C
 from esphome.types import ConfigType
 
 CONF_IRQ0_PIN = "irq0_pin"
@@ -33,6 +36,31 @@ THRESHOLDS_SCHEMA = cv.Schema(
         ),
     }
 )
+
+
+def validate_thresholds(config: ConfigType) -> ConfigType:
+    """Refuses a phase loss level PhaseLossTh cannot hold, as upstream refuses a sag level."""
+    level = config["thresholds"].get(CONF_VOLTAGE_PHASE_LOSS_V)
+    if level is None:
+        return config
+    gains = [
+        config[phase]["gain_voltage"]
+        for phase in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
+        if phase in config
+    ]
+    if not gains or 0 in gains:
+        raise cv.Invalid(
+            f"thresholds.{CONF_VOLTAGE_PHASE_LOSS_V} needs at least one phase and a nonzero "
+            "gain_voltage on every configured phase."
+        )
+    # The register is written at the lowest gain, which gives the lowest ceiling.
+    limit = 65535 * min(gains) / (100 * math.sqrt(2) * 16384)
+    if level > limit:
+        raise cv.Invalid(
+            f"thresholds.{CONF_VOLTAGE_PHASE_LOSS_V} ({level:.1f}) cannot fit the 16-bit register "
+            f"with gain_voltage: {min(gains)}; the highest value that fits is {limit:.1f}."
+        )
+    return config
 
 
 async def to_code(var: cg.MockObj, config: ConfigType, thresholds: ConfigType) -> None:

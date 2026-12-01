@@ -157,22 +157,13 @@ void ATM90E32Component::update_jethome_chip_() {
   }
 }
 
-// Written with the configuration unlocked, at the end of upstream's setup.
-void ATM90E32Component::configure_jethome_() {
-  if (this->jh_irq0_pin_ != nullptr)
-    this->jh_irq0_pin_->setup();
-  if (this->jh_warnout_pin_ != nullptr)
-    this->jh_warnout_pin_->setup();
-
+// Upstream's write_thresholds_() calls this with the configuration unlocked, whenever it writes the
+// gains: at setup and after every calibration, so PhaseLossTh follows the gain as SagTh does.
+void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {
   if (!std::isnan(this->jh_threshold_phase_loss_v_)) {
     // PhaseLossTh is scaled as SagTh is (both map 0xFFFF to the ADC's full-scale peak), at the
     // lowest voltage gain of the configured phases, so no phase reports a loss above the level.
-    uint16_t gain = UINT16_MAX;
-    for (uint8_t phase = 0; phase < 3; phase++) {
-      if (this->has_config_voltage_gain_[phase])
-        gain = std::min(gain, this->gain_phase_[phase].voltage_gain);
-    }
-    const uint16_t th = calculate_voltage_threshold_from_volts(this->jh_threshold_phase_loss_v_, gain);
+    const uint16_t th = calculate_voltage_threshold_from_volts(this->jh_threshold_phase_loss_v_, min_voltage_gain);
     ESP_LOGD(TAG, "PhaseLossTh=0x%04X", th);
     this->write16_(ATM90E32_REGISTER_PHASELOSSTH, th);
   }
@@ -181,6 +172,14 @@ void ATM90E32Component::configure_jethome_() {
     const float ma = std::round(this->jh_threshold_neutral_current_a_ * 1000.0f);
     this->write16_(ATM90E32_REGISTER_INWARNTH, static_cast<uint16_t>(std::clamp(ma, 0.0f, 65535.0f)));
   }
+}
+
+// Written with the configuration unlocked, at the end of upstream's setup.
+void ATM90E32Component::configure_jethome_() {
+  if (this->jh_irq0_pin_ != nullptr)
+    this->jh_irq0_pin_->setup();
+  if (this->jh_warnout_pin_ != nullptr)
+    this->jh_warnout_pin_->setup();
 
 #ifdef USE_BINARY_SENSOR
   if (this->jh_irq0_pin_ != nullptr) {

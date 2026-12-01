@@ -371,6 +371,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.polling_component_schema("60s"))
     .extend(spi.spi_device_schema()),
     _validate_thresholds,
+    extra_config.validate_thresholds,  # JetHome: the phase loss level against its register
 )
 
 
