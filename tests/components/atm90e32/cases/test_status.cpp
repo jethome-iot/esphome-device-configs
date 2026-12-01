@@ -172,6 +172,20 @@ TEST(Thresholds, PhaseLossIsScaledAsTheSagThresholdIs) {
   EXPECT_EQ(access.chip.locked_writes(), 0u);
 }
 
+TEST(Thresholds, PhaseLossFollowsAVoltageGainWrittenAtRunTime) {
+  Access access;
+  access.component.set_threshold_phase_loss_v(100.0f);
+  configure(access);
+
+  for (uint8_t phase = 0; phase < 3; ++phase)
+    access.write_gains(phase, 30000, 48995);
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHASELOSSTH),
+            ATM90E32Component::calculate_voltage_threshold_from_volts(100.0f, 30000));
+  EXPECT_EQ(access.chip.reg(FakeATM90E32::CFGREGACCEN), 0);
+  EXPECT_EQ(access.chip.locked_writes(), 0u);
+}
+
 TEST(Thresholds, UnsetThresholdsKeepThePowerOnValues) {
   Access access;
   access.chip.set(ATM90E32_REGISTER_PHASELOSSTH, 0x0400);

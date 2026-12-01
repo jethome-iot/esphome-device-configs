@@ -941,6 +941,7 @@ void ATM90E32Component::write_thresholds_() {
   this->write16_(ATM90E32_REGISTER_SAGTH, sagth);
   this->write16_(ATM90E32_REGISTER_OVTH, ovth);
   this->write16_(ATM90E32_REGISTER_OITH, oith);
+  this->write_jethome_thresholds_(voltage.min);  // JetHome: PhaseLossTh and InWarnTh, with the gains
 }
 
 void ATM90E32Component::write_offsets_to_registers_(uint8_t phase, int16_t first_offset, int16_t second_offset,

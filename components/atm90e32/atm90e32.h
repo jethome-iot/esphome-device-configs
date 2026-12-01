@@ -406,6 +406,7 @@ class ATM90E32Component final : public PollingComponent,
   float jh_threshold_phase_loss_v_{NAN};
   float jh_threshold_neutral_current_a_{NAN};
   void configure_jethome_();
+  void write_jethome_thresholds_(uint16_t min_voltage_gain);
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();

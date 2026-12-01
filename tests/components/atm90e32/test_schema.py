@@ -170,6 +170,30 @@ class AddedThresholds(unittest.TestCase):
         self.assertEqual(config["neutral_current_warning"], 20)
 
 
+class PhaseLossRange(unittest.TestCase):
+    def config(self, level, gain=7305):
+        return {
+            "thresholds": {"voltage_phase_loss_v": level},
+            "phase_a": {"gain_voltage": gain},
+            "phase_b": {"gain_voltage": gain + 1000},
+        }
+
+    def test_a_level_that_fits_the_register_at_the_lowest_gain_passes(self):
+        extra_config.validate_thresholds(self.config(100))
+
+    def test_a_level_past_the_register_at_the_lowest_gain_is_refused(self):
+        # 65535 * 7305 / (100 * sqrt(2) * 16384) is about 206.6 V.
+        with self.assertRaisesRegex(cv.Invalid, "206.6"):
+            extra_config.validate_thresholds(self.config(250))
+
+    def test_a_zero_gain_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "nonzero gain_voltage"):
+            extra_config.validate_thresholds(self.config(100, gain=0))
+
+    def test_no_level_needs_no_gain(self):
+        extra_config.validate_thresholds({"thresholds": {}})
+
+
 class Pins(unittest.TestCase):
     def test_the_platform_takes_both_pins(self):
         keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}

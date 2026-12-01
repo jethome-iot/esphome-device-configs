@@ -106,5 +106,7 @@ hunk.
   too unless it has its own pin (IRQ0MergeCfg). The component then clears the latched events and
   reads the flags at once, at most every 100 ms. A board that inverts the lines, as an optocoupler
   does, marks the pins `inverted`.
-- `thresholds:` takes `voltage_phase_loss_v` (PhaseLossTh, scaled as the sag threshold is) and
-  `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out, the chip keeps its own.
+- `thresholds:` takes `voltage_phase_loss_v` (PhaseLossTh, scaled as the sag threshold is, rewritten
+  with the gains after a calibration, and refused at build time past what the register holds at the
+  lowest `gain_voltage`) and `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out,
+  the chip keeps its own.

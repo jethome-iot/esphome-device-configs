@@ -22,6 +22,11 @@ class ATM90E32CalibrationTestAccess {
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
   void update_chip() { this->component.update_jethome_chip_(); }
   void loop_pins() { this->component.loop_jethome_(); }
+  // As a gain calibration or its clear does: the new gains go to the chip with the thresholds.
+  void write_gains(uint8_t phase, uint16_t voltage, uint16_t current) {
+    this->set_applied_gains(phase, voltage, current);
+    this->component.write_gains_to_registers_();
+  }
 #ifdef USE_BINARY_SENSOR
   void poll_status() { this->component.poll_jethome_status_(); }
 #endif
