@@ -102,10 +102,11 @@ hunk.
         name: Neutral Over Current
   ```
 - `irq0_pin` and `warnout_pin`, optional, on the sensor platform. With `irq0_pin` the chip raises
-  IRQ0 for every configured flag that changes (EMMIntEn0/1), IRQ1 is merged into it, and WarnOut
-  too unless it has its own pin (IRQ0MergeCfg). The component then clears the latched events and
-  reads the flags at once, at most every 100 ms. A board that inverts the lines, as an optocoupler
-  does, marks the pins `inverted`.
+  IRQ0 for every configured flag that changes (EMMIntEn0/1), and IRQ1 is merged into it
+  (IRQ0MergeCfg). The component then clears the latched events and reads the flags at once, at most
+  every 100 ms. WarnOut is a level, so it is never merged into IRQ0: with `warnout_pin` the flags
+  are read when it changes, without it the CRC bits are read at each update. A board that inverts
+  the lines, as an optocoupler does, marks the pins `inverted`.
 - `thresholds:` takes `voltage_phase_loss_v` (PhaseLossTh, scaled as the sag threshold is, rewritten
   with the gains after a calibration, and refused at build time past what the register holds at the
   lowest `gain_voltage`) and `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out,

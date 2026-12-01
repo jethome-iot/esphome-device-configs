@@ -183,8 +183,10 @@ void ATM90E32Component::configure_jethome_() {
 
 #ifdef USE_BINARY_SENSOR
   if (this->jh_irq0_pin_ != nullptr) {
-    // IRQ0 follows EMMIntState0; IRQ1 (EMMIntState1) and, without its own pin, WarnOut are merged
-    // into it (IRQ0MergeCfg, p. 47), so one pin covers every flag configured.
+    // IRQ0 follows EMMIntState0, and IRQ1 (EMMIntState1) is merged into it (IRQ0MergeCfg, p. 47):
+    // on the meter's boards IRQ1 does not reach the CPU. WarnOut is not merged: it is a level, so a
+    // lasting CRC error would hold IRQ0 and keep the loop reading. It has its own pin, or the CRC
+    // bits read at each update.
     uint16_t enable[2]{0, 0};
     for (uint8_t i = 0; i < this->jh_flag_count_; i++) {
       if (this->jh_flags_[i].reg < 2)
@@ -192,7 +194,7 @@ void ATM90E32Component::configure_jethome_() {
     }
     this->write16_(ATM90E32_REGISTER_EMMINTEN0, enable[0]);
     this->write16_(ATM90E32_REGISTER_EMMINTEN1, enable[1]);
-    this->write16_(ATM90E32_REGISTER_IRQ0MERGECFG, this->jh_warnout_pin_ == nullptr ? 0x0003 : 0x0001);
+    this->write16_(ATM90E32_REGISTER_IRQ0MERGECFG, 0x0001);
     this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, 0xFFFF);
     this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, 0xFFFF);
   }
@@ -201,21 +203,30 @@ void ATM90E32Component::configure_jethome_() {
 
 void ATM90E32Component::loop_jethome_() {
 #ifdef USE_BINARY_SENSOR
-  if (this->jh_irq0_pin_ == nullptr || !this->jh_irq0_pin_->digital_read())
-    return;
-  // A flag that keeps changing would hold IRQ0; read it at most every 100 ms.
+  bool read_flags = false;
+  if (this->jh_warnout_pin_ != nullptr) {
+    // WarnOut is a level: the flags are read when it changes.
+    const bool warn = this->jh_warnout_pin_->digital_read();
+    if (warn != this->jh_last_warn_) {
+      this->jh_last_warn_ = warn;
+      read_flags = true;
+    }
+  }
+  // A flag that keeps changing would hold IRQ0; it is served at most every 100 ms.
   const uint32_t now = millis();
-  if (now - this->jh_last_irq_ms_ < 100)
-    return;
-  this->jh_last_irq_ms_ = now;
-  // The interrupt status bits latch a change; clearing them (write 1 to clear) releases IRQ0.
-  const uint16_t int0 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE0);
-  const uint16_t int1 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE1);
-  if (int0 != 0)
-    this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, int0);
-  if (int1 != 0)
-    this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, int1);
-  this->poll_jethome_status_();
+  if (this->jh_irq0_pin_ != nullptr && this->jh_irq0_pin_->digital_read() && now - this->jh_last_irq_ms_ >= 100) {
+    this->jh_last_irq_ms_ = now;
+    // The interrupt status bits latch a change; clearing them (write 1 to clear) releases IRQ0.
+    const uint16_t int0 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE0);
+    const uint16_t int1 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE1);
+    if (int0 != 0)
+      this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, int0);
+    if (int1 != 0)
+      this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, int1);
+    read_flags = true;
+  }
+  if (read_flags)
+    this->poll_jethome_status_();
 #endif
 }
 

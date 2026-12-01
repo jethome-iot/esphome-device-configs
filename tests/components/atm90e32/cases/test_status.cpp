@@ -86,7 +86,7 @@ TEST(Status, WithItsPinTheWarningIsThePin) {
   EXPECT_EQ(access.chip.reads(), before);
 }
 
-TEST(Status, Irq0EnablesTheConfiguredFlagsAndMergesIrq1AndWarnOut) {
+TEST(Status, Irq0EnablesTheConfiguredFlagsAndMergesIrq1) {
   Access access;
   FakePin irq0;
   binary_sensor::BinarySensor over_voltage_a, loss_b, warning;
@@ -100,20 +100,40 @@ TEST(Status, Irq0EnablesTheConfiguredFlagsAndMergesIrq1AndWarnOut) {
   EXPECT_TRUE(irq0.was_set_up);
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTEN0), 1 << 12);
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTEN1), 1 << 9);
-  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IRQ0MERGECFG), 0x0003);
+  // WarnOut stays off IRQ0: a lasting CRC error would hold it.
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IRQ0MERGECFG), 0x0001);
   EXPECT_EQ(access.chip.locked_writes(), 0u);
 }
 
-TEST(Status, WithAWarnOutPinOnlyIrq1IsMerged) {
+TEST(Status, AWarnOutPinIsSetUp) {
   Access access;
-  FakePin irq0, warnout;
-  access.component.set_irq0_pin(&irq0);
+  FakePin warnout;
   access.component.set_warnout_pin(&warnout);
 
   configure(access);
 
   EXPECT_TRUE(warnout.was_set_up);
-  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IRQ0MERGECFG), 0x0001);
+}
+
+TEST(Status, AWarnOutChangeReadsTheFlagsAtOnce) {
+  Access access;
+  FakePin warnout;
+  binary_sensor::BinarySensor warning, crc;
+  access.component.set_warnout_pin(&warnout);
+  access.component.add_status_flag(&warning, WARNOUT, 1);
+  access.component.add_status_flag(&crc, CRC, 1 << 0);
+  access.chip.set(ATM90E32_REGISTER_CRCERRSTATUS, 1);
+
+  warnout.level = true;
+  access.loop_pins();
+
+  EXPECT_TRUE(warning.state);
+  EXPECT_TRUE(crc.state);
+
+  // A level that stays reads nothing more.
+  const size_t before = access.chip.reads();
+  access.loop_pins();
+  EXPECT_EQ(access.chip.reads(), before);
 }
 
 TEST(Status, AnAssertedIrq0ClearsTheLatchedEventsAndPublishes) {
@@ -134,6 +154,25 @@ TEST(Status, AnAssertedIrq0ClearsTheLatchedEventsAndPublishes) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTSTATE0), 0);
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTSTATE1), 0);
   EXPECT_TRUE(over_current_a.state);
+}
+
+TEST(Status, Irq0IsServedAtMostEvery100ms) {
+  Access access;
+  FakePin irq0;
+  binary_sensor::BinarySensor over_current_a;
+  access.component.set_irq0_pin(&irq0);
+  access.component.add_status_flag(&over_current_a, EMMSTATE0, 1 << 15);
+  irq0.level = true;
+  delay(101);
+  access.loop_pins();
+  const size_t after_first = access.chip.reads();
+
+  access.loop_pins();
+  EXPECT_EQ(access.chip.reads(), after_first);
+
+  delay(101);
+  access.loop_pins();
+  EXPECT_GT(access.chip.reads(), after_first);
 }
 
 TEST(Status, AQuietIrq0ReadsNothing) {
