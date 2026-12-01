@@ -138,6 +138,11 @@ def validate_calibration(config: ConfigType) -> ConfigType:
         if pga is None:
             continue
         source = str(conf.get(CONF_CURRENT_INPUT, DEFAULT_CURRENT_INPUTS[index]))
+        if source not in DEFAULT_CURRENT_INPUTS:
+            raise cv.Invalid(
+                f"{phase}.{CONF_GAIN_PGA} needs a current input (I0-I2) to set; "
+                f"{phase}.{CONF_CURRENT_INPUT} is {source}."
+            )
         # The PGA belongs to an ADC input, not a phase: two phases on one input share it.
         if source in pga_by_input and pga_by_input[source][1] != str(pga):
             other = pga_by_input[source][0]
