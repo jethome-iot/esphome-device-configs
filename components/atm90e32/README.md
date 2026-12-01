@@ -136,3 +136,22 @@ hunk.
 
   The datasheet gives the section 3.9 formulas but not whether the chip reads those bytes as
   signed, so they go in as written, 0-255, until a meter shows it.
+- Run-time writes, for one phase at a time, with nothing stored across a reboot (a caller that
+  wants them kept stores them and writes them again after boot):
+  - `ATM90E32Component::apply_phase_calibration(phase, update)` takes any of the voltage and
+    current gains, the PGA code (0-2), the phase compensation in degrees, the energy gain and
+    the fundamental power offset and gain. It writes them at once under one unlock, rewrites
+    the thresholds the gains scale, locks the configuration again (which relatches the CRC,
+    p. 39) and reads everything back. It returns false when a register does not hold what was
+    written, or when the PGA code or the phase is out of range, which writes nothing.
+  - The `atm90e32.set_calibration` action calls it:
+
+    ```yaml
+    - atm90e32.set_calibration:
+        id: meter
+        phase: B
+        gain_ct: !lambda "return id(ct_gain_b).state;"
+        phase_compensation: 0.12
+    ```
+
+    Every field but `id` and `phase` is optional and templatable. At least one is given.

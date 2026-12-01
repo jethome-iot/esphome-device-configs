@@ -352,6 +352,31 @@ class Calibration(unittest.TestCase):
         self.assertNotIn("nominal_frequency", ref)
 
 
+class SetCalibrationAction(unittest.TestCase):
+    def test_an_action_with_a_phase_and_a_field_passes(self):
+        conf = extra_config.SET_CALIBRATION_SCHEMA(
+            {"id": "meter", "phase": "b", "gain_ct": 30000, "gain_pga": "4x"}
+        )
+        self.assertEqual(conf["phase"].enum_value, 1)
+        self.assertEqual(conf["gain_pga"].enum_value, 2)
+
+    def test_an_action_that_sets_nothing_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "at least one of"):
+            extra_config.SET_CALIBRATION_SCHEMA({"id": "meter", "phase": "a"})
+
+    def test_a_phase_past_c_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "valid options are 'A', 'B', 'C'"):
+            extra_config.SET_CALIBRATION_SCHEMA(
+                {"id": "meter", "phase": "d", "gain_ct": 1}
+            )
+
+    def test_a_constant_phase_compensation_past_either_line_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "2.689"):
+            extra_config.SET_CALIBRATION_SCHEMA(
+                {"id": "meter", "phase": "a", "phase_compensation": 3}
+            )
+
+
 class Pins(unittest.TestCase):
     def test_the_platform_takes_both_pins(self):
         keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}

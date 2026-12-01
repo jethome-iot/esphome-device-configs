@@ -181,6 +181,19 @@ class ATM90E32Component final : public PollingComponent,
   // PhiX (48H/4AH/4CH): delay cycles of 2.048 MHz in bits 7:0, bit 15 set to delay the voltage
   // instead of the current. Positive degrees delay the current.
   static uint16_t phase_compensation_register(float degrees, int line_freq);
+  // What a run-time write changes on one phase; a field left empty keeps its value.
+  struct JetHomeCalibrationUpdate {
+    optional<uint16_t> voltage_gain;
+    optional<uint16_t> current_gain;
+    optional<uint8_t> pga;
+    optional<float> phase_degrees;
+    optional<int16_t> energy_gain;
+    optional<int16_t> fundamental_power_offset;
+    optional<int16_t> fundamental_power_gain;
+  };
+  // Writes the update to the chip at once, under one unlock, and reads it back: true when every
+  // register holds what was written. Nothing is stored across a reboot.
+  bool apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update);
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }
@@ -456,7 +469,14 @@ class ATM90E32Component final : public PollingComponent,
     uint8_t phi_freq;
   };
   optional<JetHomeCompensationReference> jh_compensation_reference_;
+  struct JetHomeRegister {
+    uint16_t address;
+    uint16_t value;
+  };
+  static constexpr uint8_t JH_MAX_CALIBRATION = 40;
+  uint8_t collect_jethome_calibration_(JetHomeRegister (&out)[JH_MAX_CALIBRATION]) const;
   void write_jethome_calibration_();
+  bool verify_jethome_calibration_();
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();

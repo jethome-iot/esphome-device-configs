@@ -8,6 +8,7 @@ import logging
 import math
 
 import esphome.codegen as cg
+from esphome import automation
 from esphome import pins
 import esphome.config_validation as cv
 from esphome.const import (
@@ -20,7 +21,7 @@ from esphome.const import (
 from esphome.core import CORE
 from esphome.types import ConfigType
 
-from . import CONF_ATM90E32_ID
+from . import CONF_ATM90E32_ID, ATM90E32Component, atm90e32_ns
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,3 +243,67 @@ async def to_code(var: cg.MockObj, config: ConfigType, thresholds: ConfigType) -
                 thresholds[CONF_NEUTRAL_CURRENT_WARNING]
             )
         )
+
+
+# atm90e32.set_calibration: one phase's gains and calibration registers, written at run time.
+SetCalibrationAction = atm90e32_ns.class_("SetCalibrationAction", automation.Action)
+CONF_PHASE = "phase"
+PHASE_CODES = {"A": 0, "B": 1, "C": 2}
+# The higher of the two lines' ceilings; the chip clamps to its field at the line in use.
+MAX_PHASE_COMPENSATION = max_phase_compensation(60)
+
+_ACTION_VALUES = (
+    ("gain_voltage", cv.uint16_t, cg.uint16, "set_gain_voltage"),
+    ("gain_ct", cv.uint16_t, cg.uint16, "set_gain_ct"),
+    (CONF_GAIN_PGA, cv.enum(PGA_CODES, upper=True), cg.uint8, "set_gain_pga"),
+    (
+        CONF_PHASE_COMPENSATION,
+        cv.float_range(min=-MAX_PHASE_COMPENSATION, max=MAX_PHASE_COMPENSATION),
+        cg.float_,
+        "set_phase_compensation",
+    ),
+    (CONF_GAIN_ENERGY, REGISTER_WORD_SIGNED, cg.int16, "set_gain_energy"),
+    (
+        CONF_OFFSET_FUNDAMENTAL_POWER,
+        REGISTER_WORD_SIGNED,
+        cg.int16,
+        "set_offset_fundamental_power",
+    ),
+    (
+        CONF_GAIN_FUNDAMENTAL_POWER,
+        REGISTER_WORD_SIGNED,
+        cg.int16,
+        "set_gain_fundamental_power",
+    ),
+)
+
+SET_CALIBRATION_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(ATM90E32Component),
+            cv.Required(CONF_PHASE): cv.enum(PHASE_CODES, upper=True),
+            **{
+                cv.Optional(key): cv.templatable(validator)
+                for key, validator, _, _ in _ACTION_VALUES
+            },
+        }
+    ),
+    cv.has_at_least_one_key(*(key for key, _, _, _ in _ACTION_VALUES)),
+)
+
+
+@automation.register_action(
+    "atm90e32.set_calibration",
+    SetCalibrationAction,
+    SET_CALIBRATION_SCHEMA,
+    synchronous=True,
+)
+async def set_calibration_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
+    cg.add(var.set_phase(config[CONF_PHASE].enum_value))
+    for key, _, type_, setter in _ACTION_VALUES:
+        if key in config:
+            value = await cg.templatable(config[key], args, type_)
+            cg.add(getattr(var, setter)(value))
+    return var

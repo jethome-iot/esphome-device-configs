@@ -312,8 +312,14 @@ uint16_t ATM90E32Component::phase_compensation_register(float degrees, int line_
   return degrees < 0 ? static_cast<uint16_t>(0x8000 | field) : field;
 }
 
-// The calibration and input registers, all in 00H-6FH, so written with the configuration unlocked.
-void ATM90E32Component::write_jethome_calibration_() {
+// What the configured calibration and input registers hold, as address and value pairs.
+uint8_t ATM90E32Component::collect_jethome_calibration_(JetHomeRegister (&out)[JH_MAX_CALIBRATION]) const {
+  uint8_t n = 0;
+  auto add = [&](uint16_t address, uint16_t value) {
+    if (n < JH_MAX_CALIBRATION)
+      out[n++] = {address, value};
+  };
+
   static const uint16_t PHI[3] = {ATM90E32_REGISTER_PHIA, ATM90E32_REGISTER_PHIB, ATM90E32_REGISTER_PHIC};
   static const uint16_t PQGAIN[3] = {ATM90E32_REGISTER_PQGAINA, ATM90E32_REGISTER_PQGAINB, ATM90E32_REGISTER_PQGAINC};
   static const uint16_t PHI_IRMS01[3] = {ATM90E32_REGISTER_PHIAIRMS01, ATM90E32_REGISTER_PHIBIRMS01,
@@ -342,9 +348,9 @@ void ATM90E32Component::write_jethome_calibration_() {
     }
   }
   if (map_current)
-    this->write16_(ATM90E32_REGISTER_CHANNELMAPI, channel_map_i);
+    add(ATM90E32_REGISTER_CHANNELMAPI, channel_map_i);
   if (map_voltage)
-    this->write16_(ATM90E32_REGISTER_CHANNELMAPU, channel_map_u);
+    add(ATM90E32_REGISTER_CHANNELMAPU, channel_map_u);
 
   // MMode1 (p. 57): 2 bits of PGA for each current ADC input, I1 (bits 1:0) to I3 (bits 5:4), which
   // ChannelMapI calls I0-I2. A phase's own gain_pga goes to the input it reads; the rest keep upstream's.
@@ -359,44 +365,103 @@ void ATM90E32Component::write_jethome_calibration_() {
     mmode1 = (mmode1 & ~(0x3 << shift)) | ((*cal.pga & 0x3) << shift);
   }
   if (own_pga)
-    this->write16_(ATM90E32_REGISTER_MMODE1, mmode1);
+    add(ATM90E32_REGISTER_MMODE1, mmode1);
 
   for (uint8_t phase = 0; phase < 3; phase++) {
     const auto &cal = this->jh_cal_[phase];
     if (cal.phase_degrees.has_value())
-      this->write16_(PHI[phase], phase_compensation_register(*cal.phase_degrees, this->line_freq_));
+      add(PHI[phase], phase_compensation_register(*cal.phase_degrees, this->line_freq_));
     if (cal.energy_gain.has_value())
-      this->write16_(PQGAIN[phase], static_cast<uint16_t>(*cal.energy_gain));
+      add(PQGAIN[phase], static_cast<uint16_t>(*cal.energy_gain));
     if (cal.fundamental_power_offset.has_value())
-      this->write16_(ATM90E32_REGISTER_POFFSETAF + phase, static_cast<uint16_t>(*cal.fundamental_power_offset));
+      add(ATM90E32_REGISTER_POFFSETAF + phase, static_cast<uint16_t>(*cal.fundamental_power_offset));
     if (cal.fundamental_power_gain.has_value())
-      this->write16_(ATM90E32_REGISTER_PGAINAF + phase, static_cast<uint16_t>(*cal.fundamental_power_gain));
+      add(ATM90E32_REGISTER_PGAINAF + phase, static_cast<uint16_t>(*cal.fundamental_power_gain));
     if (cal.segment.has_value()) {
       const auto &seg = *cal.segment;
-      this->write16_(PHI_IRMS01[phase], static_cast<uint16_t>(seg.phi[1] << 8 | seg.phi[0]));
-      this->write16_(PHI_IRMS2[phase], seg.phi[2]);
-      this->write16_(GAIN_IRMS01[phase], static_cast<uint16_t>(seg.gain[1] << 8 | seg.gain[0]));
-      this->write16_(GAIN_IRMS2[phase], seg.gain[2]);
+      add(PHI_IRMS01[phase], static_cast<uint16_t>(seg.phi[1] << 8 | seg.phi[0]));
+      add(PHI_IRMS2[phase], seg.phi[2]);
+      add(GAIN_IRMS01[phase], static_cast<uint16_t>(seg.gain[1] << 8 | seg.gain[0]));
+      add(GAIN_IRMS2[phase], seg.gain[2]);
     }
   }
 
   // UGainTAB holds A in bits 7:0 and B in 15:8; UGainTC holds C (p. 51). A phase left out keeps 0.
   if (this->jh_cal_[0].voltage_temperature.has_value() || this->jh_cal_[1].voltage_temperature.has_value()) {
-    this->write16_(ATM90E32_REGISTER_UGAINTAB,
-                   static_cast<uint16_t>(this->jh_cal_[1].voltage_temperature.value_or(0) << 8 |
-                                         this->jh_cal_[0].voltage_temperature.value_or(0)));
+    add(ATM90E32_REGISTER_UGAINTAB, static_cast<uint16_t>(this->jh_cal_[1].voltage_temperature.value_or(0) << 8 |
+                                                          this->jh_cal_[0].voltage_temperature.value_or(0)));
   }
   if (this->jh_cal_[2].voltage_temperature.has_value())
-    this->write16_(ATM90E32_REGISTER_UGAINTC, *this->jh_cal_[2].voltage_temperature);
+    add(ATM90E32_REGISTER_UGAINTC, *this->jh_cal_[2].voltage_temperature);
 
   if (this->jh_compensation_reference_.has_value()) {
     const auto &ref = *this->jh_compensation_reference_;
-    this->write16_(ATM90E32_REGISTER_F0, ref.f0);
-    this->write16_(ATM90E32_REGISTER_T0, static_cast<uint8_t>(ref.t0));
-    this->write16_(ATM90E32_REGISTER_LOGIRMS0, ref.log_irms0);
-    this->write16_(ATM90E32_REGISTER_LOGIRMS1, ref.log_irms1);
-    this->write16_(ATM90E32_REGISTER_PHIFREQCOMP, ref.phi_freq);
+    add(ATM90E32_REGISTER_F0, ref.f0);
+    add(ATM90E32_REGISTER_T0, static_cast<uint8_t>(ref.t0));
+    add(ATM90E32_REGISTER_LOGIRMS0, ref.log_irms0);
+    add(ATM90E32_REGISTER_LOGIRMS1, ref.log_irms1);
+    add(ATM90E32_REGISTER_PHIFREQCOMP, ref.phi_freq);
   }
+  return n;
+}
+
+// The calibration and input registers, all in 00H-6FH, so written with the configuration unlocked.
+void ATM90E32Component::write_jethome_calibration_() {
+  JetHomeRegister regs[JH_MAX_CALIBRATION];
+  const uint8_t n = this->collect_jethome_calibration_(regs);
+  for (uint8_t i = 0; i < n; i++)
+    this->write16_(regs[i].address, regs[i].value);
+}
+
+bool ATM90E32Component::verify_jethome_calibration_() {
+  JetHomeRegister regs[JH_MAX_CALIBRATION];
+  const uint8_t n = this->collect_jethome_calibration_(regs);
+  bool ok = true;
+  for (uint8_t i = 0; i < n; i++) {
+    const uint16_t read = this->read16_(regs[i].address);
+    if (read != regs[i].value) {
+      ESP_LOGW(TAG, "Register 0x%02X reads 0x%04X after writing 0x%04X", regs[i].address, read, regs[i].value);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update) {
+  if (phase > 2 || this->is_failed())
+    return false;
+  if (update.pga.has_value() && *update.pga > 2) {
+    ESP_LOGW(TAG, "PGA code %u is not 1X, 2X or 4X; phase %c calibration not written", *update.pga, "ABC"[phase]);
+    return false;
+  }
+  // The gains go through upstream's path, which rewrites the thresholds they scale (SagTh, OVTh,
+  // OITh, and PhaseLossTh here) under one unlock, and can verify them.
+  const bool gains = update.voltage_gain.has_value() || update.current_gain.has_value();
+  if (update.voltage_gain.has_value())
+    this->gain_phase_[phase].voltage_gain = *update.voltage_gain;
+  if (update.current_gain.has_value())
+    this->gain_phase_[phase].current_gain = *update.current_gain;
+  auto &cal = this->jh_cal_[phase];
+  if (update.pga.has_value())
+    cal.pga = *update.pga;
+  if (update.phase_degrees.has_value())
+    cal.phase_degrees = *update.phase_degrees;
+  if (update.energy_gain.has_value())
+    cal.energy_gain = *update.energy_gain;
+  if (update.fundamental_power_offset.has_value())
+    cal.fundamental_power_offset = *update.fundamental_power_offset;
+  if (update.fundamental_power_gain.has_value())
+    cal.fundamental_power_gain = *update.fundamental_power_gain;
+
+  if (gains)
+    this->write_gains_to_registers_();
+  this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x55AA);
+  this->write_jethome_calibration_();
+  this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x0000);  // relatches the configuration CRC (p. 39)
+
+  const bool ok = (!gains || this->verify_gain_writes_()) && this->verify_jethome_calibration_();
+  ESP_LOGI(TAG, "Phase %c calibration written%s", "ABC"[phase], ok ? "" : ", but it does not read back");
+  return ok;
 }
 
 // Written with the configuration unlocked, at the end of upstream's setup.

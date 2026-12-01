@@ -122,3 +122,13 @@ binary_sensor:
       name: Configuration CRC Error
     warning:
       name: Meter Warning
+
+script:
+  - id: calibrate_b
+    then:
+      - atm90e32.set_calibration:
+          id: meter
+          phase: B
+          gain_ct: 30000
+          gain_pga: 2X
+          phase_compensation: 0.25
