@@ -39,10 +39,28 @@ class _AnyTag(yaml.SafeLoader):
 _AnyTag.add_multi_constructor("!", lambda loader_, suffix, node: None)
 
 
+def shipped_package():
+    package = ROOT / "devices" / "JXD" / "packages" / "features" / "mqtt.yaml"
+    return yaml.load(package.read_text(), Loader=_AnyTag)
+
+
 def shipped_block():
     """The mqtt: block devices/JXD/packages/features/mqtt.yaml ships."""
-    package = ROOT / "devices" / "JXD" / "packages" / "features" / "mqtt.yaml"
-    return yaml.load(package.read_text(), Loader=_AnyTag)["mqtt"]
+    return shipped_package()["mqtt"]
+
+
+def shipped_sdkconfig():
+    """The esp-mqtt options the same package sets under esp32: framework: sdkconfig_options."""
+    return dict(shipped_package()["esp32"]["framework"]["sdkconfig_options"])
+
+
+def full_config(mqtt_conf, sdkconfig=None, **more):
+    options = shipped_sdkconfig() if sdkconfig is None else sdkconfig
+    return {
+        "mqtt": mqtt_conf,
+        "esp32": {"framework": {"sdkconfig_options": options}},
+        **more,
+    }
 
 
 def on_esp32():
@@ -69,8 +87,8 @@ class FinalValidate(unittest.TestCase):
                 block[key] = value
         return mqtt.CONFIG_SCHEMA(block)
 
-    def final_validate(self, mqtt_conf):
-        token = fv.full_config.set({"mqtt": mqtt_conf})
+    def final_validate(self, mqtt_conf, sdkconfig=None):
+        token = fv.full_config.set(full_config(mqtt_conf, sdkconfig))
         try:
             return mqtt_config.FINAL_VALIDATE_SCHEMA({})
         finally:
@@ -162,15 +180,85 @@ class FinalValidate(unittest.TestCase):
         # Upstream's default on ESP32 is off.
         self.assert_refused(message, idf_send_async=...)
 
-    def test_a_message_larger_than_the_heap_can_buffer_is_refused(self):
+    def test_a_message_over_2_kib_is_refused(self):
         message = (
-            "set 'max_payload_size' to 8192 or less: a message is buffered whole before it is "
-            "read, and 48 KiB aborted the device"
+            "set 'max_payload_size' to 2048 or less: each of the client's queued inbound events "
+            "keeps room for the largest message it has carried"
         )
-        self.assert_refused(message, max_payload_size=8193)
+        self.assert_refused(message, max_payload_size=2049)
         # Upstream's default on ESP32 is 32 KiB.
         self.assert_refused(message, max_payload_size=...)
-        self.final_validate(self.mqtt_block(max_payload_size=8192))
+        self.final_validate(self.mqtt_block(max_payload_size=2048))
+
+    def assert_buffer_refused(self, need, sdkconfig, **changes):
+        with self.assertRaises(cv.Invalid) as refused:
+            self.final_validate(self.mqtt_block(**changes), sdkconfig)
+        self.assertEqual(
+            refused.exception.msg,
+            f"set 'CONFIG_MQTT_USE_CUSTOM_CONFIG: y' and 'CONFIG_MQTT_BUFFER_SIZE: \"{need}\"' or "
+            "more: a message larger than esp-mqtt's buffer comes in as several inbound events, "
+            "which a burst of retained messages overflows",
+        )
+        self.assertIsInstance(refused.exception, cv.FinalExternalInvalid)
+        self.assertEqual(
+            refused.exception.path, ["esp32", "framework", "sdkconfig_options"]
+        )
+
+    def test_the_shipped_buffer_holds_a_whole_message(self):
+        self.assertEqual(shipped_sdkconfig()["CONFIG_MQTT_BUFFER_SIZE"], "2304")
+        self.final_validate(self.mqtt_block())
+
+    def test_esp_mqtts_default_buffer_is_refused(self):
+        self.assert_buffer_refused(2304, {})
+        self.assert_buffer_refused(2304, {"CONFIG_MQTT_BUFFER_SIZE": "4096"})
+        self.assert_buffer_refused(
+            2304,
+            {"CONFIG_MQTT_USE_CUSTOM_CONFIG": "n", "CONFIG_MQTT_BUFFER_SIZE": "4096"},
+        )
+
+    def test_the_buffer_follows_max_payload_size(self):
+        just_short = {
+            "CONFIG_MQTT_USE_CUSTOM_CONFIG": "y",
+            "CONFIG_MQTT_BUFFER_SIZE": "2303",
+        }
+        self.assert_buffer_refused(2304, just_short)
+        self.assert_buffer_refused(
+            2304,
+            {"CONFIG_MQTT_USE_CUSTOM_CONFIG": "y", "CONFIG_MQTT_BUFFER_SIZE": "lots"},
+        )
+        # None builds as meant: Kconfig turns "Y" down, "2_304" and fullwidth digits do not
+        # compile, and a leading 0 makes C read the size as octal.
+        self.assert_buffer_refused(
+            2304,
+            {"CONFIG_MQTT_USE_CUSTOM_CONFIG": "y", "CONFIG_MQTT_BUFFER_SIZE": "02304"},
+        )
+        self.assert_buffer_refused(
+            2304,
+            {
+                "CONFIG_MQTT_USE_CUSTOM_CONFIG": "y",
+                "CONFIG_MQTT_BUFFER_SIZE": "\uff12\uff13\uff10\uff14",
+            },
+        )
+        self.assert_buffer_refused(
+            2304,
+            {"CONFIG_MQTT_USE_CUSTOM_CONFIG": "y", "CONFIG_MQTT_BUFFER_SIZE": "2_304"},
+        )
+        self.assert_buffer_refused(
+            2304,
+            {"CONFIG_MQTT_USE_CUSTOM_CONFIG": "Y", "CONFIG_MQTT_BUFFER_SIZE": "2304"},
+        )
+        # A lower cap needs less.
+        small = {
+            "CONFIG_MQTT_USE_CUSTOM_CONFIG": "y",
+            "CONFIG_MQTT_BUFFER_SIZE": "1280",
+        }
+        self.final_validate(self.mqtt_block(max_payload_size=1024), small)
+        self.assert_buffer_refused(1281, small, max_payload_size=1025)
+
+    def test_the_host_has_no_buffer_to_check(self):
+        block = self.mqtt_block()
+        CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = PLATFORM_HOST
+        self.final_validate(block, {})
 
     def test_the_host_has_no_send_task_to_ask_for(self):
         # Upstream's schema refuses the host outright, so the block is validated as ESP32's.
@@ -367,7 +455,7 @@ class HeldSwitches(unittest.TestCase):
             {"id": _id("relay_1"), "mqtt_id": _id("relay_1_mqtt")},
             {"id": _id("ota"), "mqtt_id": _id("ota_mqtt"), "state_topic": ""},
         ]
-        token = fv.full_config.set({"mqtt": block, "switch": switches})
+        token = fv.full_config.set(full_config(block, switch=switches))
         try:
             mqtt_config.FINAL_VALIDATE_SCHEMA({})
         finally:
