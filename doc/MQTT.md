@@ -113,6 +113,14 @@ and the broker reachable, the device removes its Home Assistant entries first. T
 topics and the `offline` on the status topic stay on the broker; without discovery entries Home
 Assistant ignores them.
 
+## A broker that stops reading
+
+A broker that accepts the connection but no longer reads from it costs the device memory: up to
+about 45 KiB while the device keeps reconnecting, given back a few minutes after each dropped
+connection
+([#378](https://github.com/jethome-iot/esphome-device-configs/issues/378)). The relays, Modbus
+and the web server keep working.
+
 ## Repeated crashes
 
 If the device crashes three times in a row while MQTT is connected, MQTT is held back: the status
