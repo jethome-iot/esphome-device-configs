@@ -136,6 +136,22 @@ TEST(Apply, AnUnknownPgaCodeIsRefusedBeforeAnyWrite) {
   EXPECT_TRUE(access.chip.writes().empty());
 }
 
+TEST(Apply, AFailedGainOnAnotherPhaseIsReconciledToo) {
+  Access access;
+  configure(access);
+  // Phase B's cache drifts from its register (as a calibration whose write failed would leave
+  // it), and its register does not take the rewrite of all three phases.
+  access.set_applied_gains(1, 39470, 41000);
+  access.chip.stick(ATM90E32_REGISTER_IGAINB);
+  access.chip.set(ATM90E32_REGISTER_IPEAKB, 1000);
+  Update update;
+  update.current_gain = 30000;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
+
+  EXPECT_NEAR(access.peak_current(1), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
+}
+
 TEST(Apply, APhaseCompensationPastTheLinesCeilingIsRefused) {
   Access access;
   configure(access);  // 50 Hz: 2.241 degrees
