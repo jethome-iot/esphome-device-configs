@@ -67,8 +67,10 @@ bool ATM90E32Component::has_jethome_energy_() const {
 }
 
 void ATM90E32Component::drain_jethome_energy_() {
-  // A silent chip reads garbage; update() sets the warning status for it.
-  if (this->status_has_warning())
+  // A silent chip reads garbage. The warning status update() leaves can be up to an update
+  // interval old, too long for the registers to wait, so each drain asks the chip itself, as
+  // update() does: MeterEn reads back 1.
+  if (this->read16_(ATM90E32_REGISTER_METEREN) != 1)
     return;
   for (uint8_t phase = 0; phase < 3; phase++) {
     auto &jh = this->jh_phase_[phase];
