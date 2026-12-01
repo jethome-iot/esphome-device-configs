@@ -44,3 +44,7 @@ hunk.
   p. 38). Upstream's D8H is not a register. Upstream never reads it.
 - `current_phases: 2` clears EnPB in MMode0, so phase B, which has no current transformer, stays
   out of the all-phase sums. Upstream ORs in a zero, which leaves the bit set.
+- Registers 14H-2FH carry the datasheet's names: the DC offsets, the temperature and frequency
+  compensation, and the current-segment compensation of section 3.9, which upstream does not
+  define. Upstream's `PMOFFSETA`...`PMIRMSLSB` there name another chip's registers, and its
+  `PMCONFIG` is 10BH, which is not a register; nothing used them.

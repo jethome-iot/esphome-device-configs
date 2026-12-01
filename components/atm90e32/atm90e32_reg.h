@@ -70,16 +70,35 @@ static const uint16_t ATM90E32_REGISTER_DETECTCTRL = 0x10;
 static const uint16_t ATM90E32_REGISTER_DETECTTH1 = 0x11;
 static const uint16_t ATM90E32_REGISTER_DETECTTH2 = 0x12;
 static const uint16_t ATM90E32_REGISTER_DETECTTH3 = 0x13;
-static const uint16_t ATM90E32_REGISTER_PMOFFSETA = 0x14;
-static const uint16_t ATM90E32_REGISTER_PMOFFSETB = 0x15;
-static const uint16_t ATM90E32_REGISTER_PMOFFSETC = 0x16;
-static const uint16_t ATM90E32_REGISTER_PMPGA = 0x17;
-static const uint16_t ATM90E32_REGISTER_PMIRMSA = 0x18;
-static const uint16_t ATM90E32_REGISTER_PMIRMSB = 0x19;
-static const uint16_t ATM90E32_REGISTER_PMIRMSC = 0x1A;
-static const uint16_t ATM90E32_REGISTER_PMCONFIG = 0x10B;
-static const uint16_t ATM90E32_REGISTER_PMAVGSAMPLES = 0x1C;
-static const uint16_t ATM90E32_REGISTER_PMIRMSLSB = 0x1D;
+// JetHome: 14H-2FH as the datasheet's register list names them (Atmel-46003, pp. 32-33, 50-54);
+// upstream's PM* names here belong to another chip, and 10BH is not a register.
+static const uint16_t ATM90E32_REGISTER_IDCOFFSETA = 0x14;   // A Current DC Offset
+static const uint16_t ATM90E32_REGISTER_IDCOFFSETB = 0x15;   // B Current DC Offset
+static const uint16_t ATM90E32_REGISTER_IDCOFFSETC = 0x16;   // C Current DC Offset
+static const uint16_t ATM90E32_REGISTER_UDCOFFSETA = 0x17;   // A Voltage DC Offset
+static const uint16_t ATM90E32_REGISTER_UDCOFFSETB = 0x18;   // B Voltage DC Offset
+static const uint16_t ATM90E32_REGISTER_UDCOFFSETC = 0x19;   // C Voltage DC Offset
+static const uint16_t ATM90E32_REGISTER_UGAINTAB = 0x1A;     // A/B Voltage Gain Temperature Compensation
+static const uint16_t ATM90E32_REGISTER_UGAINTC = 0x1B;      // C Voltage Gain Temperature Compensation
+static const uint16_t ATM90E32_REGISTER_PHIFREQCOMP = 0x1C;  // Phase Compensation for Frequency
+
+/* EXTERNAL COMPONENT COMPENSATION REGISTERS (datasheet 3.9) */
+static const uint16_t ATM90E32_REGISTER_LOGIRMS0 = 0x20;  // Current (Log Irms0) Configuration for Segment Compensation
+static const uint16_t ATM90E32_REGISTER_LOGIRMS1 = 0x21;  // Current (Log Irms1) Configuration for Segment Compensation
+static const uint16_t ATM90E32_REGISTER_F0 = 0x22;        // Nominal Frequency
+static const uint16_t ATM90E32_REGISTER_T0 = 0x23;        // Nominal Temperature
+static const uint16_t ATM90E32_REGISTER_PHIAIRMS01 = 0x24;   // A Phase Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_PHIAIRMS2 = 0x25;    // A Phase Compensation for Current Segment 2
+static const uint16_t ATM90E32_REGISTER_GAINAIRMS01 = 0x26;  // A Gain Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_GAINAIRMS2 = 0x27;   // A Gain Compensation for Current Segment 2
+static const uint16_t ATM90E32_REGISTER_PHIBIRMS01 = 0x28;   // B Phase Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_PHIBIRMS2 = 0x29;    // B Phase Compensation for Current Segment 2
+static const uint16_t ATM90E32_REGISTER_GAINBIRMS01 = 0x2A;  // B Gain Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_GAINBIRMS2 = 0x2B;   // B Gain Compensation for Current Segment 2
+static const uint16_t ATM90E32_REGISTER_PHICIRMS01 = 0x2C;   // C Phase Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_PHICIRMS2 = 0x2D;    // C Phase Compensation for Current Segment 2
+static const uint16_t ATM90E32_REGISTER_GAINCIRMS01 = 0x2E;  // C Gain Compensation for Current Segment 0 and 1
+static const uint16_t ATM90E32_REGISTER_GAINCIRMS2 = 0x2F;   // C Gain Compensation for Current Segment 2
 
 /* CONFIGURATION REGISTERS */
 static const uint16_t ATM90E32_REGISTER_PLCONSTH = 0x31;  // High Word of PL_Constant
