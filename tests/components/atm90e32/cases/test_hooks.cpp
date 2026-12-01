@@ -51,6 +51,18 @@ TEST(Hooks, AnUpdateReadsTheStatusFlags) {
   EXPECT_TRUE(neutral_over_current.state);
 }
 
+TEST(Hooks, AnUpdateOfASilentChipPublishesNoFlags) {
+  Access access;
+  binary_sensor::BinarySensor neutral_over_current;
+  access.component.add_status_flag(&neutral_over_current, 0, 1 << 7);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 0);
+  access.chip.set(ATM90E32_REGISTER_EMMSTATE0, 1 << 7);
+
+  access.component.update();
+
+  EXPECT_FALSE(neutral_over_current.has_state());
+}
+
 TEST(Hooks, TheLoopServesAnAssertedIrq0) {
   Access access;
   FakePin irq0;
