@@ -34,6 +34,7 @@ static int migrate_legacy_pref_if_needed(ESPPreferenceObject &current_pref, ESPP
 }
 
 void ATM90E32Component::loop() {
+  this->loop_jethome_();  // JetHome: the IRQ0 and WarnOut pins
   if (this->get_publish_interval_flag_()) {
     this->set_publish_interval_flag_(false);
     for (uint8_t phase = 0; phase < 3; phase++) {
@@ -114,6 +115,9 @@ void ATM90E32Component::update() {
 #ifdef USE_TEXT_SENSOR
   this->check_phase_status();
   this->check_freq_status();
+#endif
+#ifdef USE_BINARY_SENSOR
+  this->poll_jethome_status_();  // JetHome: the EMM status flags
 #endif
 }
 
@@ -262,6 +266,7 @@ void ATM90E32Component::configure_chip_() {
   this->write16_(ATM90E32_REGISTER_FREQHITH, this->frequency_high_threshold_);
   this->write16_(ATM90E32_REGISTER_FREQLOTH, this->frequency_low_threshold_);
   // SAGTH, OVTH and OITH were written with the gains, by write_gains_to_registers_().
+  this->configure_jethome_();  // JetHome: interrupts and the thresholds upstream leaves at default
   this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x0000);  // end configuration
 }
 

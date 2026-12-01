@@ -79,3 +79,32 @@ hunk.
 
   The sums are the chip's: MMode0 decides which phases count into them. The datasheet gives
   them the per-phase scale; that is still to be confirmed on a meter.
+- A `binary_sensor` platform for the chip's status flags (EMMState0/1, pp. 60-61, and
+  CRCErrStatus, p. 66), each optional:
+  - per phase, under `phase_a/b/c`: `over_current`, `over_voltage`, `voltage_sag`, `phase_loss`,
+    `active_energy_reverse`, `reactive_energy_reverse`;
+  - for the meter: `voltage_sequence_error`, `current_sequence_error`, `neutral_over_current`,
+    `active_no_load`, `reactive_no_load`, `apparent_no_load`, `cf1_reverse`...`cf4_reverse`,
+    `frequency_high`, `frequency_low`, `total_active_energy_reverse`,
+    `total_reactive_energy_reverse`, `configuration_crc_error`, `internal_crc_error` and
+    `warning` (the WarnOut output: its pin when given, otherwise the two CRC error bits).
+
+  The flags are read at each update, only from the registers they need.
+
+  ```yaml
+  binary_sensor:
+    - platform: atm90e32
+      atm90e32_id: meter
+      phase_a:
+        phase_loss:
+          name: Phase Loss L1
+      neutral_over_current:
+        name: Neutral Over Current
+  ```
+- `irq0_pin` and `warnout_pin`, optional, on the sensor platform. With `irq0_pin` the chip raises
+  IRQ0 for every configured flag that changes (EMMIntEn0/1), IRQ1 is merged into it, and WarnOut
+  too unless it has its own pin (IRQ0MergeCfg). The component then clears the latched events and
+  reads the flags at once, at most every 100 ms. A board that inverts the lines, as an optocoupler
+  does, marks the pins `inverted`.
+- `thresholds:` takes `voltage_phase_loss_v` (PhaseLossTh, scaled as the sag threshold is) and
+  `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out, the chip keeps its own.

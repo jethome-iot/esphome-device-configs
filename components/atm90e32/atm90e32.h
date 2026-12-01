@@ -9,6 +9,9 @@
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
+#ifdef USE_BINARY_SENSOR  // JetHome: the EMM status flags
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
@@ -144,6 +147,16 @@ class ATM90E32Component final : public PollingComponent,
     this->jh_chip_.total_reverse_reactive_energy_sensor = obj;
   }
   void set_total_apparent_energy_sensor(sensor::Sensor *obj) { this->jh_chip_.total_apparent_energy_sensor = obj; }
+  // JetHome: the EMM status flags, the IRQ0 and WarnOut pins and the thresholds upstream leaves at
+  // their defaults (#382).
+#ifdef USE_BINARY_SENSOR
+  // reg: 0 EMMState0, 1 EMMState1, 2 CRCErrStatus, 3 the WarnOut pin; mask: the bit in it.
+  void add_status_flag(binary_sensor::BinarySensor *sensor, uint8_t reg, uint16_t mask);
+#endif
+  void set_irq0_pin(GPIOPin *pin) { this->jh_irq0_pin_ = pin; }
+  void set_warnout_pin(GPIOPin *pin) { this->jh_warnout_pin_ = pin; }
+  void set_threshold_phase_loss_v(float voltage) { this->jh_threshold_phase_loss_v_ = voltage; }
+  void set_threshold_neutral_current_a(float current) { this->jh_threshold_neutral_current_a_ = current; }
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }
@@ -375,6 +388,25 @@ class ATM90E32Component final : public PollingComponent,
     uint32_t forward_harmonic_energy{0};
     uint32_t reverse_harmonic_energy{0};
   } jh_chip_;
+#ifdef USE_BINARY_SENSOR
+  struct JetHomeFlag {
+    binary_sensor::BinarySensor *sensor;
+    uint8_t reg;
+    uint16_t mask;
+  };
+  static constexpr uint8_t JH_MAX_FLAGS = 40;
+  JetHomeFlag jh_flags_[JH_MAX_FLAGS]{};
+  uint8_t jh_flag_count_{0};
+  bool jh_reads_reg_[3]{false, false, false};
+  void poll_jethome_status_();
+#endif
+  GPIOPin *jh_irq0_pin_{nullptr};
+  GPIOPin *jh_warnout_pin_{nullptr};
+  uint32_t jh_last_irq_ms_{0};
+  float jh_threshold_phase_loss_v_{NAN};
+  float jh_threshold_neutral_current_a_{NAN};
+  void configure_jethome_();
+  void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();
   float accumulate_energy_(uint16_t a_register, uint32_t &total);

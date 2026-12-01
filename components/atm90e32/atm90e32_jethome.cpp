@@ -3,10 +3,17 @@
 
 #include "atm90e32.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
 namespace esphome::atm90e32 {
+
+static const char *const TAG = "atm90e32";
 
 // One count of an energy register is 0.01 CF; at upstream's meter constant of 3200 imp/kWh
 // (PLconst 0861C468H) that is 10/3200 Wh, the scale upstream's active energy uses.
@@ -149,5 +156,103 @@ void ATM90E32Component::update_jethome_chip_() {
         this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYTH, jh.reverse_harmonic_energy));
   }
 }
+
+// Written with the configuration unlocked, at the end of upstream's setup.
+void ATM90E32Component::configure_jethome_() {
+  if (this->jh_irq0_pin_ != nullptr)
+    this->jh_irq0_pin_->setup();
+  if (this->jh_warnout_pin_ != nullptr)
+    this->jh_warnout_pin_->setup();
+
+  if (!std::isnan(this->jh_threshold_phase_loss_v_)) {
+    // PhaseLossTh is scaled as SagTh is (both map 0xFFFF to the ADC's full-scale peak), at the
+    // lowest voltage gain of the configured phases, so no phase reports a loss above the level.
+    uint16_t gain = UINT16_MAX;
+    for (uint8_t phase = 0; phase < 3; phase++) {
+      if (this->has_config_voltage_gain_[phase])
+        gain = std::min(gain, this->gain_phase_[phase].voltage_gain);
+    }
+    const uint16_t th = calculate_voltage_threshold_from_volts(this->jh_threshold_phase_loss_v_, gain);
+    ESP_LOGD(TAG, "PhaseLossTh=0x%04X", th);
+    this->write16_(ATM90E32_REGISTER_PHASELOSSTH, th);
+  }
+  if (!std::isnan(this->jh_threshold_neutral_current_a_)) {
+    // InWarnTh: the calculated neutral current in mA (p. 46).
+    const float ma = std::round(this->jh_threshold_neutral_current_a_ * 1000.0f);
+    this->write16_(ATM90E32_REGISTER_INWARNTH, static_cast<uint16_t>(std::clamp(ma, 0.0f, 65535.0f)));
+  }
+
+#ifdef USE_BINARY_SENSOR
+  if (this->jh_irq0_pin_ != nullptr) {
+    // IRQ0 follows EMMIntState0; IRQ1 (EMMIntState1) and, without its own pin, WarnOut are merged
+    // into it (IRQ0MergeCfg, p. 47), so one pin covers every flag configured.
+    uint16_t enable[2]{0, 0};
+    for (uint8_t i = 0; i < this->jh_flag_count_; i++) {
+      if (this->jh_flags_[i].reg < 2)
+        enable[this->jh_flags_[i].reg] |= this->jh_flags_[i].mask;
+    }
+    this->write16_(ATM90E32_REGISTER_EMMINTEN0, enable[0]);
+    this->write16_(ATM90E32_REGISTER_EMMINTEN1, enable[1]);
+    this->write16_(ATM90E32_REGISTER_IRQ0MERGECFG, this->jh_warnout_pin_ == nullptr ? 0x0003 : 0x0001);
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, 0xFFFF);
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, 0xFFFF);
+  }
+#endif
+}
+
+void ATM90E32Component::loop_jethome_() {
+#ifdef USE_BINARY_SENSOR
+  if (this->jh_irq0_pin_ == nullptr || !this->jh_irq0_pin_->digital_read())
+    return;
+  // A flag that keeps changing would hold IRQ0; read it at most every 100 ms.
+  const uint32_t now = millis();
+  if (now - this->jh_last_irq_ms_ < 100)
+    return;
+  this->jh_last_irq_ms_ = now;
+  // The interrupt status bits latch a change; clearing them (write 1 to clear) releases IRQ0.
+  const uint16_t int0 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE0);
+  const uint16_t int1 = this->read16_(ATM90E32_REGISTER_EMMINTSTATE1);
+  if (int0 != 0)
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE0, int0);
+  if (int1 != 0)
+    this->write16_(ATM90E32_REGISTER_EMMINTSTATE1, int1);
+  this->poll_jethome_status_();
+#endif
+}
+
+#ifdef USE_BINARY_SENSOR
+void ATM90E32Component::add_status_flag(binary_sensor::BinarySensor *sensor, uint8_t reg, uint16_t mask) {
+  if (this->jh_flag_count_ >= JH_MAX_FLAGS || reg > 3)
+    return;
+  this->jh_flags_[this->jh_flag_count_++] = {sensor, reg, mask};
+  if (reg < 3)
+    this->jh_reads_reg_[reg] = true;
+}
+
+void ATM90E32Component::poll_jethome_status_() {
+  if (this->jh_flag_count_ == 0)
+    return;
+  bool warn_from_pin = this->jh_warnout_pin_ != nullptr;
+  bool read_crc = this->jh_reads_reg_[2];
+  for (uint8_t i = 0; i < this->jh_flag_count_; i++)
+    read_crc |= this->jh_flags_[i].reg == 3 && !warn_from_pin;
+
+  uint16_t value[4]{0, 0, 0, 0};
+  if (this->jh_reads_reg_[0])
+    value[0] = this->read16_(ATM90E32_REGISTER_EMMSTATE0);
+  if (this->jh_reads_reg_[1])
+    value[1] = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
+  if (read_crc)
+    value[2] = this->read16_(ATM90E32_REGISTER_CRCERRSTATUS);
+  // WarnOut is the OR of the internal and the configuration CRC errors (Figure-20); without its
+  // pin, the same two bits of CRCErrStatus stand in for it.
+  value[3] = warn_from_pin ? (this->jh_warnout_pin_->digital_read() ? 1 : 0) : ((value[2] & 0x0003) != 0 ? 1 : 0);
+
+  for (uint8_t i = 0; i < this->jh_flag_count_; i++) {
+    const auto &flag = this->jh_flags_[i];
+    flag.sensor->publish_state((value[flag.reg] & flag.mask) != 0);
+  }
+}
+#endif
 
 }  // namespace esphome::atm90e32

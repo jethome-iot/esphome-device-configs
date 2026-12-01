@@ -9,7 +9,8 @@ from esphome import loader
 COMPONENTS = Path(__file__).resolve().parents[3] / "components"
 loader.install_meta_finder(COMPONENTS)
 
-from esphome.components.atm90e32 import extra_sensors  # noqa: E402
+from esphome.components.atm90e32 import binary_sensor as flags  # noqa: E402
+from esphome.components.atm90e32 import extra_config, extra_sensors  # noqa: E402
 from esphome.components.atm90e32 import sensor as atm90e32  # noqa: E402
 
 
@@ -111,6 +112,69 @@ class AddedChipSensors(unittest.TestCase):
         for key in extra_sensors.CHIP_SENSORS:
             self.assertIn(key, keys)
         self.assertIn("frequency", keys)
+
+
+class StatusFlags(unittest.TestCase):
+    def test_every_flag_names_a_register_and_a_bit_the_datasheet_has(self):
+        for key, (reg, *bits) in flags.PHASE_FLAGS.items():
+            with self.subTest(key=key):
+                self.assertIn(reg, (flags.EMMSTATE0, flags.EMMSTATE1))
+                self.assertEqual(len(bits), 3)
+                self.assertTrue(all(0 <= b <= 15 for b in bits))
+        for key, (reg, bit) in flags.CHIP_FLAGS.items():
+            with self.subTest(key=key):
+                self.assertIn(reg, (0, 1, 2, 3))
+                self.assertTrue(0 <= bit <= 15)
+
+    def test_no_two_flags_share_a_bit(self):
+        seen = set()
+        for reg, *bits in flags.PHASE_FLAGS.values():
+            seen.update((reg, b) for b in bits)
+        for reg, bit in flags.CHIP_FLAGS.values():
+            self.assertNotIn((reg, bit), seen)
+            seen.add((reg, bit))
+        self.assertEqual(len(seen), 3 * len(flags.PHASE_FLAGS) + len(flags.CHIP_FLAGS))
+
+    def test_phase_flags_sit_under_a_phase_and_whole_meter_flags_at_the_top(self):
+        top = {str(k) for k in flags.CONFIG_SCHEMA.schema}
+        phase = {str(k) for k in flags.PHASE_SCHEMA.schema}
+        self.assertEqual(phase, set(flags.PHASE_FLAGS))
+        self.assertTrue(set(flags.CHIP_FLAGS) <= top)
+        self.assertFalse(set(flags.PHASE_FLAGS) & top)
+
+    def test_the_problems_are_diagnostic_problem_sensors(self):
+        config = flags.PHASE_SCHEMA({"phase_loss": {"name": "loss"}})
+        self.assertEqual(config["phase_loss"]["device_class"], "problem")
+        config = flags.PHASE_SCHEMA({"active_energy_reverse": {"name": "rev"}})
+        self.assertNotIn("device_class", config["active_energy_reverse"])
+
+
+class AddedThresholds(unittest.TestCase):
+    def test_a_neutral_warning_past_the_register_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "65.535"):
+            atm90e32.THRESHOLDS_SCHEMA({"neutral_current_warning": 70})
+
+    def test_a_phase_loss_level_of_zero_is_refused(self):
+        with self.assertRaises(cv.Invalid):
+            atm90e32.THRESHOLDS_SCHEMA({"voltage_phase_loss_v": 0})
+
+    def test_the_new_thresholds_sit_beside_upstream_s(self):
+        config = atm90e32.THRESHOLDS_SCHEMA(
+            {
+                "voltage_phase_loss_v": "110V",
+                "neutral_current_warning": "20A",
+                "current_peak": 30,
+            }
+        )
+        self.assertEqual(config["voltage_phase_loss_v"], 110)
+        self.assertEqual(config["neutral_current_warning"], 20)
+
+
+class Pins(unittest.TestCase):
+    def test_the_platform_takes_both_pins(self):
+        keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
+        self.assertIn(extra_config.CONF_IRQ0_PIN, keys)
+        self.assertIn(extra_config.CONF_WARNOUT_PIN, keys)
 
 
 if __name__ == "__main__":

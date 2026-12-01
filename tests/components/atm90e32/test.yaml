@@ -37,6 +37,15 @@ sensor:
     spi_id: meter_spi
     cs_pin: 15
     line_frequency: 50Hz
+    irq0_pin:
+      number: 34
+      inverted: true
+    warnout_pin:
+      number: 39
+      inverted: true
+    thresholds:
+      voltage_phase_loss_v: 100
+      neutral_current_warning: 20
     neutral_current:
       name: Neutral Current
     total_active_power:
@@ -84,3 +93,18 @@ sensor:
         name: Harmonic Energy L1
       reverse_fundamental_energy:
         name: Returned Fundamental Energy L1
+
+binary_sensor:
+  - platform: atm90e32
+    atm90e32_id: meter
+    phase_a:
+      over_current:
+        name: Over Current L1
+      active_energy_reverse:
+        name: Reverse Energy L1
+    neutral_over_current:
+      name: Neutral Over Current
+    configuration_crc_error:
+      name: Configuration CRC Error
+    warning:
+      name: Meter Warning
