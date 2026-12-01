@@ -30,6 +30,7 @@ tests/
       web_server            # stand-in for upstream's, which builds for ESP platforms only
       web_server_base       # stand-in for upstream's, so HTTP handlers run on the host
   components/
+    atm90e32/                 # test_schema.py: the copy keeps upstream's schema
     automations/
       test.yaml             # host config: the component under test, its entities, the harness
       cases/                # the tests; common.h holds what they share
