@@ -175,6 +175,25 @@ TEST(Status, Irq0IsServedAtMostEvery100ms) {
   EXPECT_GT(access.chip.reads(), after_first);
 }
 
+TEST(Status, WhileTheChipIsSilentTheIrqPinReadsNothing) {
+  Access access;
+  FakePin irq0;
+  binary_sensor::BinarySensor over_current_a;
+  access.component.set_irq0_pin(&irq0);
+  access.component.add_status_flag(&over_current_a, EMMSTATE0, 1 << 15);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 0);
+  access.component.update();  // MeterEn reads 0: the comm status goes to warning
+  ASSERT_TRUE(access.component.status_has_warning());
+  irq0.level = true;
+  delay(101);
+  const size_t before = access.chip.reads();
+
+  access.loop_pins();
+
+  EXPECT_EQ(access.chip.reads(), before);
+  EXPECT_FALSE(over_current_a.has_state());
+}
+
 TEST(Status, AQuietIrq0ReadsNothing) {
   Access access;
   FakePin irq0;
