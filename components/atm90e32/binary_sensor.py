@@ -16,9 +16,8 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
+from . import CONF_ATM90E32_ID
 from .sensor import ATM90E32Component
-
-CONF_ATM90E32_ID = "atm90e32_id"
 
 EMMSTATE0, EMMSTATE1, CRCERRSTATUS, WARNOUT = 0, 1, 2, 3
 
