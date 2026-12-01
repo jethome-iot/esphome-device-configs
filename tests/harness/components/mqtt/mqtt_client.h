@@ -390,7 +390,15 @@ class MQTTClientComponent : public Component {
   }
   // A message on `topic`, to every subscription that matches it. As upstream, indexed with the
   // count taken up front: a callback may subscribe, and the new entry waits for the next message.
+  // One over max_payload_size reaches none: upstream's message hook in setup() drops it before
+  // on_message() and only logs.
   void deliver_for_test(const std::string &topic, const std::string &payload) {
+#ifdef MQTT_MAX_PAYLOAD_SIZE
+    if (payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
+      this->dropped_for_test++;
+      return;
+    }
+#endif
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
       MQTTSubscription &subscription = this->subscriptions_[i];
@@ -431,6 +439,8 @@ class MQTTClientComponent : public Component {
   std::vector<Published> published;
   // Every SUBSCRIBE that went to the broker, in order, over every connection.
   std::vector<std::string> sent_subscribes;
+  // Messages dropped for being over max_payload_size.
+  int dropped_for_test{0};
   // Makes every publish fail, as a full outbox does.
   bool fail_publishes{false};
 

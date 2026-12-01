@@ -871,7 +871,8 @@ export interface MqttSlotStatus {
   raw: string
   /** Why the slot does not run (`invalid: …`, `no room in the entity table`) or why the last
    *  message could not be read (`not JSON`, `key 'a.b' not found`, `not a number`, `neither ON
-   *  nor OFF`, `not UTF-8`, `message over 2 KiB`). */
+   *  nor OFF`, `not UTF-8`). A message over 2 KiB never reaches a slot: it changes none of
+   *  these, and only the device's log says so. */
   error: string | null
   /** Seconds since the last message; null before one. */
   age_s: number | null

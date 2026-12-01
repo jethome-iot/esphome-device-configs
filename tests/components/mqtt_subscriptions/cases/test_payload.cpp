@@ -94,7 +94,7 @@ TEST(NumberPayload, PathsWalkObjectsAndArrays) {
   EXPECT_UNKNOWN(number("21.5 °C", "temperature"), "not JSON");
 }
 
-TEST(NumberPayload, OverTwoKibIsNotRead) {
+TEST(NumberPayload, OverTheMaximumIsNotRead) {
   const std::string large = R"({"t":1,"pad":")" + std::string(PAYLOAD_MAX, 'x') + R"("})";
   EXPECT_UNKNOWN(number(large, "t"), "message over 2 KiB");
   const std::string just = std::string(PAYLOAD_MAX - 4, ' ') + "21.5";
