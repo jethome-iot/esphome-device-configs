@@ -442,8 +442,15 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
   if (update.current_gain.has_value())
     this->gain_phase_[phase].current_gain = *update.current_gain;
   auto &cal = this->jh_cal_[phase];
-  if (update.pga.has_value())
-    cal.pga = *update.pga;
+  if (update.pga.has_value()) {
+    // The PGA belongs to the ADC input: every phase reading this one's input takes the new value,
+    // or the other phase's would be written over it.
+    auto input_of = [this](uint8_t p) { return this->jh_cal_[p].current_input.value_or(p); };
+    for (uint8_t other = 0; other < 3; other++) {
+      if (other == phase || input_of(other) == input_of(phase))
+        this->jh_cal_[other].pga = *update.pga;
+    }
+  }
   if (update.phase_degrees.has_value())
     cal.phase_degrees = *update.phase_degrees;
   if (update.energy_gain.has_value())
@@ -459,7 +466,15 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
   this->write_jethome_calibration_();
   this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x0000);  // relatches the configuration CRC (p. 39)
 
-  const bool ok = (!gains || this->verify_gain_writes_()) && this->verify_jethome_calibration_();
+  bool gains_ok = true;
+  if (gains && !this->verify_gain_writes_()) {
+    // The peak current and the thresholds scale by the gain the chip runs, so a write that did
+    // not take must not stay in the cache.
+    gains_ok = false;
+    this->gain_phase_[phase].voltage_gain = this->read16_(this->voltage_gain_registers[phase]);
+    this->gain_phase_[phase].current_gain = this->read16_(this->current_gain_registers[phase]);
+  }
+  const bool ok = gains_ok && this->verify_jethome_calibration_();
   ESP_LOGI(TAG, "Phase %c calibration written%s", "ABC"[phase], ok ? "" : ", but it does not read back");
   return ok;
 }
