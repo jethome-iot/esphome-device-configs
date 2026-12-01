@@ -261,6 +261,7 @@ function floatJson(f: number): number {
 
 function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
   const keep = slot.kind === 'text_sensor' ? undefined : null
+  // As payload.cpp, for a client without the cap; dispatch() drops a larger message first.
   if (utf8Bytes(payload) > PAYLOAD_MAX) return { value: keep, error: 'message over 2 KiB' }
   if (payload === '') return { value: slot.kind === 'text_sensor' ? '' : null, error: null }
   const at = locate(payload, slot.json_path)
@@ -363,6 +364,8 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
 
   function dispatch(topic: string, payload: string): void {
     if (slotsSuspended) return  // nothing is subscribed
+    // The client drops a larger message unread (max_payload_size): no slot hears of it.
+    if (utf8Bytes(payload) > PAYLOAD_MAX) return
     runningSlots.forEach((slot, i) => {
       if (!slotRuns(i) || slot.topic !== topic) return
       const reading = readSlot(slot, payload)

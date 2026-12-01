@@ -124,11 +124,13 @@ How a message is read:
   loses the whitespace around it.
 - An empty message, such as a cleared retained one, leaves a Number or On/Off value unknown and
   a Text value empty.
-- A message over 2 KiB is not read.
+- A message over 2 KiB is not read: the device drops it before any subscription sees it, so the
+  value stays as it was and only the device's log says why
+  ([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)).
 
 The dashboard shows each subscription's value, the start of its last message, and why the
 message could not be read when it could not: not JSON, the key is not there, not a number,
-neither On nor Off, not UTF-8, or over 2 KiB. The same subscriptions are served at
+neither On nor Off, or not UTF-8. The same subscriptions are served at
 `/api/device/mqtt/subscriptions` ([openapi.yaml](../components/web_device_dashboard/openapi.yaml)),
 where each is a numbered slot:
 
@@ -182,8 +184,8 @@ one lose it.
   connect.
 - After each connect the device subscribes again as fast as it has room for the retained
   messages coming back, so the retained values of all 16 arrive whole.
-- A message over 4 KiB is dropped unread, and a subscription reads none over 2 KiB. Pick topics
-  that carry small messages; not `zigbee2mqtt/bridge/…`, camera snapshots or `frigate/…`.
+- Pick topics that carry small messages, 2 KiB at most; not `zigbee2mqtt/bridge/…`, camera
+  snapshots or `frigate/…`.
 
 ## Security
 

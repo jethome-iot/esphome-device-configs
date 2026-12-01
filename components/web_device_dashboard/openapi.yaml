@@ -3036,7 +3036,9 @@ components:
                     Why the slot does not run (`invalid: <rule>`, `no room in the
                     entity table`) or why the last message could not be read (`not
                     JSON`, `key '<path>' not found`, `not a number`, `neither ON
-                    nor OFF`, `not UTF-8`, `message over 2 KiB`).
+                    nor OFF`, `not UTF-8`). A message over 2 KiB never
+                    reaches a slot: the MQTT client drops it, and only the
+                    device's log says so.
                 age_s:
                   type: [integer, "null"]
                   description: Seconds since the last message, null before one.
