@@ -37,6 +37,9 @@ sensor:
     spi_id: meter_spi
     cs_pin: 15
     line_frequency: 50Hz
+    compensation_reference:
+      nominal_temperature: 25
+      log_irms0: 100
     irq0_pin:
       number: 34
       inverted: true
@@ -75,6 +78,17 @@ sensor:
     total_reverse_harmonic_energy:
       name: Total Returned Harmonic Energy
     phase_a:
+      gain_pga: 2X
+      phase_compensation: 0.5
+      gain_energy: -12
+      offset_fundamental_power: 1
+      gain_fundamental_power: -1
+      current_input: I0
+      voltage_input: U0
+      segment_compensation:
+        phase: [1, 2, 3]
+        gain: [4, 5, 6]
+      voltage_temperature_compensation: 7
       voltage:
         name: Voltage L1
       voltage_phase_angle:

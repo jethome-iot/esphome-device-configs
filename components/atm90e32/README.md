@@ -113,3 +113,24 @@ hunk.
   with the gains after a calibration, and refused at build time past what the register holds at the
   lowest `gain_voltage`) and `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out,
   the chip keeps its own.
+- Calibration and input registers upstream leaves at their power-on values (#383), each written at
+  setup only when configured:
+  - per phase, under `phase_a/b/c`:
+    - `gain_pga` (`1X`, `2X`, `4X`): the PGA of the ADC input the phase reads (MMode1, p. 57). The
+      inputs no phase sets keep the platform's `gain_pga`. Two phases on one input must agree.
+    - `phase_compensation`: degrees, written to PhiX (p. 58) in cycles of 2.048 MHz. Positive
+      delays the current, negative the voltage. At most 255 cycles: 2.241° at 50 Hz, 2.689° at
+      60 Hz.
+    - `gain_energy` (PQGainX), `offset_fundamental_power` (PoffsetXF), `gain_fundamental_power`
+      (PGainXF): signed register words.
+    - `current_input`, `voltage_input` (`I0`-`I2`, `U0`-`U2`, `ZERO`): ChannelMapI/U
+      (pp. 42-43). Left out, the power-on map: phase A reads I0 and U0, and so on.
+    - `segment_compensation: {phase: [s0, s1, s2], gain: [s0, s1, s2]}` (PhiXIrms01/2,
+      GainXIrms01/2) and `voltage_temperature_compensation` (UGainTX): the register bytes of
+      section 3.9.
+  - `compensation_reference` at the top level: `nominal_frequency` (F0, the line frequency when
+    left out), `nominal_temperature` (T0, 25 °C), `log_irms0`, `log_irms1` and `frequency_phase`
+    (PhiFreqComp), the section 3.9 references.
+
+  The datasheet gives the section 3.9 formulas but not whether the chip reads those bytes as
+  signed, so they go in as written, 0-255, until a meter shows it.

@@ -248,6 +248,17 @@ void ATM90E32Component::dump_jethome_config_() {
     LOG_SENSOR("    ", "Reverse Fundamental Energy", jh.reverse_fundamental_energy_sensor);
     LOG_SENSOR("    ", "Forward Harmonic Energy", jh.forward_harmonic_energy_sensor);
     LOG_SENSOR("    ", "Reverse Harmonic Energy", jh.reverse_harmonic_energy_sensor);
+    const auto &cal = this->jh_cal_[phase];
+    if (cal.pga.has_value())
+      ESP_LOGCONFIG(TAG, "    PGA: %ux", 1u << *cal.pga);
+    if (cal.phase_degrees.has_value()) {
+      ESP_LOGCONFIG(TAG, "    Phase Compensation: %.3f deg (PhiX 0x%04X)", *cal.phase_degrees,
+                    phase_compensation_register(*cal.phase_degrees, this->line_freq_));
+    }
+    if (cal.current_input.has_value())
+      ESP_LOGCONFIG(TAG, "    Current Input: code %u", *cal.current_input);
+    if (cal.voltage_input.has_value())
+      ESP_LOGCONFIG(TAG, "    Voltage Input: code %u", *cal.voltage_input);
   }
   const auto &jh = this->jh_chip_;
   LOG_SENSOR("  ", "Neutral Current", jh.neutral_current_sensor);
@@ -294,8 +305,103 @@ void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {
   }
 }
 
+uint16_t ATM90E32Component::phase_compensation_register(float degrees, int line_freq) {
+  // One 2.048 MHz cycle is 360 * f / 2.048e6 degrees: 0.0088 at 50 Hz. The field holds 255 of them.
+  const float cycles = std::round(std::fabs(degrees) * 2.048e6f / (360.0f * line_freq));
+  const uint16_t field = static_cast<uint16_t>(std::min(cycles, 255.0f));
+  return degrees < 0 ? static_cast<uint16_t>(0x8000 | field) : field;
+}
+
+// The calibration and input registers, all in 00H-6FH, so written with the configuration unlocked.
+void ATM90E32Component::write_jethome_calibration_() {
+  static const uint16_t PHI[3] = {ATM90E32_REGISTER_PHIA, ATM90E32_REGISTER_PHIB, ATM90E32_REGISTER_PHIC};
+  static const uint16_t PQGAIN[3] = {ATM90E32_REGISTER_PQGAINA, ATM90E32_REGISTER_PQGAINB, ATM90E32_REGISTER_PQGAINC};
+  static const uint16_t PHI_IRMS01[3] = {ATM90E32_REGISTER_PHIAIRMS01, ATM90E32_REGISTER_PHIBIRMS01,
+                                         ATM90E32_REGISTER_PHICIRMS01};
+  static const uint16_t PHI_IRMS2[3] = {ATM90E32_REGISTER_PHIAIRMS2, ATM90E32_REGISTER_PHIBIRMS2,
+                                        ATM90E32_REGISTER_PHICIRMS2};
+  static const uint16_t GAIN_IRMS01[3] = {ATM90E32_REGISTER_GAINAIRMS01, ATM90E32_REGISTER_GAINBIRMS01,
+                                          ATM90E32_REGISTER_GAINCIRMS01};
+  static const uint16_t GAIN_IRMS2[3] = {ATM90E32_REGISTER_GAINAIRMS2, ATM90E32_REGISTER_GAINBIRMS2,
+                                         ATM90E32_REGISTER_GAINCIRMS2};
+
+  // ChannelMapI/U (pp. 42-43): 3 bits a phase at bits 2:0, 6:4, 10:8. Power-on: I0/I1/I2 and U0/U1/U2.
+  bool map_current = false, map_voltage = false;
+  uint16_t channel_map_i = 0x0210, channel_map_u = 0x0654;
+  uint8_t current_input[3] = {0, 1, 2};
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    const auto &cal = this->jh_cal_[phase];
+    if (cal.current_input.has_value()) {
+      map_current = true;
+      current_input[phase] = *cal.current_input;
+      channel_map_i = (channel_map_i & ~(0x7 << (4 * phase))) | (*cal.current_input << (4 * phase));
+    }
+    if (cal.voltage_input.has_value()) {
+      map_voltage = true;
+      channel_map_u = (channel_map_u & ~(0x7 << (4 * phase))) | (*cal.voltage_input << (4 * phase));
+    }
+  }
+  if (map_current)
+    this->write16_(ATM90E32_REGISTER_CHANNELMAPI, channel_map_i);
+  if (map_voltage)
+    this->write16_(ATM90E32_REGISTER_CHANNELMAPU, channel_map_u);
+
+  // MMode1 (p. 57): 2 bits of PGA for each current ADC input, I1 (bits 1:0) to I3 (bits 5:4), which
+  // ChannelMapI calls I0-I2. A phase's own gain_pga goes to the input it reads; the rest keep upstream's.
+  uint16_t mmode1 = this->pga_gain_;
+  bool own_pga = false;
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    const auto &cal = this->jh_cal_[phase];
+    if (!cal.pga.has_value() || current_input[phase] > 2)
+      continue;
+    own_pga = true;
+    const uint8_t shift = 2 * current_input[phase];
+    mmode1 = (mmode1 & ~(0x3 << shift)) | ((*cal.pga & 0x3) << shift);
+  }
+  if (own_pga)
+    this->write16_(ATM90E32_REGISTER_MMODE1, mmode1);
+
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    const auto &cal = this->jh_cal_[phase];
+    if (cal.phase_degrees.has_value())
+      this->write16_(PHI[phase], phase_compensation_register(*cal.phase_degrees, this->line_freq_));
+    if (cal.energy_gain.has_value())
+      this->write16_(PQGAIN[phase], static_cast<uint16_t>(*cal.energy_gain));
+    if (cal.fundamental_power_offset.has_value())
+      this->write16_(ATM90E32_REGISTER_POFFSETAF + phase, static_cast<uint16_t>(*cal.fundamental_power_offset));
+    if (cal.fundamental_power_gain.has_value())
+      this->write16_(ATM90E32_REGISTER_PGAINAF + phase, static_cast<uint16_t>(*cal.fundamental_power_gain));
+    if (cal.segment.has_value()) {
+      const auto &seg = *cal.segment;
+      this->write16_(PHI_IRMS01[phase], static_cast<uint16_t>(seg.phi[1] << 8 | seg.phi[0]));
+      this->write16_(PHI_IRMS2[phase], seg.phi[2]);
+      this->write16_(GAIN_IRMS01[phase], static_cast<uint16_t>(seg.gain[1] << 8 | seg.gain[0]));
+      this->write16_(GAIN_IRMS2[phase], seg.gain[2]);
+    }
+  }
+
+  // UGainTAB holds A in bits 7:0 and B in 15:8; UGainTC holds C (p. 51). A phase left out keeps 0.
+  if (this->jh_cal_[0].voltage_temperature.has_value() || this->jh_cal_[1].voltage_temperature.has_value()) {
+    this->write16_(ATM90E32_REGISTER_UGAINTAB,
+                   static_cast<uint16_t>(this->jh_cal_[1].voltage_temperature.value_or(0) << 8 |
+                                         this->jh_cal_[0].voltage_temperature.value_or(0)));
+  }
+  if (this->jh_cal_[2].voltage_temperature.has_value())
+    this->write16_(ATM90E32_REGISTER_UGAINTC, *this->jh_cal_[2].voltage_temperature);
+
+  if (this->jh_compensation_reference_.has_value()) {
+    const auto &ref = *this->jh_compensation_reference_;
+    this->write16_(ATM90E32_REGISTER_F0, ref.f0);
+    this->write16_(ATM90E32_REGISTER_T0, static_cast<uint8_t>(ref.t0));
+    this->write16_(ATM90E32_REGISTER_LOGIRMS0, ref.log_irms0);
+    this->write16_(ATM90E32_REGISTER_LOGIRMS1, ref.log_irms1);
+    this->write16_(ATM90E32_REGISTER_PHIFREQCOMP, ref.phi_freq);
+  }
+}
+
 // Written with the configuration unlocked, at the end of upstream's setup.
 void ATM90E32Component::configure_jethome_() {
+  this->write_jethome_calibration_();
   if (this->has_jethome_energy_())
     this->set_interval("jethome_energy", ENERGY_DRAIN_MS, [this]() { this->drain_jethome_energy_(); });
   if (this->jh_irq0_pin_ != nullptr)
