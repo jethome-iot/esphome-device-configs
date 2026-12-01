@@ -4,10 +4,14 @@
 # also takes connector pins 11-14 (GPIO33, 34, 32, 39: the JXD connector table in Outline), so a
 # meter carries no UART package. Details: doc/METER.md
 substitutions:
-  # Gains for the board's dividers and an SCT-013-000 100 A / 50 mA current transformer at PGA 2X
-  # (Outline, JXD-D3-PM3-3). The factory calibration record replaces them later (#302).
+  # Gains for the board's dividers (Outline, JXD-D3-PM3-3) and the ZEMCTK05 1.5(6) A / 0.5 mA
+  # current transformers this meter is fitted with, 3000:1. Outline's 65327 at PGA 2X is for an
+  # SCT-013-000 (2000:1); 3000:1 needs 1.5 times that, which overflows the 16-bit register, so the
+  # ADC gain doubles to 4X and the current gain halves. Per-channel transformer settings and the
+  # factory calibration record come later (#302).
   meter_gain_voltage: "39470"
-  meter_gain_ct: "65327"
+  meter_gain_pga: 4X
+  meter_gain_ct: "48995"
 
 spi:
   - id: meter_spi
@@ -36,7 +40,7 @@ sensor:
     cs_pin: GPIO15
     line_frequency: 50Hz
     current_phases: 3
-    gain_pga: 2X
+    gain_pga: ${meter_gain_pga}
     update_interval: 2s
     phase_a:
       gain_voltage: ${meter_gain_voltage}

@@ -33,9 +33,10 @@ Readings update every 2 s. The web dashboard groups them under Meter and Energy.
 - **Energy counts from the last boot.** A reboot starts every counter at zero again. Home
   Assistant treats the drop as a meter reset, so its own totals keep counting. A counter kept
   across reboots comes with the FRAM store (#302).
-- **Calibration.** The meter uses the gains for the board's dividers and an SCT-013-000
-  100 A / 50 mA current transformer at gain 2X. There is no calibration on the device yet: not
-  per board, not per transformer, not from the dashboard (#302).
+- **Current transformers.** The gains are for the board's dividers and ZEMCTK05 1.5(6) A /
+  0.5 mA transformers (3000:1). Other transformers read wrong by the ratio of their turns to
+  3000. There is no calibration on the device yet: not per board, not per transformer, not from
+  the dashboard (#302).
 - **Wiring.** Connect it as the installation guide says. Negative power on a phase, or a phase
   angle beyond ±100°, means that phase's current transformer faces the wrong way or sits on
   another phase's conductor.
