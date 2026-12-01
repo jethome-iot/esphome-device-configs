@@ -1,0 +1,52 @@
+# MQTT client, set up from the dashboard (Settings → MQTT) and idle until then.
+# Details: doc/MQTT.md
+external_components:
+  - source: ${components}
+    components: [mqtt_config, switch_hold]
+
+mqtt:
+  id: mqtt_client
+  broker: ""
+  enable_on_boot: false
+  reboot_timeout: 0s
+  clean_session: true  # no broker-side subscriptions left over from removed topics
+  discovery: true  # what the device can turn on; the stored setting decides
+  discovery_retain: true
+  discovery_unique_id_generator: mac
+  discover_ip: false
+  log_topic: null
+  # Publishes from a task of its own: a broker that stops reading stalled the loop for 21 s.
+  idf_send_async: true
+  # A larger inbound message is dropped unread: each of the 31 events the client queues keeps
+  # room for the largest it has carried (#367), and buffering 48 KiB aborted the device (#152).
+  max_payload_size: 2048
+
+esp32:
+  framework:
+    sdkconfig_options:
+      # esp-mqtt's buffer, 1 KiB by default, holds a message of max_payload_size whole with its
+      # header and a topic of up to 251 bytes, so it reaches the client as one event (#367).
+      CONFIG_MQTT_USE_CUSTOM_CONFIG: y
+      CONFIG_MQTT_BUFFER_SIZE: "2304"
+
+mqtt_config:
+  id: mqtt_settings
+
+# Kept off MQTT: it lets anyone upload firmware for 30 minutes.
+switch:
+  - id: !extend esphome_ota_allowed
+    state_topic: null
+
+# Kept off MQTT: they cut the device off its network or its field bus.
+select:
+  - id: !extend network_mode
+    state_topic: null
+  - id: !extend modbus_baud_rate
+    state_topic: null
+  - id: !extend modbus_parity
+    state_topic: null
+  - id: !extend modbus_stop_bits
+    state_topic: null
+number:
+  - id: !extend modbus_address
+    state_topic: null
