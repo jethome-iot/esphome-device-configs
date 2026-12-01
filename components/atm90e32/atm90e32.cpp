@@ -603,7 +603,8 @@ float ATM90E32Component::get_phase_peak_current_(uint8_t phase) {
   if (!this->peak_current_signed_)
     val = std::abs(val);
   // phase register * phase current gain value  / 1000 * 2^13
-  return (val * this->phase_[phase].ct_gain_ / 8192000.0);
+  // JetHome: the gain written to the chip, not gain_ct: a calibration or a run-time write changes it.
+  return (val * this->gain_phase_[phase].current_gain / 8192000.0);
 }
 
 float ATM90E32Component::get_frequency_() {
