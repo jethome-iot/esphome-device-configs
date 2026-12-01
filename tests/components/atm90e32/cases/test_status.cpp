@@ -49,6 +49,19 @@ TEST(Status, EachFlagFollowsItsBit) {
   EXPECT_TRUE(crc.state);
 }
 
+TEST(Status, AFlagPastTheTableIsDroppedAndTheRestStillWork) {
+  Access access;
+  static binary_sensor::BinarySensor flags[41];
+  for (auto &flag : flags)
+    access.component.add_status_flag(&flag, EMMSTATE0, 1 << 7);
+  access.chip.set(ATM90E32_REGISTER_EMMSTATE0, 1 << 7);
+
+  access.poll_status();
+
+  EXPECT_TRUE(flags[39].state);
+  EXPECT_FALSE(flags[40].has_state());
+}
+
 TEST(Status, OnlyTheRegistersAFlagNeedsAreRead) {
   Access access;
   binary_sensor::BinarySensor sag;

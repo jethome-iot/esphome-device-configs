@@ -149,6 +149,43 @@ class StatusFlags(unittest.TestCase):
         self.assertNotIn("device_class", config["active_energy_reverse"])
 
 
+class FlagTable(unittest.TestCase):
+    def test_the_limit_is_the_component_s_table(self):
+        header = (COMPONENTS / "atm90e32" / "atm90e32.h").read_text()
+        self.assertIn(f"JH_MAX_FLAGS = {flags.MAX_FLAGS};", header)
+
+    def test_every_flag_once_fits(self):
+        self.assertLessEqual(
+            3 * len(flags.PHASE_FLAGS) + len(flags.CHIP_FLAGS), flags.MAX_FLAGS
+        )
+
+    def run_final(self, entries, meter="meter"):
+        from esphome import final_validate as fv
+
+        token = fv.full_config.set({"binary_sensor": entries})
+        try:
+            return flags._final_validate({flags.CONF_ATM90E32_ID: meter})
+        finally:
+            fv.full_config.reset(token)
+
+    def all_flags(self, meter):
+        entry = {"platform": "atm90e32", flags.CONF_ATM90E32_ID: meter}
+        entry.update({key: {} for key in flags.CHIP_FLAGS})
+        for phase in ("phase_a", "phase_b", "phase_c"):
+            entry[phase] = {key: {} for key in flags.PHASE_FLAGS}
+        return entry
+
+    def test_one_block_with_every_flag_passes(self):
+        self.run_final([self.all_flags("meter")])
+
+    def test_two_blocks_past_the_table_are_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "at most 40"):
+            self.run_final([self.all_flags("meter"), self.all_flags("meter")])
+
+    def test_another_meter_s_blocks_do_not_count(self):
+        self.run_final([self.all_flags("meter"), self.all_flags("other")])
+
+
 class AddedThresholds(unittest.TestCase):
     def test_a_neutral_warning_past_the_register_is_refused(self):
         with self.assertRaisesRegex(cv.Invalid, "65.535"):

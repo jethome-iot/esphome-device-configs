@@ -363,8 +363,12 @@ void ATM90E32Component::loop_jethome_() {
 
 #ifdef USE_BINARY_SENSOR
 void ATM90E32Component::add_status_flag(binary_sensor::BinarySensor *sensor, uint8_t reg, uint16_t mask) {
-  if (this->jh_flag_count_ >= JH_MAX_FLAGS || reg > 3)
+  // Codegen refuses more flags than the table holds; this only guards a hand-written call.
+  if (this->jh_flag_count_ >= JH_MAX_FLAGS || reg > 3) {
+    ESP_LOGE(TAG, "Status flag dropped: reg %u, mask 0x%04X (table of %u full or reg unknown)", reg, mask,
+             JH_MAX_FLAGS);
     return;
+  }
   this->jh_flags_[this->jh_flag_count_++] = {sensor, reg, mask};
   if (reg < 3)
     this->jh_reads_reg_[reg] = true;
