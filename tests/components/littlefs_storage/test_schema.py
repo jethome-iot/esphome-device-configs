@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome import loader
 from esphome.const import (
     KEY_CORE,
@@ -106,12 +107,15 @@ class Schema(unittest.TestCase):
         self.assertEqual(
             (
                 config[littlefs_storage.CONF_PARTITION_LABEL],
-                config[littlefs_storage.CONF_PARTITION_SIZE],
                 config[littlefs_storage.CONF_BASE_PATH],
                 config[littlefs_storage.CONF_FORMAT_IF_MOUNT_FAILED],
             ),
-            ("littlefs", 1024 * 1024, "/littlefs", True),
+            ("littlefs", "/littlefs", True),
         )
+        # No default size in the schema: the final validation tells a size that was set from
+        # one that was not. A partition this component adds is 1MB unless set.
+        self.assertNotIn(littlefs_storage.CONF_PARTITION_SIZE, config)
+        self.assertEqual(littlefs_storage.DEFAULT_PARTITION_SIZE, 1024 * 1024)
 
     def test_a_partition_size_goes_through_the_size_validator(self):
         config = littlefs_storage.CONFIG_SCHEMA({"partition_size": "2MB"})
@@ -134,6 +138,76 @@ class Schema(unittest.TestCase):
         CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = "arduino"
         with self.assertRaisesRegex(cv.Invalid, "only available with framework"):
             littlefs_storage.CONFIG_SCHEMA({})
+
+
+class FixedTable(unittest.TestCase):
+    """A table that comes whole leaves no partition for this component to add."""
+
+    def setUp(self):
+        self.core = CORE.data.get(KEY_CORE)
+        CORE.data[KEY_CORE] = {
+            **(self.core or {}),
+            KEY_TARGET_PLATFORM: PLATFORM_ESP32,
+            KEY_TARGET_FRAMEWORK: "esp-idf",
+        }
+
+    def tearDown(self):
+        if self.core is None:
+            CORE.data.pop(KEY_CORE, None)
+        else:
+            CORE.data[KEY_CORE] = self.core
+
+    def validate(self, config, full_config):
+        token = fv.full_config.set(full_config)
+        try:
+            return littlefs_storage.FINAL_VALIDATE_SCHEMA(
+                littlefs_storage.CONFIG_SCHEMA(config)
+            )
+        finally:
+            fv.full_config.reset(token)
+
+    JETHOME = {"esp32": {"flash_size": "16MB"}, "jethome_partitions": {}}
+
+    def test_a_row_of_the_jethome_table_passes(self):
+        self.validate({"partition_label": "jc_store"}, self.JETHOME)
+
+    def test_a_size_beside_the_jethome_table_is_refused(self):
+        with self.assertRaisesRegex(
+            cv.Invalid,
+            "partition_size has no effect: the partition table comes from "
+            "jethome_partitions, so the partition is its row 'jc_store'",
+        ):
+            self.validate(
+                {"partition_label": "jc_store", "partition_size": "4MB"}, self.JETHOME
+            )
+
+    def test_a_label_the_jethome_table_lacks_is_refused(self):
+        for label in ("littlefs", "fsdata", "ota_0"):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    cv.Invalid,
+                    f"partition_label '{label}' is not a data partition of the "
+                    "jethome_partitions table; it has .*jc_store",
+                ),
+            ):
+                self.validate({"partition_label": label}, self.JETHOME)
+
+    def test_a_size_beside_a_csv_of_the_esp32_block_is_refused(self):
+        with self.assertRaisesRegex(
+            cv.Invalid, "the partition table comes from esp32: partitions:"
+        ):
+            self.validate(
+                {"partition_size": "1MB"},
+                {"esp32": {"flash_size": "4MB", "partitions": "partitions.csv"}},
+            )
+
+    def test_a_size_is_kept_where_the_table_is_generated(self):
+        # A list of partitions is added to ESPHome's generated table, as this one is.
+        for esp32 in ({}, {"partitions": [{"name": "extra"}]}):
+            with self.subTest(esp32=esp32):
+                config = self.validate({"partition_size": "2MB"}, {"esp32": esp32})
+                self.assertEqual(config["partition_size"], 2 * 1024 * 1024)
 
 
 if __name__ == "__main__":
