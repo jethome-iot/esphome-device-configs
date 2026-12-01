@@ -203,6 +203,11 @@ void ATM90E32Component::configure_jethome_() {
 
 void ATM90E32Component::loop_jethome_() {
 #ifdef USE_BINARY_SENSOR
+  // update() sets the warning status when the chip stops answering (MeterEn reads back wrong;
+  // nothing else in the component sets it). Flags read from a dead bus mean nothing, so the pins
+  // wait until it answers again.
+  if (this->status_has_warning())
+    return;
   bool read_flags = false;
   if (this->jh_warnout_pin_ != nullptr) {
     // WarnOut is a level: the flags are read when it changes.
