@@ -14,7 +14,7 @@ no recompile.
 | --- | --- |
 | **JXD-R6-E1ETH-LCD**, with a 128x64 OLED, a menu and front-panel buttons | `devices/JXD/jxd-r6-e1eth-lcd.yaml` |
 | **JXD-R6-E1ETH**, the same controller without the display | `devices/JXD/jxd-r6-e1eth.yaml` |
-| **JXD-PM380-E1ETH**, a three-phase power meter with a 128x64 OLED, see [Power meter](doc/METER.md) | `devices/JXD/jxd-pm380-e1eth.yaml` |
+| **JXD-PM380-E1ETH**, a three-phase power meter with a 128x64 OLED. Its gains are set for ZEMCTK05 3000:1 current transformers; others need another `meter_gain_ct`, with no setting for it yet. See [Power meter](doc/METER.md) | `devices/JXD/jxd-pm380-e1eth.yaml` |
 
 ## Hardware
 

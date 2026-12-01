@@ -34,8 +34,8 @@ Readings update every 2 s. The web dashboard groups them under Meter and Energy.
   Assistant treats the drop as a meter reset, so its own totals keep counting. A counter kept
   across reboots comes with the FRAM store (#302).
 - **Current transformers.** The gains are for the board's dividers and ZEMCTK05 1.5(6) A /
-  0.5 mA transformers (3000:1). Other transformers read wrong by the ratio of their turns to
-  3000. There is no calibration on the device yet: not per board, not per transformer, not from
+  0.5 mA transformers (3000:1), and measure up to about 112 A a phase. Other transformers read
+  wrong by the ratio of their turns to 3000. There is no calibration on the device yet: not per board, not per transformer, not from
   the dashboard (#302).
 - **Wiring.** Connect it as the installation guide says. Negative power on a phase, or a phase
   angle beyond ±100°, means that phase's current transformer faces the wrong way or sits on
