@@ -5,6 +5,8 @@ stored settings at boot and turns the client on when they say so. final_validate
 `mqtt:` block to the shape that makes that safe.
 """
 
+import re
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
@@ -54,9 +56,15 @@ CONF_IDF_SEND_ASYNC = "idf_send_async"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 CONF_TLS = "tls"
 CONF_TRANSPORT = "transport"
-# Upstream buffers an inbound message whole before it reads the topic; 48 KiB aborted the
-# device (#152). Larger ones are dropped unread from 2026.11 on.
-MAX_INBOUND_PAYLOAD = 8192
+# Each of the 31 events the client queues keeps room for the largest message it has carried
+# (#367), and buffering 48 KiB aborted the device (#152).
+MAX_INBOUND_PAYLOAD = 2048
+# A QoS 0 PUBLISH around max_payload_size: type byte, 2-byte length, 2-byte topic length and a
+# topic of up to 251 bytes. esp-mqtt splits a larger packet into several events (#367).
+PUBLISH_OVERHEAD = 256
+CONF_ESP32 = "esp32"
+CONF_FRAMEWORK = "framework"
+CONF_SDKCONFIG_OPTIONS = "sdkconfig_options"
 CONF_MQTT = "mqtt"
 CONF_DALLAS_SCAN = "dallas_scan"
 CONF_SWITCH = "switch"
@@ -137,8 +145,8 @@ def _check_mqtt_block(conf):
         )
     if conf.get(CONF_MAX_PAYLOAD_SIZE, 0) > MAX_INBOUND_PAYLOAD:
         return (
-            f"set 'max_payload_size' to {MAX_INBOUND_PAYLOAD} or less: a message is buffered "
-            "whole before it is read, and 48 KiB aborted the device"
+            f"set 'max_payload_size' to {MAX_INBOUND_PAYLOAD} or less: each of the client's "
+            "queued inbound events keeps room for the largest message it has carried"
         )
     if conf.get(CONF_TOPIC_PREFIX) != CORE.name:
         return "the topic prefix is set on the device: leave 'topic_prefix' out"
@@ -166,10 +174,37 @@ def _check_mqtt_block(conf):
     return None
 
 
+def _check_mqtt_buffer(full):
+    """Whether esp-mqtt's buffer holds a message of max_payload_size whole, header and topic too."""
+    # The host builds the test suites and has no esp-mqtt.
+    if not CORE.is_esp32:
+        return None
+    options = (
+        full.get(CONF_ESP32, {}).get(CONF_FRAMEWORK, {}).get(CONF_SDKCONFIG_OPTIONS, {})
+    )
+    need = full[CONF_MQTT].get(CONF_MAX_PAYLOAD_SIZE, 0) + PUBLISH_OVERHEAD
+    # ESPHome writes these into sdkconfig.h as given: only "y" and plain decimal build as meant (a
+    # leading 0 reads as octal in C).
+    size = str(options.get("CONFIG_MQTT_BUFFER_SIZE", ""))
+    size = int(size) if re.fullmatch(r"[1-9][0-9]*", size) else 0
+    if options.get("CONFIG_MQTT_USE_CUSTOM_CONFIG") != "y" or size < need:
+        return (
+            f"set 'CONFIG_MQTT_USE_CUSTOM_CONFIG: y' and 'CONFIG_MQTT_BUFFER_SIZE: \"{need}\"' or "
+            "more: a message larger than esp-mqtt's buffer comes in as several inbound events, "
+            "which a burst of retained messages overflows"
+        )
+    return None
+
+
 def _final_validate(config):
     full = fv.full_config.get()
     if (fault := _check_mqtt_block(full[CONF_MQTT])) is not None:
         raise cv.Invalid(fault, path=[CONF_MQTT])
+    if (fault := _check_mqtt_buffer(full)) is not None:
+        # External: ESPHome would put mqtt_config's own path in front of a plain Invalid.
+        raise cv.FinalExternalInvalid(
+            fault, path=[CONF_ESP32, CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS]
+        )
     # App's component table is sized from the ids validation declared, before any to_code runs,
     # and drops a registration past it without a word: the HoldAwareSwitch each held switch
     # gets in to_code is declared here, or the last components registered never set up.

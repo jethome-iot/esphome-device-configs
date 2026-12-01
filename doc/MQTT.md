@@ -63,8 +63,9 @@ are not on MQTT yet ([#146](https://github.com/jethome-iot/esphome-device-config
 
 The temperature probes (`Temp N`) publish like any other sensor. There is no log topic and no
 `esphome/discover`. The client connects with a clean session, so the broker keeps no
-subscriptions of this device between connections. A message over 4 KiB on a topic the device
-subscribes to is dropped unread, and the log says so.
+subscriptions of this device between connections. A message over 2 KiB on a topic the device
+subscribes to is dropped unread; only the device's log says so
+([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)).
 
 ## Kept off MQTT
 
