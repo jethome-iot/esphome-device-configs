@@ -500,9 +500,12 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
   if (gains && !this->verify_gain_writes_()) {
     // The peak current and the thresholds scale by the gain the chip runs, so a write that did
     // not take must not stay in the cache.
+    // Upstream writes all three phases' gains, so any of them may have failed.
     gains_ok = false;
-    this->gain_phase_[phase].voltage_gain = this->read16_(this->voltage_gain_registers[phase]);
-    this->gain_phase_[phase].current_gain = this->read16_(this->current_gain_registers[phase]);
+    for (uint8_t p = 0; p < 3; p++) {
+      this->gain_phase_[p].voltage_gain = this->read16_(this->voltage_gain_registers[p]);
+      this->gain_phase_[p].current_gain = this->read16_(this->current_gain_registers[p]);
+    }
   }
   const bool ok = gains_ok && this->verify_jethome_calibration_();
   ESP_LOGI(TAG, "Phase %c calibration written%s", name, ok ? "" : ", but it does not read back");
