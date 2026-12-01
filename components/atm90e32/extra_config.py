@@ -13,6 +13,8 @@ from esphome.const import CONF_ID, CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C
 from esphome.core import CORE
 from esphome.types import ConfigType
 
+from . import CONF_ATM90E32_ID
+
 _LOGGER = logging.getLogger(__name__)
 
 CONF_IRQ0_PIN = "irq0_pin"
@@ -71,7 +73,7 @@ def _has_status_flags(meter_id: str) -> bool:
     for entry in CORE.config.get("binary_sensor", []) or []:
         if entry.get("platform") != "atm90e32":
             continue
-        ref = entry.get("atm90e32_id")
+        ref = entry.get(CONF_ATM90E32_ID)
         if ref is not None and str(ref) == meter_id:
             return True
     return False

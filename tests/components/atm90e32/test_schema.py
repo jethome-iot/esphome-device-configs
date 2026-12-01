@@ -217,6 +217,15 @@ class InertPins(unittest.TestCase):
         }
         self.assertFalse(extra_config._has_status_flags("meter"))
 
+    def test_the_lookup_uses_the_key_the_platform_declares(self):
+        self.assertIn(
+            flags.CONF_ATM90E32_ID, {str(k) for k in flags.CONFIG_SCHEMA.schema}
+        )
+        self.core.config = {
+            "binary_sensor": [{"platform": "atm90e32", flags.CONF_ATM90E32_ID: "meter"}]
+        }
+        self.assertTrue(extra_config._has_status_flags("meter"))
+
     def test_no_binary_sensor_block_means_no_flags(self):
         self.core.config = {}
         self.assertFalse(extra_config._has_status_flags("meter"))
