@@ -356,7 +356,7 @@ sensor:
     cs_pin: GPIO15
     line_frequency: 50Hz
     current_phases: 3
-    gain_pga: 2X
+    gain_pga: ${meter_gain_pga}
     update_interval: 2s
     phase_a:
       gain_voltage: ${meter_gain_voltage}
@@ -1295,7 +1295,8 @@ dashboard_import:
   import_full_config: true
 substitutions:
   meter_gain_voltage: '39470'
-  meter_gain_ct: '65327'
+  meter_gain_pga: 4X
+  meter_gain_ct: '48995'
   timezone: UTC
   link_icon: 'id(ethernet_id).is_connected() ? id(icon_eth) : id(wifi_id).is_connected()
     || id(wifi_id).is_ap_active() ? id(icon_wifi) : (id(network_mode).active_index().value_or(0)
