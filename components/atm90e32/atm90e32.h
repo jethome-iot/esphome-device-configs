@@ -403,6 +403,7 @@ class ATM90E32Component final : public PollingComponent,
   GPIOPin *jh_irq0_pin_{nullptr};
   GPIOPin *jh_warnout_pin_{nullptr};
   uint32_t jh_last_irq_ms_{0};
+  bool jh_last_warn_{false};
   float jh_threshold_phase_loss_v_{NAN};
   float jh_threshold_neutral_current_a_{NAN};
   void configure_jethome_();
