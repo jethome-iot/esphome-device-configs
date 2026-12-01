@@ -8,8 +8,8 @@
 
 namespace esphome::mqtt_subscriptions {
 
-// Larger messages are not read: the client has already reassembled them, but nothing here
-// should hold more.
+// mqtt_config holds the client's max_payload_size to this, so a larger message never gets here
+// (#367); a client without that cap still has nothing larger read.
 static constexpr size_t PAYLOAD_MAX = 2048;
 // What a slot keeps of its last message, for the dashboard.
 static constexpr size_t RAW_MAX = 64;
