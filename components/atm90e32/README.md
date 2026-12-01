@@ -1,0 +1,43 @@
+# atm90e32
+
+A copy of upstream's `atm90e32` energy meter component (ATM90E32AS over SPI). The meter needs
+quantities, calibration registers and run-time writes that upstream does not have (#382, #383).
+`ATM90E32Component` is `final` upstream, so a subclass cannot add them. Listing `atm90e32` in
+`external_components` shadows the copy that ships with ESPHome. The configuration is upstream's,
+and every change to it is listed below.
+
+```yaml
+external_components:
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs
+      ref: master
+      path: components
+    components: [atm90e32]
+```
+
+## Source
+
+ESPHome 2026.11.0, the version this repository pins (`requirements.txt`):
+<https://github.com/esphome/esphome/tree/2026.11.0/esphome/components/atm90e32>, tag commit
+`1feda1bcaa861a5f2e933f2c65d599e44f4b132b`. The files as copied, byte for byte:
+
+| File | SHA-256 |
+| --- | --- |
+| `__init__.py` | `9bffc77bcb57d2b376ed3be5f6a7b827492071d89bc9fc94dde2f88accde7175` |
+| `atm90e32.cpp` | `51f8a243247f7c1ffccfd3c491025631b9ef9b67dc12ff500f7110ea7f96b018` |
+| `atm90e32.h` | `a0b2fc82ef427ac9047e5fd4118e2e11535842488854f35795adf3a33f65591e` |
+| `atm90e32_reg.h` | `b83eae74fb8648253e69db27a554c67c9d29303c0dca5376e6853d7be44f415f` |
+| `button.py` | `25d1c694df3ad517174f7f08dc1358dcc1dd416ab8141c8356865e2e426d55fc` |
+| `number/__init__.py` | `734ae8c0a2b854a49e59bb2e25fad5ed87fd0fcfdc03b8109160279b0358d9d9` |
+| `number/atm90e32_number.h` | `e5b0bd749437d673857486fd14488f22a9d1e443a223568c6e2f92a11afbcaad` |
+| `sensor.py` | `f9c8c520e8973a410e78ad8ff304de052e3ac0f012cd66c00c10fc2f8ea28ecd` |
+| `text_sensor.py` | `709cd6bc064644bff057140ee39c0071a064f4c2a2e8f27b1f2769e58b946d71` |
+
+Every hunk that differs from these is marked `JetHome:`. `scripts/vendored-diff.py atm90e32`
+prints the whole patch against the installed ESPHome, and its `--check` fails on an unmarked
+hunk.
+
+## Changes
+
+None yet: the copy is upstream's as it is.
