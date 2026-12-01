@@ -40,4 +40,5 @@ hunk.
 
 ## Changes
 
-None yet: the copy is upstream's as it is.
+- `ATM90E32_REGISTER_IRMSN` is DCH, as the datasheet's register list has it (Atmel-46003,
+  p. 38). Upstream's D8H is not a register. Upstream never reads it.
