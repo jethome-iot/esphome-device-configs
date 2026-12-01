@@ -87,6 +87,26 @@ TEST(PhaseQuantities, EnergiesAccumulateWhatEachClearOnReadRegisterHeld) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_SENERGYA), 0);
 }
 
+TEST(PhaseQuantities, FundamentalAndHarmonicEnergiesReadTheirOwnRegisters) {
+  Access access;
+  sensor::Sensor ff, rf, fh, rh;
+  access.component.set_forward_fundamental_energy_sensor(1, &ff);
+  access.component.set_reverse_fundamental_energy_sensor(1, &rf);
+  access.component.set_forward_harmonic_energy_sensor(1, &fh);
+  access.component.set_reverse_harmonic_energy_sensor(1, &rh);
+  access.chip.set(ATM90E32_REGISTER_APENERGYBF, 3200);
+  access.chip.set(ATM90E32_REGISTER_ANENERGYBF, 320);
+  access.chip.set(ATM90E32_REGISTER_APENERGYBH, 32);
+  access.chip.set(ATM90E32_REGISTER_ANENERGYBH, 64);
+
+  access.update_phase(1);
+
+  EXPECT_FLOAT_EQ(ff.get_state(), 10.0f);
+  EXPECT_FLOAT_EQ(rf.get_state(), 1.0f);
+  EXPECT_FLOAT_EQ(fh.get_state(), 0.1f);
+  EXPECT_FLOAT_EQ(rh.get_state(), 0.2f);
+}
+
 TEST(PhaseQuantities, NothingIsReadForASensorThatIsNotConfigured) {
   Access access;
   const size_t before = access.chip.reads();

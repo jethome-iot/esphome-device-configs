@@ -36,6 +36,16 @@ CONF_FUNDAMENTAL_POWER = "fundamental_power"
 CONF_FORWARD_REACTIVE_ENERGY = "forward_reactive_energy"
 CONF_REVERSE_REACTIVE_ENERGY = "reverse_reactive_energy"
 CONF_APPARENT_ENERGY = "apparent_energy"
+CONF_FORWARD_FUNDAMENTAL_ENERGY = "forward_fundamental_energy"
+CONF_REVERSE_FUNDAMENTAL_ENERGY = "reverse_fundamental_energy"
+CONF_FORWARD_HARMONIC_ENERGY = "forward_harmonic_energy"
+CONF_REVERSE_HARMONIC_ENERGY = "reverse_harmonic_energy"
+_ACTIVE_ENERGY_PARTS = (
+    CONF_FORWARD_FUNDAMENTAL_ENERGY,
+    CONF_REVERSE_FUNDAMENTAL_ENERGY,
+    CONF_FORWARD_HARMONIC_ENERGY,
+    CONF_REVERSE_HARMONIC_ENERGY,
+)
 
 PHASE_SCHEMA = cv.Schema(
     {
@@ -75,6 +85,16 @@ PHASE_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_TOTAL_INCREASING,
         ),
     }
+).extend(
+    {
+        cv.Optional(key): sensor.sensor_schema(
+            unit_of_measurement=UNIT_WATT_HOURS,
+            accuracy_decimals=2,
+            device_class=DEVICE_CLASS_ENERGY,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+        )
+        for key in _ACTIVE_ENERGY_PARTS
+    }
 )
 
 _PHASE_SETTERS = {
@@ -84,6 +104,7 @@ _PHASE_SETTERS = {
     CONF_FORWARD_REACTIVE_ENERGY: "set_forward_reactive_energy_sensor",
     CONF_REVERSE_REACTIVE_ENERGY: "set_reverse_reactive_energy_sensor",
     CONF_APPARENT_ENERGY: "set_apparent_energy_sensor",
+    **{key: f"set_{key}_sensor" for key in _ACTIVE_ENERGY_PARTS},
 }
 
 
@@ -141,6 +162,10 @@ CHIP_SENSORS = {
     ),
     # No device class, as for the per-phase apparent energy.
     "total_apparent_energy": _energy(UNIT_VOLT_AMPS_HOURS),
+    **{
+        f"total_{key}": _energy(UNIT_WATT_HOURS, DEVICE_CLASS_ENERGY)
+        for key in _ACTIVE_ENERGY_PARTS
+    },
 }
 
 CHIP_SCHEMA = cv.Schema(
