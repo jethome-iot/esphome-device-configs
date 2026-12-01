@@ -40,3 +40,15 @@ sensor:
     phase_a:
       voltage:
         name: Voltage L1
+      voltage_phase_angle:
+        name: Voltage Angle L1
+      peak_voltage:
+        name: Peak Voltage L1
+      fundamental_power:
+        name: Fundamental Power L1
+      forward_reactive_energy:
+        name: Reactive Energy L1
+      reverse_reactive_energy:
+        name: Returned Reactive Energy L1
+      apparent_energy:
+        name: Apparent Energy L1

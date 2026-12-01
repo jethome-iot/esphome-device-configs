@@ -48,3 +48,16 @@ hunk.
   compensation, and the current-segment compensation of section 3.9, which upstream does not
   define. Upstream's `PMOFFSETA`...`PMIRMSLSB` there name another chip's registers, and its
   `PMCONFIG` is 10BH, which is not a register; nothing used them.
+- Per-phase sensors upstream leaves out, each optional under `phase_a/b/c` and read only when
+  configured:
+
+  | Key | Register | Unit |
+  | --- | --- | --- |
+  | `voltage_phase_angle` | UangleX FDH-FFH | ° (within ±180; phase A is 0) |
+  | `peak_voltage` | UPeakX F1H-F3H, × Ugain / (100 × 2¹³) | V |
+  | `fundamental_power` | PmeanXF D1H-D3H with E1H-E3H | W |
+  | `forward_reactive_energy`, `reverse_reactive_energy` | RPenergyX 89H-8BH, RNenergyX 8DH-8FH | varh |
+  | `apparent_energy` | SenergyX 91H-93H | VAh |
+
+  Energies count from boot, as upstream's active energy does. The code is in
+  `atm90e32_jethome.cpp` and `extra_sensors.py`.

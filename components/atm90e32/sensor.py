@@ -47,6 +47,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 from . import atm90e32_ns
+from . import extra_sensors  # JetHome: the sensors this copy adds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,6 +178,8 @@ ATM90E32_PHASE_SCHEMA = cv.Schema(
         cv.Optional(CONF_OFFSET_REACTIVE_POWER, default=0): cv.int_,
     }
 )
+# JetHome: the per-phase sensors upstream leaves out (#382).
+ATM90E32_PHASE_SCHEMA = ATM90E32_PHASE_SCHEMA.extend(extra_sensors.PHASE_SCHEMA)
 
 
 POSITIVE_VOLTAGE = cv.All(cv.voltage, cv.positive_not_null_float)
@@ -416,6 +419,7 @@ async def to_code(config: ConfigType) -> None:
         if peak_current_config := conf.get(CONF_PEAK_CURRENT):
             sens = await sensor.new_sensor(peak_current_config)
             cg.add(var.set_peak_current_sensor(i, sens))
+        await extra_sensors.phase_to_code(var, i, conf)  # JetHome
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_FREQUENCY, var.set_freq_sensor)
     await sensors(CONF_CHIP_TEMPERATURE, var.set_chip_temperature_sensor)

@@ -95,6 +95,8 @@ void ATM90E32Component::loop() {
                     this->get_local_phase_harmonic_active_power_(phase));
 
       PUBLISH_STATE(this->phase_[phase].peak_current_sensor_, this->get_local_phase_peak_current_(phase));
+
+      this->update_jethome_phase_(phase);  // JetHome: the per-phase quantities upstream leaves out
     }
     PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
 
