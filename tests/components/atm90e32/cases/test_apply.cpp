@@ -152,6 +152,46 @@ TEST(Apply, AFailedGainOnAnotherPhaseIsReconciledToo) {
   EXPECT_NEAR(access.peak_current(1), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
 }
 
+TEST(Apply, AThresholdThatDoesNotTakeTheRewriteFailsTheApply) {
+  // Each gain moves the threshold it is paired with: SagTh and PhaseLossTh follow the lowest
+  // voltage gain, OVTh the highest, OITh the highest current gain.
+  struct Case {
+    uint16_t address;
+    optional<uint16_t> voltage_gain;
+    optional<uint16_t> current_gain;
+  };
+  const Case cases[] = {
+      {ATM90E32_REGISTER_SAGTH, 30000, {}},
+      {ATM90E32_REGISTER_PHASELOSSTH, 30000, {}},
+      {ATM90E32_REGISTER_OVTH, 45000, {}},
+      {ATM90E32_REGISTER_OITH, {}, 60000},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.address);
+    Access access;
+    access.component.set_threshold_phase_loss_v(100.0f);
+    access.component.set_threshold_current_peak_a(5.0f);
+    configure(access);
+    access.chip.stick(c.address);
+    Update update;
+    update.voltage_gain = c.voltage_gain;
+    update.current_gain = c.current_gain;
+
+    EXPECT_FALSE(access.component.apply_phase_calibration(1, update));
+  }
+}
+
+TEST(Apply, AGainUpdateWhoseThresholdsTakeReportsSuccess) {
+  Access access;
+  access.component.set_threshold_phase_loss_v(100.0f);
+  access.component.set_threshold_neutral_current_a(10.0f);
+  configure(access);
+  Update update;
+  update.voltage_gain = 30000;
+
+  EXPECT_TRUE(access.component.apply_phase_calibration(1, update));
+}
+
 TEST(Apply, APhaseCompensationPastTheLinesCeilingIsRefused) {
   Access access;
   configure(access);  // 50 Hz: 2.241 degrees

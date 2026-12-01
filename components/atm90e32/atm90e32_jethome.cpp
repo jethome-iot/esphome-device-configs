@@ -429,6 +429,52 @@ bool ATM90E32Component::verify_jethome_calibration_() {
   return ok;
 }
 
+// The thresholds the gains scale hold what upstream's write_thresholds_() computes from the gain
+// registers: SagTh and PhaseLossTh at the lowest voltage gain of the configured phases, OVTh at
+// the highest, OITh at the highest current gain (C000H when no current peak is set), InWarnTh as
+// set. This repeats its arithmetic to check the chip took them.
+bool ATM90E32Component::verify_jethome_thresholds_() {
+  uint16_t v_min = UINT16_MAX, v_max = 0, i_max = 0;
+  for (uint8_t p = 0; p < 3; p++) {
+    if (this->has_config_voltage_gain_[p]) {
+      const uint16_t g = this->read16_(this->voltage_gain_registers[p]);
+      v_min = std::min(v_min, g);
+      v_max = std::max(v_max, g);
+    }
+    if (this->has_config_current_gain_[p])
+      i_max = std::max(i_max, this->read16_(this->current_gain_registers[p]));
+  }
+  if (v_max == 0)
+    v_min = 0;
+  JetHomeRegister expected[5];
+  uint8_t n = 0;
+  expected[n++] = {ATM90E32_REGISTER_SAGTH,
+                   calculate_voltage_threshold_from_volts(this->threshold_voltage_sag_v_, v_min)};
+  expected[n++] = {ATM90E32_REGISTER_OVTH,
+                   calculate_voltage_threshold_from_volts(this->threshold_voltage_peak_v_, v_max)};
+  expected[n++] = {ATM90E32_REGISTER_OITH,
+                   std::isnan(this->threshold_current_peak_a_)
+                       ? static_cast<uint16_t>(0xC000)
+                       : calculate_current_threshold_from_amps(this->threshold_current_peak_a_, i_max)};
+  if (!std::isnan(this->jh_threshold_phase_loss_v_)) {
+    expected[n++] = {ATM90E32_REGISTER_PHASELOSSTH,
+                     calculate_voltage_threshold_from_volts(this->jh_threshold_phase_loss_v_, v_min)};
+  }
+  if (!std::isnan(this->jh_threshold_neutral_current_a_)) {
+    const float ma = std::round(this->jh_threshold_neutral_current_a_ * 1000.0f);
+    expected[n++] = {ATM90E32_REGISTER_INWARNTH, static_cast<uint16_t>(std::clamp(ma, 0.0f, 65535.0f))};
+  }
+  bool ok = true;
+  for (uint8_t i = 0; i < n; i++) {
+    const uint16_t read = this->read16_(expected[i].address);
+    if (read != expected[i].value) {
+      ESP_LOGW(TAG, "Threshold 0x%02X reads 0x%04X, expected 0x%04X", expected[i].address, read, expected[i].value);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update) {
   if (phase > 2) {
     ESP_LOGW(TAG, "Calibration for phase %u not written: there are phases 0-2", phase);
@@ -507,7 +553,8 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
       this->gain_phase_[p].current_gain = this->read16_(this->current_gain_registers[p]);
     }
   }
-  const bool ok = gains_ok && this->verify_jethome_calibration_();
+  const bool thresholds_ok = !gains || this->verify_jethome_thresholds_();
+  const bool ok = gains_ok && thresholds_ok && this->verify_jethome_calibration_();
   ESP_LOGI(TAG, "Phase %c calibration written%s", name, ok ? "" : ", but it does not read back");
   return ok;
 }
