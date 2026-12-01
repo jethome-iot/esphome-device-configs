@@ -111,6 +111,7 @@ TEST(ChipQuantities, DrainingBetweenUpdatesKeepsEnergyTheRegisterCouldNotHold) {
   Access access;
   sensor::Sensor total;
   access.component.set_total_forward_active_energy_sensor(&total);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
 
   // Two seconds' worth each at about 69 kW: together more than the 16-bit register holds.
   access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
@@ -146,12 +147,26 @@ TEST(ChipQuantities, NoDrainWhileTheChipIsSilent) {
   sensor::Sensor total;
   access.component.set_total_apparent_energy_sensor(&total);
   access.chip.set(ATM90E32_REGISTER_METEREN, 0);
-  access.component.update();
   access.chip.set(ATM90E32_REGISTER_SAENERGYT, 400);
 
   access.drain_energy();
 
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_SAENERGYT), 400);
+}
+
+TEST(ChipQuantities, DrainingResumesAsSoonAsTheChipAnswersAgain) {
+  Access access;
+  sensor::Sensor total;
+  access.component.set_total_apparent_energy_sensor(&total);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 0);
+  access.component.update();  // the warning status stays until the next update
+  ASSERT_TRUE(access.component.status_has_warning());
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
+  access.chip.set(ATM90E32_REGISTER_SAENERGYT, 400);
+
+  access.drain_energy();
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_SAENERGYT), 0);
 }
 
 TEST(ChipQuantities, NothingIsReadForSensorsThatAreNotConfigured) {
