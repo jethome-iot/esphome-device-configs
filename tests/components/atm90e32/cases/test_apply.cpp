@@ -48,6 +48,8 @@ TEST(Apply, GainsAndCalibrationGoToTheChipUnderOneUnlock) {
             ATM90E32Component::calculate_voltage_threshold_from_volts(180.0f, 39470));
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_OVTH),
             ATM90E32Component::calculate_voltage_threshold_from_volts(260.0f, 40000));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHASELOSSTH),
+            ATM90E32Component::calculate_voltage_threshold_from_volts(100.0f, 39470));
   EXPECT_EQ(access.chip.reg(FakeATM90E32::CFGREGACCEN), 0);
   EXPECT_EQ(access.chip.locked_writes(), 0u);
   // Phase A was not touched.
@@ -120,6 +122,7 @@ TEST(Apply, AGainThatDoesNotTakeLeavesThePeakScaledByTheChipsGain) {
   EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
 
   EXPECT_NEAR(access.peak_current(0), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
+  EXPECT_EQ(access.chip.reg(FakeATM90E32::CFGREGACCEN), 0);  // locked again all the same
 }
 
 TEST(Apply, AnUnknownPgaCodeIsRefusedBeforeAnyWrite) {
@@ -127,6 +130,58 @@ TEST(Apply, AnUnknownPgaCodeIsRefusedBeforeAnyWrite) {
   configure(access);
   Update update;
   update.pga = 3;
+  update.energy_gain = 9;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
+  EXPECT_TRUE(access.chip.writes().empty());
+}
+
+TEST(Apply, APhaseCompensationPastTheLinesCeilingIsRefused) {
+  Access access;
+  configure(access);  // 50 Hz: 2.241 degrees
+  for (float degrees : {2.3f, -2.3f, NAN}) {
+    SCOPED_TRACE(degrees);
+    Update update;
+    update.phase_degrees = degrees;
+    update.energy_gain = 9;
+
+    EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
+    EXPECT_TRUE(access.chip.writes().empty());
+  }
+}
+
+TEST(Apply, APgaForAPhaseOnANonCurrentInputIsRefused) {
+  Access access;
+  access.component.set_current_input(2, 3);  // fixed zero
+  configure(access);
+  Update update;
+  update.pga = 1;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(2, update));
+  EXPECT_TRUE(access.chip.writes().empty());
+}
+
+TEST(Apply, GainsAreRefusedWhileUpstreamsGainCalibrationOwnsThem) {
+  Access access;
+  configure(access);
+  access.component.set_enable_gain_calibration(true);
+  Update update;
+  update.current_gain = 20000;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
+  EXPECT_TRUE(access.chip.writes().empty());
+
+  // The calibration registers are not upstream's: those still go.
+  Update calibration;
+  calibration.energy_gain = 3;
+  EXPECT_TRUE(access.component.apply_phase_calibration(0, calibration));
+}
+
+TEST(Apply, AFailedComponentWritesNothing) {
+  Access access;
+  configure(access);
+  access.component.mark_failed();
+  Update update;
   update.energy_gain = 9;
 
   EXPECT_FALSE(access.component.apply_phase_calibration(0, update));

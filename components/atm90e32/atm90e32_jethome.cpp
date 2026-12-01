@@ -307,6 +307,8 @@ void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {
 
 uint16_t ATM90E32Component::phase_compensation_register(float degrees, int line_freq) {
   // One 2.048 MHz cycle is 360 * f / 2.048e6 degrees: 0.0088 at 50 Hz. The field holds 255 of them.
+  if (std::isnan(degrees))
+    return 0;
   const float cycles = std::round(std::fabs(degrees) * 2.048e6f / (360.0f * line_freq));
   const uint16_t field = static_cast<uint16_t>(std::min(cycles, 255.0f));
   return degrees < 0 ? static_cast<uint16_t>(0x8000 | field) : field;
@@ -428,10 +430,38 @@ bool ATM90E32Component::verify_jethome_calibration_() {
 }
 
 bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update) {
-  if (phase > 2 || this->is_failed())
+  if (phase > 2) {
+    ESP_LOGW(TAG, "Calibration for phase %u not written: there are phases 0-2", phase);
     return false;
-  if (update.pga.has_value() && *update.pga > 2) {
-    ESP_LOGW(TAG, "PGA code %u is not 1X, 2X or 4X; phase %c calibration not written", *update.pga, "ABC"[phase]);
+  }
+  const char name = "ABC"[phase];
+  if (this->is_failed()) {
+    ESP_LOGW(TAG, "Phase %c calibration not written: the chip failed setup", name);
+    return false;
+  }
+  // Everything is checked before the first write, so a refused update writes nothing.
+  if (update.pga.has_value()) {
+    if (*update.pga > 2) {
+      ESP_LOGW(TAG, "Phase %c calibration not written: PGA code %u is not 1X, 2X or 4X", name, *update.pga);
+      return false;
+    }
+    if (this->jh_cal_[phase].current_input.value_or(phase) > 2) {
+      ESP_LOGW(TAG, "Phase %c calibration not written: its current input has no PGA", name);
+      return false;
+    }
+  }
+  if (update.phase_degrees.has_value()) {
+    const float limit = 255.0f * 360.0f * this->line_freq_ / 2.048e6f;
+    if (std::isnan(*update.phase_degrees) || std::fabs(*update.phase_degrees) > limit) {
+      ESP_LOGW(TAG, "Phase %c calibration not written: phase compensation %.3f is past %.3f degrees", name,
+               *update.phase_degrees, limit);
+      return false;
+    }
+  }
+  if ((update.voltage_gain.has_value() || update.current_gain.has_value()) && this->enable_gain_calibration_) {
+    // Upstream's gain calibration stores every phase's gain from the same cache; a gain written
+    // here would be saved by its next run. One owner for the gains.
+    ESP_LOGW(TAG, "Phase %c calibration not written: gains belong to enable_gain_calibration", name);
     return false;
   }
   // The gains go through upstream's path, which rewrites the thresholds they scale (SagTh, OVTh,
@@ -475,7 +505,7 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
     this->gain_phase_[phase].current_gain = this->read16_(this->current_gain_registers[phase]);
   }
   const bool ok = gains_ok && this->verify_jethome_calibration_();
-  ESP_LOGI(TAG, "Phase %c calibration written%s", "ABC"[phase], ok ? "" : ", but it does not read back");
+  ESP_LOGI(TAG, "Phase %c calibration written%s", name, ok ? "" : ", but it does not read back");
   return ok;
 }
 

@@ -119,7 +119,8 @@ hunk.
   setup only when configured:
   - per phase, under `phase_a/b/c`:
     - `gain_pga` (`1X`, `2X`, `4X`): the PGA of the ADC input the phase reads (MMode1, p. 57). The
-      inputs no phase sets keep the platform's `gain_pga`. Two phases on one input must agree.
+      inputs no phase sets keep the platform's `gain_pga`. Two phases on one input must agree, and
+      the phase's `current_input` must be one of I0-I2.
     - `phase_compensation`: degrees, written to PhiX (p. 58) in cycles of 2.048 MHz. Positive
       delays the current, negative the voltage. At most 255 cycles: 2.241° at 50 Hz, 2.689° at
       60 Hz.
@@ -143,7 +144,10 @@ hunk.
     the fundamental power offset and gain. It writes them at once under one unlock, rewrites
     the thresholds the gains scale, locks the configuration again (which relatches the CRC,
     p. 39) and reads everything back. It returns false when a register does not hold what was
-    written, or when the PGA code or the phase is out of range, which writes nothing.
+    written. It refuses, writing nothing, an out-of-range phase, PGA code or phase
+    compensation (past 255 cycles at the line frequency), a PGA for a phase whose current input
+    is not I0-I2, and gains while `enable_gain_calibration` is on: upstream's gain calibration
+    stores every phase's gain from the same cache, so its next run would save them.
   - The `atm90e32.set_calibration` action calls it:
 
     ```yaml

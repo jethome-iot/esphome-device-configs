@@ -345,6 +345,16 @@ class Calibration(unittest.TestCase):
             )
         )
 
+    def test_a_pga_on_a_phase_reading_no_current_input_is_refused(self):
+        pga = cv.enum(extra_config.PGA_CODES, upper=True)
+        inp = cv.enum(extra_config.INPUTS, upper=True)
+        with self.assertRaisesRegex(cv.Invalid, "needs a current input"):
+            extra_config.validate_calibration(
+                self.config(
+                    phase_c={"gain_pga": pga("2X"), "current_input": inp("ZERO")}
+                )
+            )
+
     def test_the_reference_defaults(self):
         conf = extra_config.CHIP_CALIBRATION_SCHEMA({"compensation_reference": {}})
         ref = conf["compensation_reference"]
