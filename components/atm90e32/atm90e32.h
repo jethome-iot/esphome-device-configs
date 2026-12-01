@@ -157,6 +157,30 @@ class ATM90E32Component final : public PollingComponent,
   void set_warnout_pin(GPIOPin *pin) { this->jh_warnout_pin_ = pin; }
   void set_threshold_phase_loss_v(float voltage) { this->jh_threshold_phase_loss_v_ = voltage; }
   void set_threshold_neutral_current_a(float current) { this->jh_threshold_neutral_current_a_ = current; }
+  // JetHome: the calibration and input registers upstream leaves at power-on values (#383). Each is
+  // written only when configured.
+  void set_pga_code(int phase, uint8_t code) { this->jh_cal_[phase].pga = code; }
+  void set_phase_compensation(int phase, float degrees) { this->jh_cal_[phase].phase_degrees = degrees; }
+  void set_energy_gain(int phase, int16_t gain) { this->jh_cal_[phase].energy_gain = gain; }
+  void set_fundamental_power_offset(int phase, int16_t offset) {
+    this->jh_cal_[phase].fundamental_power_offset = offset;
+  }
+  void set_fundamental_power_gain(int phase, int16_t gain) { this->jh_cal_[phase].fundamental_power_gain = gain; }
+  void set_current_input(int phase, uint8_t source) { this->jh_cal_[phase].current_input = source; }
+  void set_voltage_input(int phase, uint8_t source) { this->jh_cal_[phase].voltage_input = source; }
+  void set_segment_compensation(int phase, uint8_t phi0, uint8_t phi1, uint8_t phi2, uint8_t gain0, uint8_t gain1,
+                                uint8_t gain2) {
+    this->jh_cal_[phase].segment = {phi0, phi1, phi2, gain0, gain1, gain2};
+  }
+  void set_voltage_temperature_compensation(int phase, uint8_t value) {
+    this->jh_cal_[phase].voltage_temperature = value;
+  }
+  void set_compensation_reference(uint16_t f0, int8_t t0, uint8_t log_irms0, uint8_t log_irms1, uint8_t phi_freq) {
+    this->jh_compensation_reference_ = {f0, t0, log_irms0, log_irms1, phi_freq};
+  }
+  // PhiX (48H/4AH/4CH): delay cycles of 2.048 MHz in bits 7:0, bit 15 set to delay the voltage
+  // instead of the current. Positive degrees delay the current.
+  static uint16_t phase_compensation_register(float degrees, int line_freq);
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }
@@ -409,6 +433,30 @@ class ATM90E32Component final : public PollingComponent,
   void configure_jethome_();
   void dump_jethome_config_();
   void write_jethome_thresholds_(uint16_t min_voltage_gain);
+  struct JetHomeSegment {
+    uint8_t phi[3];
+    uint8_t gain[3];
+  };
+  struct JetHomeCalibration {
+    optional<uint8_t> pga;
+    optional<float> phase_degrees;
+    optional<int16_t> energy_gain;
+    optional<int16_t> fundamental_power_offset;
+    optional<int16_t> fundamental_power_gain;
+    optional<uint8_t> current_input;
+    optional<uint8_t> voltage_input;
+    optional<JetHomeSegment> segment;
+    optional<uint8_t> voltage_temperature;
+  } jh_cal_[3];
+  struct JetHomeCompensationReference {
+    uint16_t f0;
+    int8_t t0;
+    uint8_t log_irms0;
+    uint8_t log_irms1;
+    uint8_t phi_freq;
+  };
+  optional<JetHomeCompensationReference> jh_compensation_reference_;
+  void write_jethome_calibration_();
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();
