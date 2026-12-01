@@ -142,6 +142,79 @@ TEST(ChipQuantities, SetupStartsTheOneSecondDrainOnlyForConfiguredEnergies) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_RPENERGYA), 700);
 }
 
+// Every energy the copy adds, each with its own count: a drain row that fed another energy's total
+// would show up as a wrong value on one of these sensors.
+TEST(ChipQuantities, EachDrainedRegisterFeedsItsOwnEnergy) {
+  Access access;
+  struct Row {
+    uint16_t a_register;
+    sensor::Sensor sensor;
+  };
+  static Row phase_rows[3][7];
+  static Row chip_rows[9];
+  using C = ATM90E32Component;
+  void (C::*phase_setters[7])(int, sensor::Sensor *) = {
+      &C::set_forward_reactive_energy_sensor,
+      &C::set_reverse_reactive_energy_sensor,
+      &C::set_apparent_energy_sensor,
+      &C::set_forward_fundamental_energy_sensor,
+      &C::set_reverse_fundamental_energy_sensor,
+      &C::set_forward_harmonic_energy_sensor,
+      &C::set_reverse_harmonic_energy_sensor,
+  };
+  const uint16_t phase_bases[7] = {ATM90E32_REGISTER_RPENERGYA,  ATM90E32_REGISTER_RNENERGYA,
+                                   ATM90E32_REGISTER_SENERGYA,   ATM90E32_REGISTER_APENERGYAF,
+                                   ATM90E32_REGISTER_ANENERGYAF, ATM90E32_REGISTER_APENERGYAH,
+                                   ATM90E32_REGISTER_ANENERGYAH};
+  void (C::*chip_setters[9])(sensor::Sensor *) = {
+      &C::set_total_forward_active_energy_sensor,
+      &C::set_total_reverse_active_energy_sensor,
+      &C::set_total_forward_reactive_energy_sensor,
+      &C::set_total_reverse_reactive_energy_sensor,
+      &C::set_total_apparent_energy_sensor,
+      &C::set_total_forward_fundamental_energy_sensor,
+      &C::set_total_reverse_fundamental_energy_sensor,
+      &C::set_total_forward_harmonic_energy_sensor,
+      &C::set_total_reverse_harmonic_energy_sensor,
+  };
+  const uint16_t chip_registers[9] = {
+      ATM90E32_REGISTER_APENERGYT,  ATM90E32_REGISTER_ANENERGYT,  ATM90E32_REGISTER_RPENERGYT,
+      ATM90E32_REGISTER_RNENERGYT,  ATM90E32_REGISTER_SAENERGYT,  ATM90E32_REGISTER_APENERGYTF,
+      ATM90E32_REGISTER_ANENERGYTF, ATM90E32_REGISTER_APENERGYTH, ATM90E32_REGISTER_ANENERGYTH};
+  access.chip.set(ATM90E32_REGISTER_METEREN, 1);
+  uint16_t count = 100;
+  for (uint8_t phase = 0; phase < 3; ++phase) {
+    for (int i = 0; i < 7; ++i) {
+      auto &row = phase_rows[phase][i];
+      row.a_register = phase_bases[i] + phase;
+      (access.component.*phase_setters[i])(phase, &row.sensor);
+      access.chip.set(row.a_register, count++);
+    }
+  }
+  for (int i = 0; i < 9; ++i) {
+    chip_rows[i].a_register = chip_registers[i];
+    (access.component.*chip_setters[i])(&chip_rows[i].sensor);
+    access.chip.set(chip_registers[i], count++);
+  }
+
+  access.drain_energy();
+  for (uint8_t phase = 0; phase < 3; ++phase)
+    access.update_phase(phase);
+  access.update_chip();
+
+  count = 100;
+  for (auto &phase : phase_rows) {
+    for (auto &row : phase) {
+      SCOPED_TRACE(row.a_register);
+      EXPECT_FLOAT_EQ(row.sensor.get_state(), count++ * 10.0f / 3200.0f);
+    }
+  }
+  for (auto &row : chip_rows) {
+    SCOPED_TRACE(row.a_register);
+    EXPECT_FLOAT_EQ(row.sensor.get_state(), count++ * 10.0f / 3200.0f);
+  }
+}
+
 TEST(ChipQuantities, AChipTotalEnergyAloneStartsTheDrain) {
   static auto &access = *new Access;  // the interval outlives the case, as above
   static auto &total = *new sensor::Sensor;
