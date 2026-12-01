@@ -27,7 +27,13 @@ mqtt:
   discover_ip: false
   log_topic: null
   idf_send_async: true
-  max_payload_size: 4096
+  max_payload_size: 2048
+
+esp32:
+  framework:
+    sdkconfig_options:
+      CONFIG_MQTT_USE_CUSTOM_CONFIG: y
+      CONFIG_MQTT_BUFFER_SIZE: "2304"
 
 mqtt_config:
   id: mqtt_settings
@@ -58,11 +64,16 @@ refused with its own message:
 | `log_topic` | `null` | Every log line would go to the broker |
 | `wait_for_connection` | `false` | The boot would wait for a broker nobody may have set |
 | `idf_send_async` | `true` (ESP32) | A broker that stops reading would otherwise stall the loop, and the relays and Modbus with it, for up to 10 s a message |
-| `max_payload_size` | 8192 or less | A larger inbound message is buffered whole before it is read; 48 KiB aborted the device |
+| `max_payload_size` | 2048 or less | Each of the client's queued inbound events keeps room for the largest message it has carried |
 | `topic_prefix`, `client_id` | left out | Set on the device; empty there means the stock default |
 | `birth_message`, `will_message`, `shutdown_message` | left out, `null`, or `topic: <name>/status` | The device sends them to its own `<topic prefix>/status`; a payload of its own is kept |
 | `transport` | `tcp` or left out | No WebSocket transport: the settings, port 1883 by default, are for plain MQTT |
 | `certificate_authority`, `client_certificate`, `client_certificate_key`, `verify_ssl`, `skip_cert_cn_check`, `tls` | left out (or `false` for the last two) | No TLS yet |
+
+Under `esp32: framework: sdkconfig_options:` it wants `CONFIG_MQTT_USE_CUSTOM_CONFIG: y` and a
+`CONFIG_MQTT_BUFFER_SIZE` of at least `max_payload_size` + 256: esp-mqtt's buffer has to hold a
+whole message with its header and topic, or the message comes in as several events, which a
+burst of retained messages overflows.
 
 ## Entities kept off MQTT
 

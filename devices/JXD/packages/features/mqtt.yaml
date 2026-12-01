@@ -17,8 +17,17 @@ mqtt:
   log_topic: null
   # Publishes from a task of its own: a broker that stops reading stalled the loop for 21 s.
   idf_send_async: true
-  # A larger inbound message is dropped unread; buffering 48 KiB aborted the device (#152).
-  max_payload_size: 4096
+  # A larger inbound message is dropped unread: each of the 31 events the client queues keeps
+  # room for the largest it has carried (#367), and buffering 48 KiB aborted the device (#152).
+  max_payload_size: 2048
+
+esp32:
+  framework:
+    sdkconfig_options:
+      # esp-mqtt's buffer, 1 KiB by default, holds a message of max_payload_size whole with its
+      # header and a topic of up to 251 bytes, so it reaches the client as one event (#367).
+      CONFIG_MQTT_USE_CUSTOM_CONFIG: y
+      CONFIG_MQTT_BUFFER_SIZE: "2304"
 
 mqtt_config:
   id: mqtt_settings

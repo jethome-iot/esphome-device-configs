@@ -512,9 +512,18 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
     task of its own through a queue of 29, so a broker that stops reading blocks that task, not
     the loop. A publish that finds the queue full is dropped; a component's resend, discovery
     included, comes back on the next loop pass, a state change in between does not.
-  - final_validate caps `max_payload_size` at 8192: the client buffers an inbound message whole
-    before it matches the topic, and from 2026.11 drops a larger one unread. Before that, a
-    message of 48 KiB aborted the device.
+  - final_validate caps `max_payload_size` at 2048 and wants esp-mqtt's buffer at least 256
+    bytes larger. ESPHome sets no buffer size, which leaves esp-mqtt's 1024 bytes, and a packet
+    larger than the buffer reaches the client as several of the 31 events its backend queues,
+    while the client's subscribe pacing (`subscribe_fits()`) leaves room for one per retained
+    message: a burst of larger ones drops events, and the client joins what is left by offset
+    alone (#367). 2048 bytes of payload, the header and a topic of up to 251 bytes fill 2304
+    bytes at QoS 0, which every subscription here uses, on topics of 247 bytes at most. A QoS 1
+    packet carries two bytes more, and a wildcard filter bounds no topic, so an `on_message`
+    trigger added in YAML with either can still see a message near the cap as two events. Each
+    queued event keeps room for the largest piece it has carried (`Event::populate()` assigns,
+    `release()` only clears), up to about 31 × 2.3 KiB after a burst of 2 KiB messages. Before
+    2026.11 the client buffered a message whole, and 48 KiB aborted the device.
   - final_validate refuses a `transport` other than `tcp` and every option upstream's
     `_derive_tls()` turns TLS on for: the certificates, `verify_ssl`, `skip_cert_cn_check: true`
     and `tls: true`. The device's settings, port 1883 by default, are for plain MQTT. An option
