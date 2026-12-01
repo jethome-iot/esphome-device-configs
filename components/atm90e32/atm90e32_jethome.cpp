@@ -157,6 +157,50 @@ void ATM90E32Component::update_jethome_chip_() {
   }
 }
 
+void ATM90E32Component::dump_jethome_config_() {
+  static const char *const PHASES[3] = {"A", "B", "C"};
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    const auto &jh = this->jh_phase_[phase];
+    ESP_LOGCONFIG(TAG, "  Phase %s:", PHASES[phase]);
+    LOG_SENSOR("    ", "Voltage Angle", jh.voltage_phase_angle_sensor);
+    LOG_SENSOR("    ", "Peak Voltage", jh.peak_voltage_sensor);
+    LOG_SENSOR("    ", "Fundamental Power", jh.fundamental_power_sensor);
+    LOG_SENSOR("    ", "Forward Reactive Energy", jh.forward_reactive_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Reactive Energy", jh.reverse_reactive_energy_sensor);
+    LOG_SENSOR("    ", "Apparent Energy", jh.apparent_energy_sensor);
+    LOG_SENSOR("    ", "Forward Fundamental Energy", jh.forward_fundamental_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Fundamental Energy", jh.reverse_fundamental_energy_sensor);
+    LOG_SENSOR("    ", "Forward Harmonic Energy", jh.forward_harmonic_energy_sensor);
+    LOG_SENSOR("    ", "Reverse Harmonic Energy", jh.reverse_harmonic_energy_sensor);
+  }
+  const auto &jh = this->jh_chip_;
+  LOG_SENSOR("  ", "Neutral Current", jh.neutral_current_sensor);
+  LOG_SENSOR("  ", "Total Active Power", jh.total_active_power_sensor);
+  LOG_SENSOR("  ", "Total Reactive Power", jh.total_reactive_power_sensor);
+  LOG_SENSOR("  ", "Total Apparent Power", jh.total_apparent_power_sensor);
+  LOG_SENSOR("  ", "Total Power Factor", jh.total_power_factor_sensor);
+  LOG_SENSOR("  ", "Total Fundamental Power", jh.total_fundamental_power_sensor);
+  LOG_SENSOR("  ", "Total Harmonic Power", jh.total_harmonic_power_sensor);
+  LOG_SENSOR("  ", "Total Forward Active Energy", jh.total_forward_active_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Active Energy", jh.total_reverse_active_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Reactive Energy", jh.total_forward_reactive_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Reactive Energy", jh.total_reverse_reactive_energy_sensor);
+  LOG_SENSOR("  ", "Total Apparent Energy", jh.total_apparent_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Fundamental Energy", jh.total_forward_fundamental_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Fundamental Energy", jh.total_reverse_fundamental_energy_sensor);
+  LOG_SENSOR("  ", "Total Forward Harmonic Energy", jh.total_forward_harmonic_energy_sensor);
+  LOG_SENSOR("  ", "Total Reverse Harmonic Energy", jh.total_reverse_harmonic_energy_sensor);
+  LOG_PIN("  IRQ0 Pin: ", this->jh_irq0_pin_);
+  LOG_PIN("  WarnOut Pin: ", this->jh_warnout_pin_);
+  if (!std::isnan(this->jh_threshold_phase_loss_v_))
+    ESP_LOGCONFIG(TAG, "  Phase Loss Threshold: %.1f V", this->jh_threshold_phase_loss_v_);
+  if (!std::isnan(this->jh_threshold_neutral_current_a_))
+    ESP_LOGCONFIG(TAG, "  Neutral Current Warning: %.3f A", this->jh_threshold_neutral_current_a_);
+#ifdef USE_BINARY_SENSOR
+  ESP_LOGCONFIG(TAG, "  Status Flags: %u", this->jh_flag_count_);
+#endif
+}
+
 // Upstream's write_thresholds_() calls this with the configuration unlocked, whenever it writes the
 // gains: at setup and after every calibration, so PhaseLossTh follows the gain as SagTh does.
 void ATM90E32Component::write_jethome_thresholds_(uint16_t min_voltage_gain) {

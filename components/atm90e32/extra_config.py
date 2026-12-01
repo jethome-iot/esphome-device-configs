@@ -3,13 +3,17 @@
 sensor.py extends upstream's schemas with these and calls the codegen below (#382).
 """
 
+import logging
 import math
 
 import esphome.codegen as cg
 from esphome import pins
 import esphome.config_validation as cv
-from esphome.const import CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C
+from esphome.const import CONF_ID, CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C
+from esphome.core import CORE
 from esphome.types import ConfigType
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_IRQ0_PIN = "irq0_pin"
 CONF_WARNOUT_PIN = "warnout_pin"
@@ -63,7 +67,27 @@ def validate_thresholds(config: ConfigType) -> ConfigType:
     return config
 
 
+def _has_status_flags(meter_id: str) -> bool:
+    for entry in CORE.config.get("binary_sensor", []) or []:
+        if entry.get("platform") != "atm90e32":
+            continue
+        ref = entry.get("atm90e32_id")
+        if ref is not None and str(ref) == meter_id:
+            return True
+    return False
+
+
 async def to_code(var: cg.MockObj, config: ConfigType, thresholds: ConfigType) -> None:
+    # The pins only make the status flags immediate; without the binary_sensor platform they do
+    # nothing, which a config should not have to discover on the meter.
+    pins = [key for key in (CONF_IRQ0_PIN, CONF_WARNOUT_PIN) if key in config]
+    if pins and not _has_status_flags(str(config[CONF_ID])):
+        _LOGGER.warning(
+            "atm90e32 %s: %s set, but no atm90e32 binary_sensor reads this meter's status flags; "
+            "the pins do nothing without one.",
+            config[CONF_ID],
+            " and ".join(pins),
+        )
     if CONF_IRQ0_PIN in config:
         cg.add(var.set_irq0_pin(await cg.gpio_pin_expression(config[CONF_IRQ0_PIN])))
     if CONF_WARNOUT_PIN in config:

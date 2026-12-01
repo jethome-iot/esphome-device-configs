@@ -5,6 +5,7 @@
 
 #include "common.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/sensor/sensor.h"
 
 namespace esphome::atm90e32::testing {
 namespace {
@@ -215,6 +216,22 @@ TEST(Status, WithoutIrq0NoInterruptIsEnabled) {
 
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_EMMINTEN0), 0);
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IRQ0MERGECFG), 0);
+}
+
+TEST(Status, DumpConfigLogsWhatTheCopyAdds) {
+  Access access;
+  FakePin irq0, warnout;
+  sensor::Sensor neutral, angle;
+  binary_sensor::BinarySensor loss;
+  access.component.set_irq0_pin(&irq0);
+  access.component.set_warnout_pin(&warnout);
+  access.component.set_neutral_current_sensor(&neutral);
+  access.component.set_voltage_phase_angle_sensor(1, &angle);
+  access.component.add_status_flag(&loss, EMMSTATE1, 1 << 10);
+  access.component.set_threshold_phase_loss_v(100.0f);
+  access.component.set_threshold_neutral_current_a(12.5f);
+
+  access.component.dump_config();  // runs under the sanitizers: every new pointer may be null
 }
 
 TEST(Thresholds, PhaseLossIsScaledAsTheSagThresholdIs) {
