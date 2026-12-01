@@ -413,6 +413,8 @@ class ATM90E32Component final : public PollingComponent,
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();
   float accumulate_energy_(uint16_t a_register, uint32_t &total);
+  bool has_jethome_energy_() const;
+  void drain_jethome_energy_();
 
   OffsetCalibration offset_phase_[3];
   OffsetCalibration config_offset_phase_[3];

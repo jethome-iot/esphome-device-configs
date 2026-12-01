@@ -5,6 +5,8 @@
 
 #include "common.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::atm90e32::testing {
 namespace {
@@ -103,6 +105,53 @@ TEST(ChipQuantities, TotalFundamentalAndHarmonicEnergiesReadTheTotalRegisters) {
   EXPECT_FLOAT_EQ(rf.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(fh.get_state(), 0.1f);
   EXPECT_FLOAT_EQ(rh.get_state(), 0.2f);
+}
+
+TEST(ChipQuantities, DrainingBetweenUpdatesKeepsEnergyTheRegisterCouldNotHold) {
+  Access access;
+  sensor::Sensor total;
+  access.component.set_total_forward_active_energy_sensor(&total);
+
+  // Two seconds' worth each at about 69 kW: together more than the 16-bit register holds.
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
+  access.drain_energy();
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
+  access.drain_energy();
+  access.update_chip();
+
+  EXPECT_FLOAT_EQ(total.get_state(), 120000.0f * 10.0f / 3200.0f);
+}
+
+TEST(ChipQuantities, SetupStartsTheOneSecondDrainOnlyForConfiguredEnergies) {
+  // The scheduler keeps the interval, and with it a pointer to the component, after the case ends;
+  // so the component and its sensor live as long as the process.
+  static auto &access = *new Access;
+  static auto &reactive_b = *new sensor::Sensor;
+  access.component.set_forward_reactive_energy_sensor(1, &reactive_b);
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.configure_chip();
+  access.chip.set(ATM90E32_REGISTER_RPENERGYA + 1, 500);
+  access.chip.set(ATM90E32_REGISTER_RPENERGYA, 700);  // phase A has no sensor: left alone
+
+  delay(1001);
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_RPENERGYA + 1), 0);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_RPENERGYA), 700);
+}
+
+TEST(ChipQuantities, NoDrainWhileTheChipIsSilent) {
+  Access access;
+  sensor::Sensor total;
+  access.component.set_total_apparent_energy_sensor(&total);
+  access.chip.set(ATM90E32_REGISTER_METEREN, 0);
+  access.component.update();
+  access.chip.set(ATM90E32_REGISTER_SAENERGYT, 400);
+
+  access.drain_energy();
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_SAENERGYT), 400);
 }
 
 TEST(ChipQuantities, NothingIsReadForSensorsThatAreNotConfigured) {

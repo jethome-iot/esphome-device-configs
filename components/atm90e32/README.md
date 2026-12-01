@@ -61,7 +61,9 @@ hunk.
   | `forward_fundamental_energy`, `reverse_fundamental_energy` | APenergyXF A1H-A3H, ANenergyXF A5H-A7H | Wh |
   | `forward_harmonic_energy`, `reverse_harmonic_energy` | APenergyXH A9H-ABH, ANenergyXH ADH-AFH | Wh |
 
-  Energies count from boot, as upstream's active energy does. The code is in
+  Energies count from boot, as upstream's active energy does. Their 16-bit registers hold only
+  204.8 Wh, so a timer drains every configured one into its total each second, whatever the update
+  interval. Upstream's own per-phase active energies are still read only at the update. The code is in
   `atm90e32_jethome.cpp` and `extra_sensors.py`.
 - Whole-meter sensors, each optional at the platform's top level and read only when configured:
 
