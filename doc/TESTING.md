@@ -51,6 +51,8 @@ tests/
     i2c_eeprom/
     jethome_board_info/
     jethome_manifest/
+    jethome_partitions/       # test_schema.py alone: the component hands ESP-IDF a CSV and an
+                              # offset; the suite holds the CSV to jetcontrol-cpp's hash
     jethome_update/           # test_schema.py alone: the entity needs ota.http_request, which
                               # upstream refuses on the host platform
     littlefs_storage/         # test_schema.py alone: the C++ is ESP-IDF only

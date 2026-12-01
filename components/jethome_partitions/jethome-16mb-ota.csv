@@ -1,0 +1,56 @@
+# JetHome 16MB flash layout — dual-OTA, one table for every ESP32 device (#309).
+#
+# Shared by all devices/esp32/* via CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../partitions/…",
+# which ESP-IDF resolves relative to each project dir. One table, not one-per-device, because the
+# layout is a fleet-wide contract: a device flashed under one map cannot be repartitioned in the
+# field, so every unit ships with room for what M2/M3 add even though today's firmware fills only
+# part of it.
+#
+# EVERY VALUE BELOW IS PERMANENT. A flashed unit can never be repartitioned — the partition-table
+# OTA ESP-IDF v5.5 added stages through a `partition_table`/`ota` row this table does not carry —
+# so offsets, sizes, subtypes and flags alike are one-time, fleet-wide decisions. The reasoning
+# for each lives in README.md beside this file and is deliberately NOT
+# repeated here — two copies of an argument drift. What follows is only what a reader of the table
+# itself cannot do without.
+#
+#   * The table sits at 0xE000, not the 0x8000 default — also set as CONFIG_PARTITION_TABLE_OFFSET
+#     in every device's sdkconfig.defaults, because the bootloader and the app must be compiled
+#     with the same value. At 0x8000 the bootloader may be at most 0x7000 bytes, and enabling flash
+#     encryption and Secure Boot (#128) grows it past that; 0xE000 is the highest offset ESP32
+#     accepts and leaves the bootloader its whole Secure Boot V2 budget.
+#   * nvs_key, esp_secure_cert and fctry all exist so that a later option stays OPEN. None is used
+#     by today's firmware and each is impossible to add once a unit is flashed. README.md § The
+#     layout (16 MB) carries an Owner column naming who reads or writes every row.
+#   * esp_secure_cert keeps its upstream name because esp_secure_cert_mgr hardcodes it
+#     (ESP_SECURE_CERT_PARTITION_NAME, passed straight to esp_partition_find); it is not renameable.
+#   * `encrypted` is a per-row bit and concerns CONTENT confidentiality alone. The firmware is
+#     protected by flash encryption plus Secure Boot, which encrypt every app partition, the
+#     bootloader, this table, otadata and any nvs_keys partition regardless of any flag written
+#     here (esp_partition/partition.c is_partition_encrypted(); flash_encrypt.c encrypt_partition()).
+#   * nvs is the SDK's and jc_nvs the framework's own store (#1467): the SDK erases nvs when it will
+#     not mount it, and nothing ever erases jc_nvs but a factory reset. jc_nvs is the LAST row, at the
+#     end of the flash, sized to hold its worst case twice (#1912) — README.md § The jc_nvs row.
+#   * 0x3B000–0x40000 is EMPTY: the 20 KB below ota_0 that jc_nvs held until it outgrew it. A data
+#     row fits there again (4 KB alignment); an app row does not (64 KB).
+#   * esp_secure_cert and fctry hold what production writes for ONE unit — its identity, its
+#     certificates — which no flashing of an image writes back. They never move.
+#   * coredump comes out of the tail reserve: 64 KB, ESP-IDF's own size, never fitted the gap.
+#     README.md § The coredump row says what writes and reads it.
+#   * jc_store holds the configuration as a record store (#1541) where fsdata's volume was, and
+#     jc_hist takes the tail for the history, up to jc_nvs. Their subtypes are the record store's own
+#     (0x4A) and the history's (0x4B), so one is never mounted as the other; README.md § The
+#     record store rows (#1541) says why each is what it is.
+#
+# Name,           Type, SubType,  Offset,    Size,      Flags
+nvs_key,          data, nvs_keys, 0xF000,    0x1000,    encrypted
+nvs,              data, nvs,      0x10000,   0x20000,
+otadata,          data, ota,      0x30000,   0x2000,
+phy_init,         data, phy,      0x32000,   0x1000,
+esp_secure_cert,  0x3F, ,         0x33000,   0x2000,    encrypted
+fctry,            data, nvs,      0x35000,   0x6000,
+ota_0,            app,  ota_0,    0x40000,   0x500000,
+ota_1,            app,  ota_1,    0x540000,  0x500000,
+jc_store,         data, 0x4a,     0xA40000,  0x400000,  encrypted
+coredump,         data, coredump, 0xE40000,  0x10000,
+jc_hist,          data, 0x4b,     0xE50000,  0x1A7000,  encrypted
+jc_nvs,           data, nvs,      0xFF7000,  0x9000,
