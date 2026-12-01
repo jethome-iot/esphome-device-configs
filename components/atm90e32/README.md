@@ -42,3 +42,5 @@ hunk.
 
 - `ATM90E32_REGISTER_IRMSN` is DCH, as the datasheet's register list has it (Atmel-46003,
   p. 38). Upstream's D8H is not a register. Upstream never reads it.
+- `current_phases: 2` clears EnPB in MMode0, so phase B, which has no current transformer, stays
+  out of the all-phase sums. Upstream ORs in a zero, which leaves the bit set.

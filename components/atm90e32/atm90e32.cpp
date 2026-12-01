@@ -138,7 +138,8 @@ void ATM90E32Component::configure_chip_() {
 
   if (current_phases_ == 2) {
     mmode0 |= 1 << 8;  // sets 8th bit to 1, 3P3W
-    mmode0 |= 0 << 1;  // sets 1st bit to 0, phase b is not counted into the all-phase sum energy/power (P/Q/S)
+    // JetHome: clear EnPB; OR-ing in a zero left phase B in the all-phase sums (MMode0, p. 56).
+    mmode0 &= ~(1 << 1);  // phase b is not counted into the all-phase sum energy/power (P/Q/S)
   }
 
   this->write16_(ATM90E32_REGISTER_SOFTRESET, 0x789A, false);  // Perform soft reset
