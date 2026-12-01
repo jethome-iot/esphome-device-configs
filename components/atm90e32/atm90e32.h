@@ -110,6 +110,28 @@ class ATM90E32Component final : public PollingComponent,
   void set_apparent_energy_sensor(int phase, sensor::Sensor *obj) {
     this->jh_phase_[phase].apparent_energy_sensor = obj;
   }
+  // JetHome: whole-meter quantities upstream leaves out: the calculated neutral current and the
+  // chip's all-phase sums.
+  void set_neutral_current_sensor(sensor::Sensor *obj) { this->jh_chip_.neutral_current_sensor = obj; }
+  void set_total_active_power_sensor(sensor::Sensor *obj) { this->jh_chip_.total_active_power_sensor = obj; }
+  void set_total_reactive_power_sensor(sensor::Sensor *obj) { this->jh_chip_.total_reactive_power_sensor = obj; }
+  void set_total_apparent_power_sensor(sensor::Sensor *obj) { this->jh_chip_.total_apparent_power_sensor = obj; }
+  void set_total_power_factor_sensor(sensor::Sensor *obj) { this->jh_chip_.total_power_factor_sensor = obj; }
+  void set_total_fundamental_power_sensor(sensor::Sensor *obj) { this->jh_chip_.total_fundamental_power_sensor = obj; }
+  void set_total_harmonic_power_sensor(sensor::Sensor *obj) { this->jh_chip_.total_harmonic_power_sensor = obj; }
+  void set_total_forward_active_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_forward_active_energy_sensor = obj;
+  }
+  void set_total_reverse_active_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_reverse_active_energy_sensor = obj;
+  }
+  void set_total_forward_reactive_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_forward_reactive_energy_sensor = obj;
+  }
+  void set_total_reverse_reactive_energy_sensor(sensor::Sensor *obj) {
+    this->jh_chip_.total_reverse_reactive_energy_sensor = obj;
+  }
+  void set_total_apparent_energy_sensor(sensor::Sensor *obj) { this->jh_chip_.total_apparent_energy_sensor = obj; }
   void set_volt_gain(int phase, uint16_t gain) {
     this->phase_[phase].voltage_gain_ = gain;
     this->has_config_voltage_gain_[phase] = true;
@@ -294,7 +316,27 @@ class ATM90E32Component final : public PollingComponent,
     uint32_t reverse_reactive_energy{0};
     uint32_t apparent_energy{0};
   } jh_phase_[3];
+  struct JetHomeChip {
+    sensor::Sensor *neutral_current_sensor{nullptr};
+    sensor::Sensor *total_active_power_sensor{nullptr};
+    sensor::Sensor *total_reactive_power_sensor{nullptr};
+    sensor::Sensor *total_apparent_power_sensor{nullptr};
+    sensor::Sensor *total_power_factor_sensor{nullptr};
+    sensor::Sensor *total_fundamental_power_sensor{nullptr};
+    sensor::Sensor *total_harmonic_power_sensor{nullptr};
+    sensor::Sensor *total_forward_active_energy_sensor{nullptr};
+    sensor::Sensor *total_reverse_active_energy_sensor{nullptr};
+    sensor::Sensor *total_forward_reactive_energy_sensor{nullptr};
+    sensor::Sensor *total_reverse_reactive_energy_sensor{nullptr};
+    sensor::Sensor *total_apparent_energy_sensor{nullptr};
+    uint32_t forward_active_energy{0};
+    uint32_t reverse_active_energy{0};
+    uint32_t forward_reactive_energy{0};
+    uint32_t reverse_reactive_energy{0};
+    uint32_t apparent_energy{0};
+  } jh_chip_;
   void update_jethome_phase_(uint8_t phase);
+  void update_jethome_chip_();
   float accumulate_energy_(uint16_t a_register, uint32_t &total);
 
   OffsetCalibration offset_phase_[3];

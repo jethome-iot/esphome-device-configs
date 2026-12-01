@@ -37,6 +37,30 @@ sensor:
     spi_id: meter_spi
     cs_pin: 15
     line_frequency: 50Hz
+    neutral_current:
+      name: Neutral Current
+    total_active_power:
+      name: Total Power
+    total_reactive_power:
+      name: Total Reactive Power
+    total_apparent_power:
+      name: Total Apparent Power
+    total_power_factor:
+      name: Total Power Factor
+    total_fundamental_power:
+      name: Total Fundamental Power
+    total_harmonic_power:
+      name: Total Harmonic Power
+    total_forward_active_energy:
+      name: Total Energy
+    total_reverse_active_energy:
+      name: Total Returned Energy
+    total_forward_reactive_energy:
+      name: Total Reactive Energy
+    total_reverse_reactive_energy:
+      name: Total Returned Reactive Energy
+    total_apparent_energy:
+      name: Total Apparent Energy
     phase_a:
       voltage:
         name: Voltage L1

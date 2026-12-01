@@ -9,6 +9,7 @@ from esphome import loader
 COMPONENTS = Path(__file__).resolve().parents[3] / "components"
 loader.install_meta_finder(COMPONENTS)
 
+from esphome.components.atm90e32 import extra_sensors  # noqa: E402
 from esphome.components.atm90e32 import sensor as atm90e32  # noqa: E402
 
 
@@ -87,6 +88,25 @@ class AddedPhaseSensors(unittest.TestCase):
         )
         self.assertEqual(config["apparent_energy"]["unit_of_measurement"], "VAh")
         self.assertNotIn("device_class", config["apparent_energy"])
+
+
+class AddedChipSensors(unittest.TestCase):
+    def test_each_whole_meter_sensor_is_accepted(self):
+        for key in extra_sensors.CHIP_SENSORS:
+            with self.subTest(key=key):
+                config = extra_sensors.CHIP_SCHEMA({key: {"name": key}})
+                self.assertIn(key, config)
+
+    def test_a_whole_meter_sensor_that_is_not_a_sensor_block_is_refused(self):
+        for key in extra_sensors.CHIP_SENSORS:
+            with self.subTest(key=key), self.assertRaises(cv.Invalid):
+                extra_sensors.CHIP_SCHEMA({key: 5})
+
+    def test_the_platform_schema_takes_them_beside_upstream_s_keys(self):
+        keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
+        for key in extra_sensors.CHIP_SENSORS:
+            self.assertIn(key, keys)
+        self.assertIn("frequency", keys)
 
 
 if __name__ == "__main__":

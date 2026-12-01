@@ -61,4 +61,59 @@ void ATM90E32Component::update_jethome_phase_(uint8_t phase) {
   }
 }
 
+void ATM90E32Component::update_jethome_chip_() {
+  auto &jh = this->jh_chip_;
+
+  // IrmsN (DCH): the neutral current the chip calculates from the three phases, 0.001 A.
+  PUBLISH_STATE(jh.neutral_current_sensor, this->read16_(ATM90E32_REGISTER_IRMSN) / 1000.0f);
+
+  // The all-phase sums, at the per-phase scale (Table-13). MMode0 decides which phases count:
+  // with current_phases: 2 phase B does not.
+  if (jh.total_active_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANT, ATM90E32_REGISTER_PMEANTLSB);
+    jh.total_active_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_reactive_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_QMEANT, ATM90E32_REGISTER_QMEANTLSB);
+    jh.total_reactive_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_apparent_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_SMEANT, ATM90E32_REGISTER_SAMEANTLSB);
+    jh.total_apparent_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_power_factor_sensor != nullptr) {
+    const int16_t pf = static_cast<int16_t>(this->read16_(ATM90E32_REGISTER_PFMEANT));
+    jh.total_power_factor_sensor->publish_state(pf / 1000.0f);
+  }
+  if (jh.total_fundamental_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANTF, ATM90E32_REGISTER_PMEANTFLSB);
+    jh.total_fundamental_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+  if (jh.total_harmonic_power_sensor != nullptr) {
+    const int val = this->read32_(ATM90E32_REGISTER_PMEANTH, ATM90E32_REGISTER_PMEANTHLSB);
+    jh.total_harmonic_power_sensor->publish_state(val * POWER_PER_COUNT);
+  }
+
+  if (jh.total_forward_active_energy_sensor != nullptr) {
+    jh.total_forward_active_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_APENERGYT, jh.forward_active_energy));
+  }
+  if (jh.total_reverse_active_energy_sensor != nullptr) {
+    jh.total_reverse_active_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_ANENERGYT, jh.reverse_active_energy));
+  }
+  if (jh.total_forward_reactive_energy_sensor != nullptr) {
+    jh.total_forward_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RPENERGYT, jh.forward_reactive_energy));
+  }
+  if (jh.total_reverse_reactive_energy_sensor != nullptr) {
+    jh.total_reverse_reactive_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_RNENERGYT, jh.reverse_reactive_energy));
+  }
+  if (jh.total_apparent_energy_sensor != nullptr) {
+    jh.total_apparent_energy_sensor->publish_state(
+        this->accumulate_energy_(ATM90E32_REGISTER_SAENERGYT, jh.apparent_energy));
+  }
+}
+
 }  // namespace esphome::atm90e32

@@ -1,0 +1,98 @@
+// The whole-meter quantities the copy adds: the calculated neutral current and the chip's
+// all-phase sums (Atmel-46003, Table-13 and -14).
+
+#include <gtest/gtest.h>
+
+#include "common.h"
+#include "esphome/components/sensor/sensor.h"
+
+namespace esphome::atm90e32::testing {
+namespace {
+
+void set32(FakeATM90E32 &chip, uint16_t high, uint16_t low, int32_t value) {
+  chip.set(high, static_cast<uint16_t>(static_cast<uint32_t>(value) >> 16));
+  chip.set(low, static_cast<uint16_t>(value));
+}
+
+TEST(ChipQuantities, TheNeutralCurrentIsReadAtDCHInMilliamps) {
+  Access access;
+  sensor::Sensor neutral;
+  access.component.set_neutral_current_sensor(&neutral);
+  access.chip.set(0xDC, 12345);
+  access.chip.set(0xD8, 999);
+
+  access.update_chip();
+
+  EXPECT_FLOAT_EQ(neutral.get_state(), 12.345f);
+}
+
+TEST(ChipQuantities, TheTotalsAreSigned32BitPairsAtThePhaseScale) {
+  Access access;
+  sensor::Sensor p, q, s, fundamental, harmonic;
+  access.component.set_total_active_power_sensor(&p);
+  access.component.set_total_reactive_power_sensor(&q);
+  access.component.set_total_apparent_power_sensor(&s);
+  access.component.set_total_fundamental_power_sensor(&fundamental);
+  access.component.set_total_harmonic_power_sensor(&harmonic);
+  set32(access.chip, ATM90E32_REGISTER_PMEANT, ATM90E32_REGISTER_PMEANTLSB, 9375000);    // 3000 W
+  set32(access.chip, ATM90E32_REGISTER_QMEANT, ATM90E32_REGISTER_QMEANTLSB, -1562500);   // -500 var
+  set32(access.chip, ATM90E32_REGISTER_SMEANT, ATM90E32_REGISTER_SAMEANTLSB, 9500000);   // 3040 VA
+  set32(access.chip, ATM90E32_REGISTER_PMEANTF, ATM90E32_REGISTER_PMEANTFLSB, 9000000);  // 2880 W
+  set32(access.chip, ATM90E32_REGISTER_PMEANTH, ATM90E32_REGISTER_PMEANTHLSB, 375000);   // 120 W
+
+  access.update_chip();
+
+  EXPECT_NEAR(p.get_state(), 3000.0f, 0.01f);
+  EXPECT_NEAR(q.get_state(), -500.0f, 0.01f);
+  EXPECT_NEAR(s.get_state(), 3040.0f, 0.01f);
+  EXPECT_NEAR(fundamental.get_state(), 2880.0f, 0.01f);
+  EXPECT_NEAR(harmonic.get_state(), 120.0f, 0.01f);
+}
+
+TEST(ChipQuantities, TheTotalPowerFactorIsSignedInThousandths) {
+  Access access;
+  sensor::Sensor pf;
+  access.component.set_total_power_factor_sensor(&pf);
+  access.chip.set(ATM90E32_REGISTER_PFMEANT, static_cast<uint16_t>(-987));
+
+  access.update_chip();
+
+  EXPECT_FLOAT_EQ(pf.get_state(), -0.987f);
+}
+
+TEST(ChipQuantities, TheTotalEnergiesAccumulateTheirClearOnReadRegisters) {
+  Access access;
+  sensor::Sensor fa, ra, fq, rq, s;
+  access.component.set_total_forward_active_energy_sensor(&fa);
+  access.component.set_total_reverse_active_energy_sensor(&ra);
+  access.component.set_total_forward_reactive_energy_sensor(&fq);
+  access.component.set_total_reverse_reactive_energy_sensor(&rq);
+  access.component.set_total_apparent_energy_sensor(&s);
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 3200);  // 10 Wh
+  access.chip.set(ATM90E32_REGISTER_ANENERGYT, 320);
+  access.chip.set(ATM90E32_REGISTER_RPENERGYT, 32);
+  access.chip.set(ATM90E32_REGISTER_RNENERGYT, 64);
+  access.chip.set(ATM90E32_REGISTER_SAENERGYT, 6400);
+
+  access.update_chip();
+  access.chip.set(ATM90E32_REGISTER_APENERGYT, 3200);
+  access.update_chip();
+
+  EXPECT_FLOAT_EQ(fa.get_state(), 20.0f);
+  EXPECT_FLOAT_EQ(ra.get_state(), 1.0f);
+  EXPECT_FLOAT_EQ(fq.get_state(), 0.1f);
+  EXPECT_FLOAT_EQ(rq.get_state(), 0.2f);
+  EXPECT_FLOAT_EQ(s.get_state(), 20.0f);
+}
+
+TEST(ChipQuantities, NothingIsReadForSensorsThatAreNotConfigured) {
+  Access access;
+  const size_t before = access.chip.reads();
+
+  access.update_chip();
+
+  EXPECT_EQ(access.chip.reads(), before);
+}
+
+}  // namespace
+}  // namespace esphome::atm90e32::testing

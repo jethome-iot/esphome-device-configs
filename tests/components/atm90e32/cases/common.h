@@ -20,6 +20,7 @@ class ATM90E32CalibrationTestAccess {
   void write16(uint16_t reg, uint16_t value) { this->component.write16_(reg, value); }
   void configure_chip() { this->component.configure_chip_(); }
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
+  void update_chip() { this->component.update_jethome_chip_(); }
   // The gains the component holds as written to the chip, as setup or a restore leaves them.
   void set_applied_gains(uint8_t phase, uint16_t voltage, uint16_t current) {
     this->component.gain_phase_[phase].voltage_gain = voltage;

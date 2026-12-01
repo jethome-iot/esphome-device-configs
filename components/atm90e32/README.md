@@ -61,3 +61,17 @@ hunk.
 
   Energies count from boot, as upstream's active energy does. The code is in
   `atm90e32_jethome.cpp` and `extra_sensors.py`.
+- Whole-meter sensors, each optional at the platform's top level and read only when configured:
+
+  | Key | Register | Unit |
+  | --- | --- | --- |
+  | `neutral_current` | IrmsN DCH, calculated from the phases | A |
+  | `total_active_power`, `total_reactive_power`, `total_apparent_power` | PmeanT B0H, QmeanT B4H, SmeanT B8H, with their low words | W, var, VA |
+  | `total_power_factor` | PFmeanT BCH | — |
+  | `total_fundamental_power`, `total_harmonic_power` | PmeanTF D0H, PmeanTH D4H, with their low words | W |
+  | `total_forward_active_energy`, `total_reverse_active_energy` | APenergyT 80H, ANenergyT 84H | Wh |
+  | `total_forward_reactive_energy`, `total_reverse_reactive_energy` | RPenergyT 88H, RNenergyT 8CH | varh |
+  | `total_apparent_energy` | SAenergyT 90H | VAh |
+
+  The sums are the chip's: MMode0 decides which phases count into them. The datasheet gives
+  them the per-phase scale; that is still to be confirmed on a meter.

@@ -8,15 +8,24 @@ import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
+    DEVICE_CLASS_APPARENT_POWER,
+    DEVICE_CLASS_CURRENT,
+    DEVICE_CLASS_ENERGY,
+    DEVICE_CLASS_POWER_FACTOR,
+    DEVICE_CLASS_REACTIVE_POWER,
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_REACTIVE_ENERGY,
     DEVICE_CLASS_VOLTAGE,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
+    UNIT_AMPERE,
     UNIT_DEGREES,
     UNIT_VOLT,
+    UNIT_VOLT_AMPS,
     UNIT_VOLT_AMPS_HOURS,
+    UNIT_VOLT_AMPS_REACTIVE,
     UNIT_VOLT_AMPS_REACTIVE_HOURS,
+    UNIT_WATT_HOURS,
     UNIT_WATT,
 )
 from esphome.types import ConfigType
@@ -83,3 +92,64 @@ async def phase_to_code(var: cg.MockObj, phase: int, config: ConfigType) -> None
         if sensor_config := config.get(key):
             sens = await sensor.new_sensor(sensor_config)
             cg.add(getattr(var, setter)(phase, sens))
+
+
+def _measurement(unit, device_class=None, decimals=2):
+    kwargs = {
+        "unit_of_measurement": unit,
+        "accuracy_decimals": decimals,
+        "state_class": STATE_CLASS_MEASUREMENT,
+    }
+    if device_class is not None:
+        kwargs["device_class"] = device_class
+    return sensor.sensor_schema(**kwargs)
+
+
+def _energy(unit, device_class=None):
+    kwargs = {
+        "unit_of_measurement": unit,
+        "accuracy_decimals": 2,
+        "state_class": STATE_CLASS_TOTAL_INCREASING,
+    }
+    if device_class is not None:
+        kwargs["device_class"] = device_class
+    return sensor.sensor_schema(**kwargs)
+
+
+# Whole-meter sensors, at the platform's top level beside upstream's frequency.
+CHIP_SENSORS = {
+    "neutral_current": _measurement(UNIT_AMPERE, DEVICE_CLASS_CURRENT, 3),
+    "total_active_power": _measurement(UNIT_WATT, DEVICE_CLASS_POWER),
+    "total_reactive_power": _measurement(
+        UNIT_VOLT_AMPS_REACTIVE, DEVICE_CLASS_REACTIVE_POWER
+    ),
+    "total_apparent_power": _measurement(UNIT_VOLT_AMPS, DEVICE_CLASS_APPARENT_POWER),
+    "total_power_factor": sensor.sensor_schema(
+        accuracy_decimals=3,
+        device_class=DEVICE_CLASS_POWER_FACTOR,
+        state_class=STATE_CLASS_MEASUREMENT,
+    ),
+    "total_fundamental_power": _measurement(UNIT_WATT, DEVICE_CLASS_POWER),
+    "total_harmonic_power": _measurement(UNIT_WATT, DEVICE_CLASS_POWER),
+    "total_forward_active_energy": _energy(UNIT_WATT_HOURS, DEVICE_CLASS_ENERGY),
+    "total_reverse_active_energy": _energy(UNIT_WATT_HOURS, DEVICE_CLASS_ENERGY),
+    "total_forward_reactive_energy": _energy(
+        UNIT_VOLT_AMPS_REACTIVE_HOURS, DEVICE_CLASS_REACTIVE_ENERGY
+    ),
+    "total_reverse_reactive_energy": _energy(
+        UNIT_VOLT_AMPS_REACTIVE_HOURS, DEVICE_CLASS_REACTIVE_ENERGY
+    ),
+    # No device class, as for the per-phase apparent energy.
+    "total_apparent_energy": _energy(UNIT_VOLT_AMPS_HOURS),
+}
+
+CHIP_SCHEMA = cv.Schema(
+    {cv.Optional(key): schema for key, schema in CHIP_SENSORS.items()}
+)
+
+
+async def chip_to_code(var: cg.MockObj, config: ConfigType) -> None:
+    for key in CHIP_SENSORS:
+        if sensor_config := config.get(key):
+            sens = await sensor.new_sensor(sensor_config)
+            cg.add(getattr(var, f"set_{key}_sensor")(sens))

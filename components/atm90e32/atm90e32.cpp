@@ -101,6 +101,8 @@ void ATM90E32Component::loop() {
     PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
 
     PUBLISH_STATE(this->chip_temperature_sensor_, this->get_chip_temperature_());
+
+    this->update_jethome_chip_();  // JetHome: the whole-meter quantities upstream leaves out
   }
 }
 
