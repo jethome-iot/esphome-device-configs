@@ -93,6 +93,23 @@ class ATM90E32Component final : public PollingComponent,
     this->phase_[phase].harmonic_active_power_sensor_ = obj;
   }
   void set_peak_current_sensor(int phase, sensor::Sensor *obj) { this->phase_[phase].peak_current_sensor_ = obj; }
+  // JetHome: per-phase quantities upstream leaves out; atm90e32_jethome.cpp reads and publishes them.
+  void set_voltage_phase_angle_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].voltage_phase_angle_sensor = obj;
+  }
+  void set_peak_voltage_sensor(int phase, sensor::Sensor *obj) { this->jh_phase_[phase].peak_voltage_sensor = obj; }
+  void set_fundamental_power_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].fundamental_power_sensor = obj;
+  }
+  void set_forward_reactive_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].forward_reactive_energy_sensor = obj;
+  }
+  void set_reverse_reactive_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].reverse_reactive_energy_sensor = obj;
+  }
+  void set_apparent_energy_sensor(int phase, sensor::Sensor *obj) {
+    this->jh_phase_[phase].apparent_energy_sensor = obj;
+  }
   void set_volt_gain(int phase, uint16_t gain) {
     this->phase_[phase].voltage_gain_ = gain;
     this->has_config_voltage_gain_[phase] = true;
@@ -263,6 +280,22 @@ class ATM90E32Component final : public PollingComponent,
     uint32_t cumulative_forward_active_energy_{0};
     uint32_t cumulative_reverse_active_energy_{0};
   } phase_[3];
+
+  // JetHome: the per-phase quantities upstream leaves out, and the energies counted from their
+  // clear-on-read registers.
+  struct JetHomePhase {
+    sensor::Sensor *voltage_phase_angle_sensor{nullptr};
+    sensor::Sensor *peak_voltage_sensor{nullptr};
+    sensor::Sensor *fundamental_power_sensor{nullptr};
+    sensor::Sensor *forward_reactive_energy_sensor{nullptr};
+    sensor::Sensor *reverse_reactive_energy_sensor{nullptr};
+    sensor::Sensor *apparent_energy_sensor{nullptr};
+    uint32_t forward_reactive_energy{0};
+    uint32_t reverse_reactive_energy{0};
+    uint32_t apparent_energy{0};
+  } jh_phase_[3];
+  void update_jethome_phase_(uint8_t phase);
+  float accumulate_energy_(uint16_t a_register, uint32_t &total);
 
   OffsetCalibration offset_phase_[3];
   OffsetCalibration config_offset_phase_[3];

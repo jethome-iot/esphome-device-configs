@@ -51,5 +51,43 @@ class ThresholdsSchema(unittest.TestCase):
             atm90e32.THRESHOLDS_SCHEMA({"current_peak": 70})
 
 
+class AddedPhaseSensors(unittest.TestCase):
+    KEYS = (
+        "voltage_phase_angle",
+        "peak_voltage",
+        "fundamental_power",
+        "forward_reactive_energy",
+        "reverse_reactive_energy",
+        "apparent_energy",
+    )
+
+    def test_each_added_sensor_is_accepted_on_a_phase(self):
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                config = atm90e32.ATM90E32_PHASE_SCHEMA({key: {"name": key}})
+                self.assertIn(key, config)
+
+    def test_an_added_sensor_that_is_not_a_sensor_block_is_refused(self):
+        for key in self.KEYS:
+            with self.subTest(key=key), self.assertRaises(cv.Invalid):
+                atm90e32.ATM90E32_PHASE_SCHEMA({key: 5})
+
+    def test_the_energies_count_up_and_carry_their_units(self):
+        config = atm90e32.ATM90E32_PHASE_SCHEMA(
+            {
+                "forward_reactive_energy": {"name": "q"},
+                "apparent_energy": {"name": "s"},
+            }
+        )
+        self.assertEqual(
+            config["forward_reactive_energy"]["unit_of_measurement"], "varh"
+        )
+        self.assertEqual(
+            config["forward_reactive_energy"]["state_class"], "total_increasing"
+        )
+        self.assertEqual(config["apparent_energy"]["unit_of_measurement"], "VAh")
+        self.assertNotIn("device_class", config["apparent_energy"])
+
+
 if __name__ == "__main__":
     unittest.main()
