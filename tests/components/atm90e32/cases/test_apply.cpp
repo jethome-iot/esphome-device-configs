@@ -90,6 +90,38 @@ TEST(Apply, AGainThatDoesNotTakeFailsTheApply) {
   EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
 }
 
+TEST(Apply, APgaUpdateReachesEveryPhaseOnTheSameInput) {
+  Access access;
+  access.component.set_current_input(1, 0);  // phase B reads I0, as phase A does
+  access.component.set_pga_code(0, 1);
+  access.component.set_pga_code(1, 1);
+  configure(access);
+  Update update;
+  update.pga = 0;
+
+  EXPECT_TRUE(access.component.apply_phase_calibration(0, update));
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_MMODE1) & 0x3, 0);
+  // A later write for phase B does not bring its old PGA back.
+  Update other;
+  other.energy_gain = 1;
+  EXPECT_TRUE(access.component.apply_phase_calibration(1, other));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_MMODE1) & 0x3, 0);
+}
+
+TEST(Apply, AGainThatDoesNotTakeLeavesThePeakScaledByTheChipsGain) {
+  Access access;
+  configure(access);
+  access.chip.stick(ATM90E32_REGISTER_IGAINA);
+  access.chip.set(ATM90E32_REGISTER_IPEAKA, 1000);
+  Update update;
+  update.current_gain = 20000;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(0, update));
+
+  EXPECT_NEAR(access.peak_current(0), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
+}
+
 TEST(Apply, AnUnknownPgaCodeIsRefusedBeforeAnyWrite) {
   Access access;
   configure(access);
