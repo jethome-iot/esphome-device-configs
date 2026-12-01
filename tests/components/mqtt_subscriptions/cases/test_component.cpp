@@ -149,18 +149,38 @@ TEST_F(ComponentTest, AClearedTopicIsUnknown) {
     EXPECT_EQ(s.error(i), "");
 }
 
-TEST_F(ComponentTest, ALargeMessageIsNotReadButShown) {
+// The client drops a message over max_payload_size before any slot hears of it: the value, the
+// error, the last message and its age stay as they were, and only the log says why.
+TEST_F(ComponentTest, AMessageOverTheClientsCapReachesNoSlot) {
   this->plant({slot_of("N", "n"), slot_of("T", "t", SlotKind::TEXT_SENSOR)});
   TestSubscriptions &s = this->boot();
   this->online();
+  this->deliver("n", "warm");
   this->deliver("t", "kept");
-  const std::string large = "{\"pad\":\"" + std::string(3000, 'x') + "\"}";
+  ASSERT_EQ(s.error(0), "not a number");
+  s.now += 5000;
+  const std::string large = "{\"pad\":\"" + std::string(PAYLOAD_MAX, 'x') + "\"}";
   this->deliver("n", large);
   this->deliver("t", large);
+  EXPECT_EQ(this->client->dropped_for_test, 2);
   EXPECT_TRUE(std::isnan(s.sensor(0)->state));
-  EXPECT_EQ(s.error(0), "message over 2 KiB");
+  EXPECT_EQ(s.error(0), "not a number");
+  EXPECT_EQ(s.raw(0), "warm");
   EXPECT_EQ(s.text(1)->state, "kept");
-  EXPECT_EQ(s.raw(0), large.substr(0, RAW_MAX));
+  EXPECT_EQ(s.raw(1), "kept");
+  EXPECT_EQ(this->get()["slots"][0]["status"]["age_s"], 5);
+}
+
+// A message of exactly the cap is read whole.
+TEST_F(ComponentTest, AMessageAtTheCapIsRead) {
+  this->plant({slot_of("N", "n")});
+  TestSubscriptions &s = this->boot();
+  this->online();
+  const std::string at_cap = std::string(PAYLOAD_MAX - 4, ' ') + "21.5";
+  this->deliver("n", at_cap);
+  EXPECT_EQ(this->client->dropped_for_test, 0);
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 21.5f);
+  EXPECT_EQ(s.error(0), "");
 }
 
 // A retained value is a level: plain callbacks (automation edges) skip it, full-state ones
