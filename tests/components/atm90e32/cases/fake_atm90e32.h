@@ -55,6 +55,8 @@ class FakeATM90E32 : public spi::HostSPITarget {
     return n;
   }
   size_t reads() const { return this->reads_; }
+  // A register whose writes do not take, as a bad bus or a chip ignoring them would show.
+  void stick(uint16_t address) { this->stuck_[address & 0x3FF] = true; }
 
   void select(bool selected) override { this->index_ = 0; }
 
@@ -116,6 +118,8 @@ class FakeATM90E32 : public spi::HostSPITarget {
       return;
     }
     this->writes_.push_back({address, value, true});
+    if (this->stuck_[address])
+      return;
     if (address == EMMINTSTATE0 || address == EMMINTSTATE1) {
       this->registers_[address] &= static_cast<uint16_t>(~value);
     } else if (address <= 0x6F || address == 0x75 || address == 0x76 || address == 0x7A || address == CFGREGACCEN) {
@@ -125,6 +129,7 @@ class FakeATM90E32 : public spi::HostSPITarget {
   }
 
   std::array<uint16_t, 1024> registers_{};
+  std::array<bool, 1024> stuck_{};
   std::vector<Write> writes_;
   size_t reads_{0};
   uint8_t index_{0};
