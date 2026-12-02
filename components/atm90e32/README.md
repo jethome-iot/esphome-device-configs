@@ -141,9 +141,9 @@ hunk.
   wants them kept stores them and writes them again after boot):
   - `ATM90E32Component::apply_phase_calibration(phase, update)` takes any of the voltage and
     current gains, the PGA code (0-2), the phase compensation in degrees, the energy gain and
-    the fundamental power offset and gain. It writes them at once under one unlock, rewrites
-    the thresholds the gains scale, locks the configuration again (which relatches the CRC,
-    p. 39) and reads everything back. It returns false when a register does not hold what was
+    the fundamental power offset and gain. It writes them at once with the thresholds the gains
+    scale, locks the configuration again (which relatches the CRC, p. 39) and reads everything
+    back. It returns false when a register does not hold what was
     written. It refuses, writing nothing, an out-of-range phase, PGA code or phase
     compensation (past 255 cycles at the line frequency), a PGA for a phase whose current input
     is not I0-I2, and gains while `enable_gain_calibration` is on: upstream's gain calibration
@@ -205,7 +205,7 @@ hunk.
   phase with a transformer the current gain becomes its reference, and the gain and PGA its turns
   call for are derived from it, then and at every later change; on one without, the gain and PGA
   go in as given. The cycles become the board's phase, under the transformer's shift. A field left
-  out keeps the YAML's value. Everything goes under one unlock and is read back; false with its
+  out keeps the YAML's value. Everything is written at once and read back; false with its
   `written` argument set means the chip holds part or all of it but a register misreads. It
   refuses, writing nothing, a chip that failed setup, gains or offsets that
   `enable_gain_calibration` or `enable_offset_calibration` own, a phase on another input than the
