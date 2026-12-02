@@ -61,6 +61,9 @@ tests/
                               # upstream refuses on the host platform
     littlefs_storage/         # test_schema.py alone: the C++ is ESP-IDF only
     loop_job/
+    meter_calibration/        # meter.cal from a fake EEPROM through jethome_board_info to the
+                              # harness's fake ATM90E32AS, booted in the firmware's priority order;
+                              # vectors/ holds jeefs's test vectors, as copied
     meter_settings/           # the settings over the harness's fake ATM90E32AS, booted in the
                               # firmware's priority order, and web_device_dashboard's meter routes
     modbus_map/               # test_schema.py alone: the class only holds what the build derived,

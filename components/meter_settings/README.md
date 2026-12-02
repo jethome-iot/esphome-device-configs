@@ -3,7 +3,8 @@
 The current transformers of an [`atm90e32`](../atm90e32/README.md) meter as the user sets them:
 each phase's turns, phase shift and PGA, set from Home Assistant or the dashboard, written to the
 chip at once and kept across reboots. The YAML's `current_transformer:` blocks are the values a
-phase starts from and goes back to.
+phase starts from and goes back to. On a meter with [`meter_calibration`](../meter_calibration/README.md),
+the transformers' gains derive from the board's factory calibration, which is written first.
 
 ```yaml
 external_components:
@@ -45,7 +46,8 @@ A phase listed here without a `current_transformer:` is refused at build time. T
 
 - `turns`: 0.01 to 100000, in hundredths: a calibration measures fractions of a turn.
 - `phase_shift`: degrees, within what the chip can shift at the line frequency (±2.241° at 50 Hz,
-  ±2.689° at 60 Hz), in thousandths. The phase's own `phase_compensation` adds to it.
+  ±2.689° at 60 Hz), in thousandths. The phase's own `phase_compensation` adds to it, or the
+  board's phase from its factory calibration, which the chip then holds to the same limit.
 - `pga`: `auto`, `1x`, `2x` or `4x`. `auto` takes the highest PGA the transformer's
   `pga_design_current` fits.
 
