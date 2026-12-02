@@ -24,7 +24,7 @@ void StorageEraseSwitch::on_ota_state(ota::OTAState state) {
   if (state != ota::OTA_COMPLETED || !this->state || this->armed_ || !this->eraser_)
     return;
   this->armed_ = true;
-  // Nothing new opens a file from here on; what is already open flushes in on_shutdown().
+  // The file API takes no new request from here on; the shutdown flushes come before the erase.
   if (this->releaser_)
     this->releaser_();
   ESP_LOGW(TAG, "'%s' released; erasing it at the reboot into the new firmware", this->target_.c_str());

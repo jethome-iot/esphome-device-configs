@@ -36,9 +36,10 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   // Call after global_preferences->reset(): it erases NVS.
   bool request_format() override;
 
-  // Stops serving the volume for the rest of the run and refuses every later wipe: every file
-  // user asks is_mounted() before it starts. The VFS stays registered, since unregistering frees
-  // what an operation already running on another task (the file API's) still holds.
+  // Stops serving the volume for the rest of the run and refuses every later wipe: the file API
+  // asks is_mounted() before each request. The VFS stays registered, since unregistering frees what
+  // an operation already running on the web server's task still holds; writers that flush at
+  // shutdown still reach it, before the erase.
   void release();
   // Releases the volume, then erases the whole partition for the firmware that boots next. Main
   // loop only, as the last thing before a reboot, so nothing writes the region afterwards.
