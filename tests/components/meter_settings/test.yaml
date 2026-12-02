@@ -1,0 +1,76 @@
+# Google Test binary for components/meter_settings, built through esphome compile by
+# tests/run.py. Nothing declared here is set up: the cases build the meter over the harness's fake
+# ATM90E32AS, the keeper over a directory, and the settings, and boot them in the firmware's
+# priority order.
+esphome:
+  name: meter-settings-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/fake_atm90e32.h, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+      - -DUSE_LOG_LISTENERS
+      - -DESPHOME_LOG_MAX_LISTENERS=1
+
+host:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../../components
+    components: [atm90e32, filesystem_storage_abstract, config_base, config_json, meter_settings]
+  - source: ../../harness/components
+    components: [spi, dir_storage]
+
+spi:
+  - id: meter_spi
+
+dir_storage:
+  id: test_storage
+  path: .storage
+
+config_json:
+  id: config_json_keeper
+  storage: test_storage
+
+# Phase A's transformer picks its PGA, phase B's has one set, phase C has none.
+sensor:
+  - platform: atm90e32
+    id: meter
+    spi_id: meter_spi
+    cs_pin: 15
+    line_frequency: 50Hz
+    phase_a:
+      gain_ct: 48995
+      current_transformer:
+        turns: 3000
+        burden: 4.8 ohm
+        pga_design_current: 100 A
+    phase_b:
+      gain_ct: 48995
+      current_transformer:
+        turns: 3000
+        phase_shift: 0.05
+        pga: 4X
+
+meter_settings:
+  id: settings
+  meter_id: meter
+  phase_a:
+    turns:
+      name: CT Turns L1
+    phase_shift:
+      name: CT Phase Shift L1
+    pga:
+      name: CT PGA L1
+  phase_b:
+    turns:
+      name: CT Turns L2

@@ -1,0 +1,103 @@
+# meter_settings
+
+The current transformers of an [`atm90e32`](../atm90e32/README.md) meter as the user sets them:
+each phase's turns, phase shift and PGA, set from Home Assistant or the dashboard, written to the
+chip at once and kept across reboots. The YAML's `current_transformer:` blocks are the values a
+phase starts from and goes back to.
+
+```yaml
+external_components:
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs
+      ref: master
+      path: components
+    components: [atm90e32, filesystem_storage_abstract, littlefs_storage, config_base, config_json, meter_settings]
+
+config_json:
+  id: config_json_keeper
+  storage: user_storage
+
+meter_settings:
+  id: ct_settings
+  meter_id: atm90e32_meter
+  phase_a:
+    turns:
+      name: "CT Turns L1"
+    phase_shift:
+      name: "CT Phase Shift L1"
+    pga:
+      name: "CT PGA L1"
+```
+
+## Options
+
+| Option           | Meaning |
+| ---------------- | ------- |
+| `meter_id`       | The `atm90e32` sensor platform; at least one of its phases has a `current_transformer:` |
+| `config_json_id` | The [`config_json`](../config_json/README.md) keeper whose folder holds the file; may be left out with a single `config_json:` |
+| `phase_a`, `phase_b`, `phase_c` | The phase's entities, each optional: `turns` and `phase_shift`, numbers, and `pga`, a select |
+
+The id cannot be `meter_settings`, the component's own name. Every phase of the meter with a
+`current_transformer:` can be set, from the dashboard at least, whether or not it is listed here.
+A phase listed here without a `current_transformer:` is refused at build time. The entities are
+`config` entities, shown as boxes rather than sliders unless their `mode:` says otherwise:
+
+- `turns`: 0.01 to 100000, in hundredths: a calibration measures fractions of a turn.
+- `phase_shift`: degrees, within what the chip can shift at the line frequency (±2.241° at 50 Hz,
+  ±2.689° at 60 Hz), in thousandths. The phase's own `phase_compensation` adds to it.
+- `pga`: `auto`, `1x`, `2x` or `4x`. `auto` takes the highest PGA the transformer's
+  `pga_design_current` fits.
+
+## Changes
+
+A change is written to the chip first. Only once the chip took it is it kept, shown on the entities
+and saved, a few seconds later, with any other change made meanwhile. A setting the chip cannot
+run (a gain past 16 bits, a phase shift past what the chip can delay) is refused, and the phase
+keeps what it had: an entity shows that value again, and the dashboard says why. Without the
+partition a change still applies, and the log says it lasts until the next reboot.
+
+A reset drops what the user set on the phase and writes its YAML values to the chip.
+
+Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
+
+## Storage
+
+`<config_dir>/meter.json` in the keeper's folder, one record per phase with only the fields the
+user set; a field left out takes the YAML value:
+
+```json
+{"version": 1, "records": [{"phase": "A", "turns": 2998.5, "phase_shift": 0.12, "pga": "auto"}]}
+```
+
+`turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`,
+`1x`, `2x` and `4x`. A record that breaks a rule, names a phase without a transformer or holds a
+setting the chip refuses is skipped and the rest load; of two records for one phase the later
+wins. A file that is missing or does not load leaves every phase at its YAML values. While the
+meter failed its own setup, nothing from the file is applied, and nothing in it is lost.
+
+The file is read at boot. It lives on the user partition: an OTA update keeps it, a factory reset
+wipes it, and a backup of the partition carries it.
+
+## From lambdas
+
+Phases are 0-2 (A-C). Everything runs on the loop task.
+
+- `has_phase(phase)`: the meter has a current transformer there
+- `setting(phase)`, `defaults(phase)`: `turns`, `phase_shift` and `pga` in force and from the
+  YAML; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
+- `stored(phase)`: the phase has a record in the file
+- `max_phase_shift()`: the most the chip can shift a phase at the line frequency, in degrees
+- `can_save()`: a change made now survives a reboot
+- `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them; false,
+  with nothing changed, for a phase without a transformer, a field out of range or a setting the
+  chip refuses
+- `reset(phase, &error)`: drop the phase's record and write its YAML values
+
+## Tests
+
+`tests/components/meter_settings/` boots the meter over the harness's fake ATM90E32AS, the keeper
+over a directory that stands in for the partition, and the settings with their entities, in the
+firmware's priority order: the file applied to the chip, the records it skips, changes from the API
+and the entities, refused ones, a write the chip does not read back, the reset, and storage that is
+not there. The real LittleFS is out of reach on the host.
