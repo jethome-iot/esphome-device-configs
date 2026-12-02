@@ -74,16 +74,20 @@ user set; a field left out takes the YAML value:
 ```
 
 `turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`,
-`1x`, `2x` and `4x`. A record that breaks a rule, names a phase without a transformer or holds a
-setting the chip refuses is skipped and the rest load; of two records for one phase the later
-wins. Without the file every phase runs its YAML values. A file that is there but does not load
-leaves every phase at its YAML values too, and is not written over: changes and resets are refused
-until it is fixed and the device rebooted. While the meter failed its own setup, nothing from the
-file is applied, and nothing in it is lost.
+`1x`, `2x` and `4x`. A record that breaks a rule is skipped and the rest load; of two records for
+one phase the later wins. A record for a phase without a transformer, one the chip refuses at boot,
+and every record while the meter failed its own setup are kept but not applied: the phase runs its
+YAML values, the dashboard shows the record stored and not applied, and every later write of the
+file keeps it, so a chip that refused once can take it at the next boot. A change or a reset on the
+phase settles it.
+
+Without the file every phase runs its YAML values. A file that is there but does not load leaves
+every phase at its YAML values too, and is not written over: changes and resets are refused until
+it is fixed and the device rebooted.
 
 The file is read at boot. It is the component's own: the keeper only lends its folder, so the entity
-settings neither list it nor clear it. It lives on the user partition: an OTA update keeps it, a factory reset
-wipes it, and a backup of the partition carries it.
+settings neither list it nor clear it. It lives on the user partition: an OTA update keeps it, a
+factory reset wipes it, and a backup of the partition carries it.
 
 ## From lambdas
 
@@ -92,7 +96,8 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
 - `has_phase(phase)`: the meter has a current transformer there
 - `setting(phase)`, `defaults(phase)`: `turns`, `phase_shift` and `pga` in force and from the
   YAML; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
-- `stored(phase)`: the phase has a record in the file
+- `stored(phase)`: the phase has a record in the file; `applied(phase)`: the chip runs it, or there is
+  none
 - `max_phase_shift()`: the most the chip can shift a phase at the line frequency, in degrees
 - `can_save()`: the keeper's folder can be written; `file_loaded()`: the file loaded at boot or
   there was none

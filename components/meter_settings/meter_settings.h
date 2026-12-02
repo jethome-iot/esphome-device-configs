@@ -79,6 +79,9 @@ class MeterSettings : public Component {
   Setting active(uint8_t phase) const;
   /// The phase has a record in meter.json.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
+  /// The chip runs the phase's record, or it has none. False while a record waits in meter.json:
+  /// one the chip refused at boot, or one kept while the meter failed.
+  bool applied(uint8_t phase) const { return phase < PHASES && this->applied_[phase]; }
   /// The most PhiX can shift a phase, in degrees at the line frequency: 255 cycles of 2.048 MHz.
   float max_phase_shift() const { return 255.0f * 360.0f * this->line_frequency_ / 2.048e6f; }
   /// The keeper's folder can be written.
@@ -126,6 +129,7 @@ class MeterSettings : public Component {
   config_json::ConfigJsonKeeper *keeper_{nullptr};
   MeterFile file_;
   bool file_loaded_{true};
+  std::array<bool, PHASES> applied_{true, true, true};
   int line_frequency_{50};
   std::array<bool, PHASES> has_{};
   std::array<Setting, PHASES> defaults_{};

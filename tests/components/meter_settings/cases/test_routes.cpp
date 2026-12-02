@@ -93,12 +93,25 @@ TEST_F(Routes, GetListsEveryPhaseWithATransformer) {
   EXPECT_FLOAT_EQ(b["phase_shift"].as<float>(), 0.05f);
   EXPECT_EQ(b["pga"].as<std::string>(), "4x");
   EXPECT_TRUE(b["stored"].as<bool>());
+  EXPECT_TRUE(b["applied"].as<bool>());
+  EXPECT_TRUE(a["applied"].as<bool>());
   EXPECT_EQ(b["defaults"]["turns"].as<float>(), 3000);
   EXPECT_FLOAT_EQ(b["defaults"]["phase_shift"].as<float>(), 0.05f);
   EXPECT_EQ(b["defaults"]["pga"].as<std::string>(), "4x");
   EXPECT_EQ(reply.json["limits"]["turns_max"].as<int>(), 100000);
   EXPECT_NEAR(reply.json["limits"]["phase_shift_max"].as<float>(), 2.2412f, 0.0001f);  // 255 cycles at 50 Hz
   EXPECT_TRUE(reply.json["can_save"].as<bool>());
+}
+
+TEST_F(Routes, ARecordTheChipRefusedAtBootIsStoredNotApplied) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":6000}]})");
+  this->rig->boot();
+
+  Reply reply = this->get();
+  JsonObject a = reply.json["phases"][0];
+  EXPECT_TRUE(a["stored"].as<bool>());
+  EXPECT_FALSE(a["applied"].as<bool>());
+  EXPECT_EQ(a["turns"].as<float>(), 3000);  // what the chip runs
 }
 
 TEST_F(Routes, ASaveGoesToTheChipThenToTheFile) {

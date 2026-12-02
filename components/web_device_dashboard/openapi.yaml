@@ -3738,7 +3738,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/MeterTransformer"
         - type: object
-          required: [phase, defaults, stored]
+          required: [phase, defaults, stored, applied]
           properties:
             phase:
               type: string
@@ -3748,6 +3748,13 @@ components:
             stored:
               type: boolean
               description: The user set something on the phase; a reset drops it.
+            applied:
+              type: boolean
+              description: >-
+                The chip runs the stored record, or there is none. False while
+                a record waits in `meter.json`: the chip refused it at boot. The
+                values above are the ones the chip runs; a change or a reset
+                settles it.
 
     MeterSettings:
       type: object
@@ -3788,6 +3795,7 @@ components:
               phase_shift: 0
               pga: auto
             stored: true
+            applied: true
         limits:
           turns_max: 100000
           phase_shift_max: 2.241211

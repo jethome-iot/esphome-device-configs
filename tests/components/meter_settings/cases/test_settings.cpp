@@ -154,20 +154,33 @@ TEST_F(Settings, TheKeeperNeitherHoldsNorResetsMeterJson) {
   EXPECT_EQ(this->gain(0), 65327);
 }
 
-TEST_F(Settings, ARecordThePhaseCannotTakeIsDroppedAndTheYamlValuesStay) {
+TEST_F(Settings, ARecordThePhaseCannotTakeIsKeptAndTheYamlValuesRun) {
   // 6000 turns needs a gain past 16 bits at every PGA; phase C has no transformer.
   write_file(R"({"version":1,"records":[{"phase":"A","turns":6000},{"phase":"C","turns":2000}]})");
   this->rig->boot();
 
-  EXPECT_FALSE(this->rig->settings.stored(0));
-  EXPECT_FALSE(this->rig->settings.stored(2));
-  EXPECT_EQ(this->rig->settings.setting(0).turns, 3000);
+  EXPECT_TRUE(this->rig->settings.stored(0));
+  EXPECT_FALSE(this->rig->settings.applied(0));
+  EXPECT_EQ(this->rig->settings.active(0).turns, 3000);
   EXPECT_EQ(this->gain(0), 48995);
   EXPECT_EQ(this->rig->turns_a.state, 3000);
-  EXPECT_TRUE(log().has_warning("the meter refused phase A's record"));
-  EXPECT_TRUE(log().has_warning("phase C has no current transformer"));
-  // Dropped from what is in force, not from the disk: nothing was saved.
-  EXPECT_NE(read_file().find("6000"), std::string::npos);
+  EXPECT_TRUE(log().has_warning("the meter refused phase A's record; it is kept"));
+  EXPECT_TRUE(log().has_warning("phase C has no current transformer; its record is kept"));
+
+  // A change on another phase writes the file with both records still in it.
+  std::string error;
+  ASSERT_EQ(this->rig->settings.change(1, turns(1500), &error), OK) << error;
+  JsonDocument doc = parse(read_file());
+  ASSERT_EQ(doc["records"].size(), 3u);
+  EXPECT_EQ(doc["records"][0]["phase"].as<std::string>(), "A");
+  EXPECT_EQ(doc["records"][0]["turns"].as<int>(), 6000);
+  EXPECT_EQ(doc["records"][2]["phase"].as<std::string>(), "C");
+  EXPECT_TRUE(this->rig->settings.applied(1));
+
+  // A change on the phase settles it.
+  ASSERT_EQ(this->rig->settings.change(0, turns(2000), &error), OK) << error;
+  EXPECT_TRUE(this->rig->settings.applied(0));
+  EXPECT_EQ(this->gain(0), 65327);
 }
 
 TEST_F(Settings, AMeterThatFailedSetupKeepsTheRecordsUnapplied) {
