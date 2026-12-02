@@ -22,6 +22,7 @@ AUTO_LOAD = ["json"]
 CONF_METER_ID = "meter_id"
 CONF_BOARD_INFO_ID = "board_info_id"
 CONF_BOARD_MODEL = "board_model"
+CONF_REQUIRED = "required"
 # The atm90e32 keys that would give the record's registers a second owner.
 CONF_ENABLE_GAIN_CALIBRATION = "enable_gain_calibration"
 CONF_ENABLE_OFFSET_CALIBRATION = "enable_offset_calibration"
@@ -76,8 +77,18 @@ def meter_config(full_config, meter_id):
 
 
 def _final_validate(config):
+    full_config = fv.full_config.get()
+    board_id = config[CONF_BOARD_INFO_ID]
+    for board in full_config.get("jethome_board_info") or []:
+        # Left required, a blank part fails the board info with an error at every boot.
+        if str(board.get(CONF_ID)) == str(board_id) and board.get(CONF_REQUIRED, True):
+            raise cv.Invalid(
+                f"jethome_board_info '{board_id}' needs required: false: a measuring board's "
+                "EEPROM is blank until the station has calibrated it",
+                path=[CONF_BOARD_INFO_ID],
+            )
     meter_id = config[CONF_METER_ID]
-    meter = meter_config(fv.full_config.get(), meter_id)
+    meter = meter_config(full_config, meter_id)
     if meter is None:
         raise cv.Invalid(
             f"'{meter_id}' is not an atm90e32 sensor platform", path=[CONF_METER_ID]
