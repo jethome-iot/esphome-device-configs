@@ -98,6 +98,14 @@ took. jetcontrol-cpp then finds the region blank and formats its store.
 The time the erase takes on a board is not measured yet. It is the time between the end of the
 upload and the reboot.
 
+## Boards of the old dev line
+
+Boards flashed with the old firmware's 1.1.0-dev line after 2026-08-20 carry an August revision of
+jetcontrol-cpp's table: the same rows up to `0xA40000`, a LittleFS row `fsdata` where `jc_store`
+is now, and nothing after it. That table has no `jc_store`, `coredump`, `jc_hist` or `jc_nvs`.
+No update over the network can add them, so such a board reaches jetcontrol-cpp only by a USB
+flash.
+
 ## Running jetcontrol-cpp in QEMU
 
 A `devices/esp32/jxd-e1-d6-r6-config` image from jetcontrol-cpp boots in the JetHome QEMU build
