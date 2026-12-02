@@ -45,10 +45,11 @@ async def to_code(config):
     await cg.register_component(var, config)
     storage = await cg.get_variable(config[CONF_STORAGE])
     cg.add(var.set_target(storage.get_partition_label()))
+    cg.add(var.set_releaser(cg.RawExpression(f"[]() {{ {storage}->release(); }}")))
     cg.add(
         var.set_eraser(
             cg.RawExpression(
-                f"[]() -> {EraseOutcome} {{ auto r = {storage}->release_and_erase(); "
+                f"[]() -> {EraseOutcome} {{ auto r = {storage}->erase_partition(); "
                 "return {r.ok, r.bytes, r.error}; }"
             )
         )

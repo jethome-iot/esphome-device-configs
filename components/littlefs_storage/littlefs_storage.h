@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
@@ -35,9 +36,13 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   // Call after global_preferences->reset(): it erases NVS.
   bool request_format() override;
 
-  // Unmounts the volume for the rest of the run, refusing every later write and wipe, and erases
-  // the whole partition, for the firmware that boots next. Main loop only, right before a reboot.
-  EraseResult release_and_erase();
+  // Stops serving the volume for the rest of the run and refuses every later wipe: every file
+  // user asks is_mounted() before it starts. The VFS stays registered, since unregistering frees
+  // what an operation already running on another task (the file API's) still holds.
+  void release();
+  // Releases the volume, then erases the whole partition for the firmware that boots next. Main
+  // loop only, as the last thing before a reboot, so nothing writes the region afterwards.
+  EraseResult erase_partition();
   const std::string &get_partition_label() const { return this->partition_label_; }
 
   bool is_mounted() const override { return this->mounted_; }
@@ -59,8 +64,9 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   std::string partition_label_;
   std::string base_path_;
   bool format_if_mount_failed_{true};
-  bool mounted_{false};
-  // Given up by release_and_erase(): nothing mounts or wipes it again in this run.
+  // Read by the file API on the web server's task too.
+  std::atomic<bool> mounted_{false};
+  // Given up by release(): nothing mounts or wipes it again in this run.
   bool released_{false};
 };
 

@@ -172,22 +172,18 @@ bool LittleFSStorage::clear_format_request_() {
   return true;
 }
 
-EraseResult LittleFSStorage::release_and_erase() {
+void LittleFSStorage::release() {
+  this->released_ = true;
+  this->mounted_ = false;
+}
+
+EraseResult LittleFSStorage::erase_partition() {
   // The erase unit of the flash: one feed of the watchdog per block keeps a 4 MB erase, tens of
   // seconds on the loop task, from reading as a hang.
   static constexpr size_t ERASE_BLOCK = 64 * 1024;
 
   EraseResult result;
-  this->released_ = true;
-  if (this->mounted_) {
-    // Unregistered, every path below the mount fails to open: a write from here on cannot put a
-    // volume back into the region the next firmware is to find erased.
-    esp_err_t err = esp_vfs_littlefs_unregister(this->partition_label_.c_str());
-    if (err != ESP_OK)
-      ESP_LOGW(TAG, "Unmounting '%s' failed: %s", this->partition_label_.c_str(), esp_err_to_name(err));
-    this->mounted_ = false;
-  }
-
+  this->release();
   const esp_partition_t *partition =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, this->partition_label_.c_str());
   if (partition == nullptr) {

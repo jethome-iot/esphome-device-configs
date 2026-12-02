@@ -31,9 +31,15 @@ class StorageEraseSwitch : public switch_::Switch,
   // After the storage, which mounts at HARDWARE + 10.
   float get_setup_priority() const override { return setup_priority::DATA; }
 
-  // The storage's partition and the call that erases it, bound by codegen.
+  // The storage's partition, the call that stops it being used and the one that erases it, bound
+  // by codegen.
   void set_target(const std::string &target) { this->target_ = target; }
+  void set_releaser(std::function<void()> releaser) { this->releaser_ = std::move(releaser); }
   void set_eraser(std::function<EraseOutcome()> eraser) { this->eraser_ = std::move(eraser); }
+
+  // The last hook before the restart, after every on_shutdown() has flushed what it held: the
+  // erase goes here so that nothing writes the region after it.
+  void on_powerdown() override;
 
 #ifdef USE_OTA_STATE_LISTENER
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override {
@@ -41,14 +47,17 @@ class StorageEraseSwitch : public switch_::Switch,
   }
 #endif
   // Every OTA path reports here, on the loop task, after the new image is written and set to
-  // boot and before the reboot. Only OTA_COMPLETED with the switch on erases.
+  // boot and before the reboot. Only OTA_COMPLETED with the switch on arms the erase.
   void on_ota_state(ota::OTAState state);
 
  protected:
   void write_state(bool state) override { this->publish_state(state); }
 
   std::string target_;
+  std::function<void()> releaser_;
   std::function<EraseOutcome()> eraser_;
+  // Set by a completed update with the switch on; the reboot after it erases.
+  bool armed_{false};
 };
 
 }  // namespace esphome::storage_erase

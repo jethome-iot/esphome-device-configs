@@ -21,9 +21,20 @@ void StorageEraseSwitch::dump_config() {
 }
 
 void StorageEraseSwitch::on_ota_state(ota::OTAState state) {
-  if (state != ota::OTA_COMPLETED || !this->state || !this->eraser_)
+  if (state != ota::OTA_COMPLETED || !this->state || this->armed_ || !this->eraser_)
     return;
-  ESP_LOGW(TAG, "Erasing '%s' before the reboot into the new firmware", this->target_.c_str());
+  this->armed_ = true;
+  // Nothing new opens a file from here on; what is already open flushes in on_shutdown().
+  if (this->releaser_)
+    this->releaser_();
+  ESP_LOGW(TAG, "'%s' released; erasing it at the reboot into the new firmware", this->target_.c_str());
+  this->publish_state(false);
+}
+
+void StorageEraseSwitch::on_powerdown() {
+  if (!this->armed_)
+    return;
+  this->armed_ = false;
   const uint32_t start = millis();
   const EraseOutcome result = this->eraser_();
   const uint32_t elapsed = millis() - start;
@@ -33,7 +44,6 @@ void StorageEraseSwitch::on_ota_state(ota::OTAState state) {
     ESP_LOGE(TAG, "Erasing '%s' stopped after %zu bytes in %" PRIu32 " ms: %s", this->target_.c_str(), result.bytes,
              elapsed, result.error != nullptr ? result.error : "unknown error");
   }
-  this->publish_state(false);
 }
 
 }  // namespace esphome::storage_erase

@@ -32,23 +32,29 @@ class Log {
   }
 };
 
-// A switch over a counted erase. Kept alive for the whole run: the global OTA callback holds every
-// switch that set up, and a listener must outlive it.
+// A switch over a counted release and erase. The switch is kept alive for the whole run: the
+// global OTA callback holds every switch that set up, and a listener must outlive it.
 struct Rig {
   StorageEraseSwitch *sw{new StorageEraseSwitch()};
+  int releases{0};
   int erases{0};
   EraseOutcome outcome{true, 4194304, nullptr};
 
   Rig() {
     this->sw->set_target("jc_store");
+    this->sw->set_releaser([this]() { this->releases++; });
     this->sw->set_eraser([this]() {
       this->erases++;
       return this->outcome;
     });
     this->sw->setup();
   }
-  // Off before the eraser's Rig goes: a later case's report reaches this switch too.
-  ~Rig() { this->sw->publish_state(false); }
+  // Disarmed and off before the Rig goes: a later case's report reaches this switch too.
+  ~Rig() {
+    this->sw->publish_state(false);
+    if (this->releases > this->erases)
+      this->sw->on_powerdown();
+  }
 };
 
 TEST(StorageErase, StartsOffAtEveryBoot) {
@@ -73,9 +79,11 @@ TEST(StorageErase, StaysOnUntilTurnedOff) {
   EXPECT_FALSE(rig.sw->state);
 }
 
-TEST(StorageErase, NothingIsErasedWithTheSwitchOff) {
+TEST(StorageErase, NothingHappensWithTheSwitchOff) {
   Rig rig;
   rig.sw->on_ota_state(ota::OTA_COMPLETED);
+  rig.sw->on_powerdown();
+  EXPECT_EQ(rig.releases, 0);
   EXPECT_EQ(rig.erases, 0);
 }
 
@@ -84,6 +92,7 @@ TEST(StorageErase, TurningItOffWithdrawsTheRequest) {
   rig.sw->turn_on();
   rig.sw->turn_off();
   rig.sw->on_ota_state(ota::OTA_COMPLETED);
+  rig.sw->on_powerdown();
   EXPECT_EQ(rig.erases, 0);
 }
 
@@ -92,21 +101,29 @@ TEST(StorageErase, AFailedUpdateErasesNothing) {
   rig.sw->turn_on();
   for (auto state : {ota::OTA_STARTED, ota::OTA_IN_PROGRESS, ota::OTA_ABORT, ota::OTA_ERROR})
     rig.sw->on_ota_state(state);
+  rig.sw->on_powerdown();
+  EXPECT_EQ(rig.releases, 0);
   EXPECT_EQ(rig.erases, 0);
   // Still on for the next attempt.
   EXPECT_TRUE(rig.sw->state);
 }
 
-TEST(StorageErase, ACompletedUpdateErasesOnceAndTurnsItOff) {
+TEST(StorageErase, ACompletedUpdateReleasesNowAndErasesAtTheReboot) {
   Log::instance().lines.clear();
   Rig rig;
   rig.sw->turn_on();
   rig.sw->on_ota_state(ota::OTA_COMPLETED);
-  EXPECT_EQ(rig.erases, 1);
+  // Released at once, so no new file opens; erased only after the shutdown hooks have flushed.
+  EXPECT_EQ(rig.releases, 1);
+  EXPECT_EQ(rig.erases, 0);
   EXPECT_FALSE(rig.sw->state);
+  rig.sw->on_powerdown();
+  EXPECT_EQ(rig.erases, 1);
   EXPECT_TRUE(Log::instance().has("Erased 'jc_store': 4194304 bytes in "));
-  // Fired once: a second report finds the request gone.
+  // Fired once: another report and another powerdown find nothing to do.
   rig.sw->on_ota_state(ota::OTA_COMPLETED);
+  rig.sw->on_powerdown();
+  EXPECT_EQ(rig.releases, 1);
   EXPECT_EQ(rig.erases, 1);
 }
 
@@ -114,15 +131,18 @@ TEST(StorageErase, EveryOtaPathReachesItThroughTheGlobalListener) {
   Rig rig;
   rig.sw->turn_on();
   ota::get_global_ota_callback()->notify_ota_state(ota::OTA_COMPLETED, 100.0f, 0, nullptr);
+  EXPECT_EQ(rig.releases, 1);
+  rig.sw->on_powerdown();
   EXPECT_EQ(rig.erases, 1);
 }
 
-TEST(StorageErase, AnEraseThatStopsIsLoggedAndStillTurnsItOff) {
+TEST(StorageErase, AnEraseThatStopsIsLogged) {
   Log::instance().lines.clear();
   Rig rig;
   rig.outcome = EraseOutcome{false, 65536, "ESP_ERR_FLASH_OP_FAIL"};
   rig.sw->turn_on();
   rig.sw->on_ota_state(ota::OTA_COMPLETED);
+  rig.sw->on_powerdown();
   EXPECT_FALSE(rig.sw->state);
   EXPECT_TRUE(Log::instance().has("Erasing 'jc_store' stopped after 65536 bytes in "));
   EXPECT_TRUE(Log::instance().has("ESP_ERR_FLASH_OP_FAIL"));
