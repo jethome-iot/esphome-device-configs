@@ -530,6 +530,7 @@ class ATM90E32Component final : public PollingComponent,
     uint16_t reference_gain{0};  // gain_ct as configured
   } jh_ct_[3];
   void prepare_jethome_ct_();
+  bool apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written);
   void write_jethome_calibration_();
   bool verify_jethome_calibration_();
   bool verify_jethome_thresholds_();
