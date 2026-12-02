@@ -233,6 +233,10 @@ TEST_F(Settings, AMeterThatFailedSetupKeepsTheRecordsUnapplied) {
   EXPECT_EQ(this->rig->settings.change(0, turns(1000), &error), FAILED);
   EXPECT_EQ(error, "The meter failed its setup; nothing was written");
   EXPECT_EQ(this->rig->settings.setting(0).turns, 2000);
+  // What is shown is the YAML value, with the record marked not applied.
+  EXPECT_FALSE(this->rig->settings.applied(0));
+  EXPECT_EQ(this->rig->settings.active(0).turns, 3000);
+  EXPECT_EQ(this->rig->turns_a.state, 3000);
   // Nothing reached the chip, so there was nothing to put back.
   EXPECT_FALSE(log().has_error("did not go back"));
 }
@@ -398,6 +402,17 @@ TEST_F(Settings, AnEntityTheMeterRefusesShowsTheValueInForce) {
   // 7000 turns at phase B's 4X: past 16 bits.
   this->rig->turns_b.make_call().set_value(7000).perform();
   EXPECT_EQ(this->rig->turns_b.state, 3000);
+  EXPECT_FALSE(file_exists());
+}
+
+TEST_F(Settings, APgaTheMeterRefusesShowsTheOptionInForce) {
+  this->rig->boot();
+
+  // 1X at 3000 turns needs a gain of 195980: the meter refuses it.
+  this->rig->pga_a.make_call().set_option("1x").perform();
+  EXPECT_EQ(std::string(this->rig->pga_a.current_option().c_str()), "auto");
+  EXPECT_EQ(this->pga(0), 2);
+  EXPECT_EQ(this->gain(0), 48995);
   EXPECT_FALSE(file_exists());
 }
 
