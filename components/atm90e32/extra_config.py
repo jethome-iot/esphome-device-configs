@@ -64,12 +64,23 @@ CONF_VOLTAGE_INPUT = "voltage_input"
 CONF_SEGMENT_COMPENSATION = "segment_compensation"
 CONF_VOLTAGE_TEMPERATURE_COMPENSATION = "voltage_temperature_compensation"
 CONF_COMPENSATION_REFERENCE = "compensation_reference"
+CONF_CURRENT_TRANSFORMER = "current_transformer"
+CONF_TURNS = "turns"
+CONF_PHASE_SHIFT = "phase_shift"
+CONF_PGA = "pga"
+CONF_REFERENCE_TURNS = "reference_turns"
+CONF_REFERENCE_PGA = "reference_pga"
+CONF_BURDEN = "burden"
+CONF_PGA_DESIGN_CURRENT = "pga_design_current"
+PGA_AUTO = 0xFF
+ADC_INPUT_MAX_VRMS = 0.72
 
 # MMode1 codes (p. 57) for one ADC input.
 PGA_CODES = {"1X": 0, "2X": 1, "4X": 2}
 # ChannelMapI/U source codes (pp. 42-43). Code 3 and 7 are both a fixed zero.
 INPUTS = {"I0": 0, "I1": 1, "I2": 2, "ZERO": 3, "U0": 4, "U1": 5, "U2": 6}
 DEFAULT_CURRENT_INPUTS = ("I0", "I1", "I2")
+CT_PGA_MODES = {"AUTO": PGA_AUTO, **PGA_CODES}
 
 # The section 3.9 fields are register bytes: the datasheet gives their formulas but not whether
 # the chip reads them signed, so they go in as written.
@@ -92,8 +103,69 @@ PHASE_CALIBRATION_SCHEMA = cv.Schema(
             {cv.Required("phase"): THREE_BYTES, cv.Required("gain"): THREE_BYTES}
         ),
         cv.Optional(CONF_VOLTAGE_TEMPERATURE_COMPENSATION): REGISTER_BYTE,  # UGainTX
+        # The phase's current transformer: gain_ct holds for reference_turns at reference_pga,
+        # and the gain the chip runs is scaled from it for turns and the PGA chosen.
+        cv.Optional(CONF_CURRENT_TRANSFORMER): cv.Schema(
+            {
+                # Nominal, or the exact count a calibration measured.
+                cv.Required(CONF_TURNS): cv.float_range(
+                    min=0, min_included=False, max=100000
+                ),
+                # Degrees, as the transformer's calibration gives it; adds to phase_compensation.
+                cv.Optional(CONF_PHASE_SHIFT, default=0.0): cv.float_,
+                cv.Optional(CONF_PGA, default="AUTO"): cv.enum(
+                    CT_PGA_MODES, upper=True
+                ),
+                cv.Optional(CONF_REFERENCE_TURNS): cv.float_range(
+                    min=0, min_included=False, max=100000
+                ),
+                cv.Optional(CONF_REFERENCE_PGA): cv.enum(PGA_CODES, upper=True),
+                # The board's burden resistor, and the current the automatic PGA sizes the input
+                # for. That current is no limit on what the meter measures.
+                cv.Optional(CONF_BURDEN): cv.All(
+                    cv.resistance, cv.float_range(min=0, min_included=False)
+                ),
+                cv.Optional(CONF_PGA_DESIGN_CURRENT): cv.All(
+                    cv.current, cv.float_range(min=0, min_included=False)
+                ),
+            }
+        ),
     }
 )
+
+
+def current_transformer_gain(
+    reference_gain: int,
+    reference_turns: float,
+    reference_pga: int,
+    burden: float | None,
+    design_current: float | None,
+    turns: float,
+    pga: int,
+) -> tuple[int, int] | None:
+    """The gain and PGA code the C++ derives at setup (current_transformer_gain), or None."""
+
+    def gain_at(code: int) -> int:
+        return round(
+            reference_gain
+            * (turns / reference_turns)
+            * (1 << reference_pga)
+            / (1 << code)
+        )
+
+    if pga != PGA_AUTO:
+        gain = gain_at(pga)
+        return (gain, pga) if 1 <= gain <= 65535 else None
+    if not burden or not design_current:
+        return None
+    for code in (2, 1, 0):
+        if (1 << code) * burden * design_current / turns >= ADC_INPUT_MAX_VRMS:
+            continue
+        gain = gain_at(code)
+        if 1 <= gain <= 65535:
+            return gain, code
+    return None
+
 
 CHIP_CALIBRATION_SCHEMA = cv.Schema(
     {
@@ -120,6 +192,71 @@ def max_phase_compensation(line_frequency: int) -> float:
     return 255 * 360 * line_frequency / 2.048e6
 
 
+def _reference_pga(config: ConfigType, ct: ConfigType) -> int:
+    reference = ct.get(CONF_REFERENCE_PGA)
+    if reference is not None:
+        return reference.enum_value
+    # The platform's gain_pga is one code repeated for each input.
+    return config["gain_pga"].enum_value & 0x3
+
+
+def _validate_current_transformer(config, index, phase, conf, ct, limit) -> None:
+    where = f"{phase}.{CONF_CURRENT_TRANSFORMER}"
+    if CONF_GAIN_PGA in conf:
+        raise cv.Invalid(
+            f"{where} chooses the phase's PGA; leave {phase}.{CONF_GAIN_PGA} out."
+        )
+    if config.get("enable_gain_calibration"):
+        raise cv.Invalid(
+            f"{where} derives the current gain; it cannot share it with enable_gain_calibration."
+        )
+    source = str(conf.get(CONF_CURRENT_INPUT, DEFAULT_CURRENT_INPUTS[index]))
+    if source not in DEFAULT_CURRENT_INPUTS:
+        raise cv.Invalid(
+            f"{where} needs a current input (I0-I2); {phase} reads {source}."
+        )
+    for other_index, other in enumerate(PHASES):
+        if other == phase or other not in config:
+            continue
+        other_source = str(
+            config[other].get(CONF_CURRENT_INPUT, DEFAULT_CURRENT_INPUTS[other_index])
+        )
+        if other_source == source:
+            raise cv.Invalid(
+                f"{where} needs current input {source} to itself; {other} reads it too."
+            )
+    auto = ct[CONF_PGA].enum_value == PGA_AUTO
+    if auto and (CONF_BURDEN not in ct or CONF_PGA_DESIGN_CURRENT not in ct):
+        raise cv.Invalid(
+            f"{where}: pga auto needs {CONF_BURDEN} and {CONF_PGA_DESIGN_CURRENT}."
+        )
+    degrees = conf.get(CONF_PHASE_COMPENSATION, 0.0) + ct[CONF_PHASE_SHIFT]
+    if abs(degrees) > limit:
+        raise cv.Invalid(
+            f"{where}: {CONF_PHASE_COMPENSATION} and {CONF_PHASE_SHIFT} add to {degrees:.3f} "
+            f"degrees, past the {limit:.3f} the chip can delay a channel."
+        )
+    result = current_transformer_gain(
+        conf["gain_ct"],
+        ct.get(CONF_REFERENCE_TURNS, ct[CONF_TURNS]),
+        _reference_pga(config, ct),
+        ct.get(CONF_BURDEN),
+        ct.get(CONF_PGA_DESIGN_CURRENT),
+        ct[CONF_TURNS],
+        ct[CONF_PGA].enum_value,
+    )
+    if result is None:
+        within = (
+            f" with {ct[CONF_PGA_DESIGN_CURRENT]} A inside the ADC's 720 mV rms"
+            if auto
+            else ""
+        )
+        raise cv.Invalid(
+            f"{where}: no PGA gives a current gain within 16 bits for "
+            f"{ct[CONF_TURNS]} turns{within}."
+        )
+
+
 def validate_calibration(config: ConfigType) -> ConfigType:
     line_frequency = int(config[CONF_LINE_FREQUENCY].enum_value)
     limit = max_phase_compensation(line_frequency)
@@ -134,6 +271,8 @@ def validate_calibration(config: ConfigType) -> ConfigType:
                 f"{phase}.{CONF_PHASE_COMPENSATION} ({degrees}) is past the {limit:.3f} degrees "
                 f"the chip can delay a channel at {line_frequency} Hz."
             )
+        if (ct := conf.get(CONF_CURRENT_TRANSFORMER)) is not None:
+            _validate_current_transformer(config, index, phase, conf, ct, limit)
         pga = conf.get(CONF_GAIN_PGA)
         if pga is None:
             continue
@@ -212,6 +351,21 @@ async def to_code(var: cg.MockObj, config: ConfigType, thresholds: ConfigType) -
         if segment := conf.get(CONF_SEGMENT_COMPENSATION):
             cg.add(
                 var.set_segment_compensation(index, *segment["phase"], *segment["gain"])
+            )
+        if (ct := conf.get(CONF_CURRENT_TRANSFORMER)) is not None:
+            cg.add(
+                var.set_current_transformer_model(
+                    index,
+                    ct.get(CONF_REFERENCE_TURNS, ct[CONF_TURNS]),
+                    _reference_pga(config, ct),
+                    ct.get(CONF_BURDEN, 0.0),
+                    ct.get(CONF_PGA_DESIGN_CURRENT, 0.0),
+                )
+            )
+            cg.add(
+                var.set_current_transformer(
+                    index, ct[CONF_TURNS], ct[CONF_PHASE_SHIFT], ct[CONF_PGA].enum_value
+                )
             )
     if reference := config.get(CONF_COMPENSATION_REFERENCE):
         f0 = reference.get("nominal_frequency", config[CONF_LINE_FREQUENCY].enum_value)
@@ -311,4 +465,47 @@ async def set_calibration_to_code(config, action_id, template_arg, args):
         if key in config:
             value = await cg.templatable(config[key], args, type_)
             cg.add(getattr(var, setter)(value))
+    return var
+
+
+# atm90e32.set_current_transformer: one phase's transformer, changed at run time.
+SetCurrentTransformerAction = atm90e32_ns.class_(
+    "SetCurrentTransformerAction", automation.Action
+)
+
+SET_CURRENT_TRANSFORMER_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(ATM90E32Component),
+            cv.Required(CONF_PHASE): cv.enum(PHASE_CODES, upper=True),
+            cv.Optional(CONF_TURNS): cv.templatable(
+                cv.float_range(min=0, min_included=False, max=100000)
+            ),
+            cv.Optional(CONF_PHASE_SHIFT): cv.templatable(
+                cv.float_range(min=-MAX_PHASE_COMPENSATION, max=MAX_PHASE_COMPENSATION)
+            ),
+            cv.Optional(CONF_PGA): cv.templatable(cv.enum(CT_PGA_MODES, upper=True)),
+        }
+    ),
+    cv.has_at_least_one_key(CONF_TURNS, CONF_PHASE_SHIFT, CONF_PGA),
+)
+
+
+@automation.register_action(
+    "atm90e32.set_current_transformer",
+    SetCurrentTransformerAction,
+    SET_CURRENT_TRANSFORMER_SCHEMA,
+    synchronous=True,
+)
+async def set_current_transformer_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
+    cg.add(var.set_phase(config[CONF_PHASE].enum_value))
+    for key, type_, setter in (
+        (CONF_TURNS, cg.float_, var.set_turns),
+        (CONF_PHASE_SHIFT, cg.float_, var.set_phase_shift),
+        (CONF_PGA, cg.uint8, var.set_pga),
+    ):
+        if key in config:
+            cg.add(setter(await cg.templatable(config[key], args, type_)))
     return var
