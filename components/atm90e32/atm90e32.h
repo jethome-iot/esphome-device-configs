@@ -239,6 +239,11 @@ class ATM90E32Component final : public PollingComponent,
     const auto &ct = this->jh_ct_[phase];
     return {ct.turns, ct.phase_shift, ct.pga};
   }
+  // JetHome: the board's phase in degrees, which the phase's transformer shift adds to in PhiX; 0
+  // for a phase without a transformer.
+  float get_board_phase(uint8_t phase) const {
+    return phase > 2 || !this->jh_ct_[phase].enabled ? 0.0f : this->jh_ct_[phase].board_phase;
+  }
   // JetHome: the measuring board's factory calibration (#383), which meter_calibration reads from
   // meter.cal. Each field applies when present; one left out keeps what the YAML set.
   struct BoardPhaseCalibration {

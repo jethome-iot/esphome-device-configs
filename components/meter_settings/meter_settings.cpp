@@ -1,5 +1,7 @@
 #include "meter_settings.h"
 
+#include <cmath>
+
 #include "esphome/core/alloc_helpers.h"
 #include "esphome/core/log.h"
 
@@ -31,6 +33,14 @@ void MeterSettings::setup() {
     const auto ct = this->meter_->get_current_transformer(phase);
     this->has_[phase] = ct.turns > 0;
     this->defaults_[phase] = {ct.turns, ct.phase_shift, ct.pga};
+    // The build sized the shift's range around the YAML's board phase; a factory calibration
+    // written since may have put another there, and PhiX holds the two together.
+    if (this->entities_[phase].phase_shift != nullptr && this->has_[phase]) {
+      const float board = this->meter_->get_board_phase(phase);
+      auto &traits = this->entities_[phase].phase_shift->traits;
+      traits.set_min_value(std::round((-this->max_phase_shift() - board) * 1000.0f) / 1000.0f);
+      traits.set_max_value(std::round((this->max_phase_shift() - board) * 1000.0f) / 1000.0f);
+    }
   }
   this->load_();
   for (uint8_t phase = 0; phase < PHASES; phase++) {

@@ -54,6 +54,21 @@ TEST_F(Settings, WithoutAFileThePhasesRunTheirYamlValues) {
   EXPECT_FALSE(file_exists());
 }
 
+// meter_calibration writes the board's phase before the settings set up: the shift's range follows
+// it, as PhiX holds the two together.
+TEST_F(Settings, TheShiftsRangeFollowsTheBoardPhaseInForce) {
+  this->rig->meter.setup();
+  ATM90E32Component::JetHomeCalibrationUpdate board;
+  board.phase_degrees = 0.5f;
+  ASSERT_TRUE(this->rig->meter.apply_phase_calibration(0, board));
+  this->rig->storage.setup();
+  this->rig->keeper.setup();
+  this->rig->settings.setup();
+
+  EXPECT_FLOAT_EQ(this->rig->shift_a.traits.get_min_value(), -2.741f);
+  EXPECT_FLOAT_EQ(this->rig->shift_a.traits.get_max_value(), 1.741f);
+}
+
 // The firmware's order: the keeper's folder, then meter_calibration at DATA - 2, which the
 // transformers' gains derive from, then the settings.
 TEST_F(Settings, TheSettingsSetUpAfterTheKeeperAndTheFactoryCalibration) {
