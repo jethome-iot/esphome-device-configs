@@ -135,7 +135,7 @@ struct Rig {
   }
 
   // The firmware's order: the meter at IO, the storage, the keeper at HARDWARE + 5, the settings
-  // at HARDWARE + 4.
+  // at DATA - 3.
   void boot() {
     this->meter.setup();
     this->storage.setup();

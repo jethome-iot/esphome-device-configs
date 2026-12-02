@@ -52,8 +52,9 @@ class MeterSettings : public Component {
  public:
   void setup() override;
   void dump_config() override;
-  // After the keeper has mounted its folder (HARDWARE + 5); the meter set up long before, at IO.
-  float get_setup_priority() const override { return setup_priority::HARDWARE + 4.0f; }
+  // After the keeper has mounted its folder (HARDWARE + 5) and meter_calibration has written the
+  // board's factory calibration (DATA - 2), which a transformer's gain derives from.
+  float get_setup_priority() const override { return setup_priority::DATA - 3.0f; }
 
   void set_meter(atm90e32::ATM90E32Component *meter) { this->meter_ = meter; }
   /// The keeper whose folder holds meter.json.

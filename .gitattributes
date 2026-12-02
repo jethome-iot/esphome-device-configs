@@ -1,0 +1,2 @@
+# The meter.cal vectors: an all-0xFF image has no NUL byte, so git would take it for text.
+tests/components/meter_calibration/vectors/images/*.bin binary

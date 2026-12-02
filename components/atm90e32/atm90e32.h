@@ -239,6 +239,31 @@ class ATM90E32Component final : public PollingComponent,
     const auto &ct = this->jh_ct_[phase];
     return {ct.turns, ct.phase_shift, ct.pga};
   }
+  // JetHome: the measuring board's factory calibration (#383), which meter_calibration reads from
+  // meter.cal. Each field applies when present; one left out keeps what the YAML set.
+  struct BoardPhaseCalibration {
+    optional<uint16_t> voltage_gain;
+    optional<uint16_t> current_gain;  // read directly, it measures a transformer of current_scale turns at pga
+    optional<int16_t> voltage_offset;
+    optional<int16_t> current_offset;
+    optional<int16_t> active_power_offset;
+    optional<int16_t> reactive_power_offset;
+    optional<int16_t> energy_gain;
+    optional<int16_t> phase_cycles;  // cycles of 2.048 MHz; positive delays the current
+    uint8_t pga{0};                  // the PGA code current_gain holds for
+  };
+  struct BoardCalibration {
+    BoardPhaseCalibration phase[3];
+    float current_scale{1};
+  };
+  // Writes the board's calibration at run time under one unlock and reads it back. On a phase with
+  // a current transformer the current gain becomes the transformer's reference, gain_ct for
+  // current_scale turns at pga, and the gain and PGA the turns call for are derived from it; on one
+  // without, the gain and PGA are written as given. phase_cycles is the board's phase, which a
+  // transformer's shift adds to. The station calibrates on the power-on channel maps, so a phase
+  // reading another input is refused, as is anything the chip cannot run: nothing is then written.
+  // False also when a register does not read back.
+  bool apply_board_calibration(const BoardCalibration &calibration);
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }

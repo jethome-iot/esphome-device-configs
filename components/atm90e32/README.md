@@ -197,3 +197,16 @@ hunk.
   - On a phase with a transformer, `apply_phase_calibration()` and `atm90e32.set_calibration`
     refuse a current gain or PGA, which the transformer sets. Their `phase_compensation` is the
     board's phase, and the transformer's shift is added to it.
+- `ATM90E32Component::apply_board_calibration(calibration)` writes the measuring board's factory
+  calibration at run time, as [`meter_calibration`](../meter_calibration/README.md) reads it:
+  per phase, any of the voltage and current gains, the voltage, current, active and reactive power
+  offsets, the energy gain and the phase in 2.048 MHz cycles, with the PGA the current gain holds
+  for, and for all phases the turns of a transformer the current gains read directly. On a phase
+  with a transformer the current gain becomes its reference, and the gain and PGA its turns call
+  for are derived from it, then and at every later change; on one without, the gain and PGA go in
+  as given. The cycles become the board's phase, under the transformer's shift. A field left out
+  keeps the YAML's value. Everything goes under one unlock and is read back. It refuses, writing
+  nothing, a chip that failed setup, gains or offsets that `enable_gain_calibration` or
+  `enable_offset_calibration` own, a phase on another input than the power-on one, and anything
+  the chip cannot run: a transformer no PGA fits, a phase past 255 cycles, a gain that leaves
+  `current_peak` no room.
