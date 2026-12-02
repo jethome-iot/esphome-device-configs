@@ -111,6 +111,10 @@ is now, and nothing after it. That table has no `jc_store`, `coredump`, `jc_hist
 No update over the network can add them, so such a board reaches jetcontrol-cpp only by a USB
 flash.
 
+Such a board moves to this firmware the same way: a USB flash of the factory image after a full
+erase (README, "Moving from 2026.11 or earlier"). This firmware does not mount `fsdata` and carries
+nothing over from the old firmware's files or NVS (#385).
+
 ## Running jetcontrol-cpp in QEMU
 
 A `devices/esp32/jxd-e1-d6-r6-config` image from jetcontrol-cpp boots in the JetHome QEMU build
