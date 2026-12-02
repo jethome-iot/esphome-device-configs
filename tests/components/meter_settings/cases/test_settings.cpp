@@ -259,6 +259,24 @@ TEST_F(Settings, AResetDropsTheRecordAndWritesTheYamlValues) {
   EXPECT_EQ(error, "Phase C has no current transformer");
 }
 
+TEST_F(Settings, AResetTheChipRefusesKeepsTheRecordAndReportsWhatRuns) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":3500}]})");
+  this->rig->boot();
+  ASSERT_TRUE(this->rig->settings.stored(0));  // 3500 turns stays at 4X: gain 57161
+  const uint16_t gain_3500 = this->gain(0);
+  // The current gain register keeps what it holds: the YAML gain does not read back.
+  this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);
+
+  std::string error;
+  EXPECT_FALSE(this->rig->settings.reset(0, &error));
+
+  EXPECT_TRUE(this->rig->settings.stored(0));
+  EXPECT_EQ(this->gain(0), gain_3500);
+  EXPECT_EQ(this->rig->settings.active(0).turns, 3500);
+  EXPECT_EQ(this->rig->turns_a.state, 3500);
+  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+}
+
 // --- The entities ---
 
 TEST_F(Settings, AnEntityChangeIsWrittenAndStored) {
