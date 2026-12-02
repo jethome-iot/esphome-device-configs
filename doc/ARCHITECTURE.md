@@ -454,5 +454,17 @@ dashboard's Modbus tab lists that map. Keep `scripts/modbus_probe.py` in step wi
   `esp32.crash`, cut after the first `]: ` and stripped of colour codes, so the tag, the log
   line layout and `crash_handler_log()`'s wording are part of the report format the decoder
   reads.
+- `components/storage_erase` takes three things from upstream as they are in 2026.11.0. Every OTA
+  path reports OTA_COMPLETED through `ota::get_global_ota_callback()` after the image is set to
+  boot and before the reboot. `App.safe_reboot()` runs every `on_shutdown()` before any
+  `on_powerdown()`, which is where the erase goes. `web_server_base::global_web_server_base->
+  get_server()->end()` is `httpd_stop()`, which returns only once the server's task has finished
+  the request it is in, a `/files/copy` included. A bump checks all three: the erase would
+  otherwise run under a writer and leave `jc_store` not blank.
+- `components/jethome_partitions` hands ESP-IDF its CSV with `esp32.add_extra_build_file()`, which
+  keeps the first `partitions.csv` registered; ESPHome then writes no generated table, so the row
+  `littlefs_storage` would add with `esp32.add_partition()` is dropped, which is why that component
+  adds none under a fixed table. A bump checks that `copy_files()` still skips the generated table
+  when a `partitions.csv` is registered.
 
 Re-check each of these on every ESPHome bump.
