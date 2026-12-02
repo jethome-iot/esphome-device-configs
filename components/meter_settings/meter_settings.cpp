@@ -25,11 +25,6 @@ void MeterSelect::control(size_t index) { this->parent_->control_pga_(this->phas
 
 // --- Setup ---
 
-void MeterSettings::set_keeper(config_json::ConfigJsonKeeper *keeper) {
-  this->keeper_ = keeper;
-  keeper->add_settings(&this->file_);
-}
-
 void MeterSettings::setup() {
   // Before any change: what reset() goes back to.
   for (uint8_t phase = 0; phase < PHASES; phase++) {
@@ -37,6 +32,7 @@ void MeterSettings::setup() {
     this->has_[phase] = ct.turns > 0;
     this->defaults_[phase] = {ct.turns, ct.phase_shift, ct.pga};
   }
+  this->load_();
   for (uint8_t phase = 0; phase < PHASES; phase++) {
     const PhaseRecord record = this->file_.record(phase);
     if (record.empty())
@@ -60,6 +56,23 @@ void MeterSettings::setup() {
   for (uint8_t phase = 0; phase < PHASES; phase++) {
     if (this->has_[phase])
       this->publish_(phase);
+  }
+}
+
+void MeterSettings::load_() {
+  this->file_loaded_ = true;
+  // The keeper has set up by now: no mount means it failed, and there is no file to read.
+  if (!this->can_save()) {
+    ESP_LOGW(TAG, "Storage unavailable: meter.json not read, the YAML values run");
+    return;
+  }
+  if (!this->file_.load_from_file(this->keeper_->get_storage(), this->keeper_->get_config_dir())) {
+    // Left as it is for a person to fix: a save would write over the calibration it holds.
+    this->file_loaded_ = false;
+    for (uint8_t phase = 0; phase < PHASES; phase++)
+      this->file_.set_record(phase, PhaseRecord{});
+    ESP_LOGE(TAG, "meter.json did not load: the YAML values run, and no change is taken until it is fixed and "
+                  "the device rebooted");
   }
 }
 
@@ -109,24 +122,73 @@ bool MeterSettings::write_(uint8_t phase, const Setting &next) {
   return false;
 }
 
-bool MeterSettings::change(uint8_t phase, const PhaseRecord &update, std::string *error) {
-  auto fail = [error](std::string why) {
-    ESP_LOGW(TAG, "%s", why.c_str());
-    if (error != nullptr)
-      *error = std::move(why);
-    return false;
-  };
-  if (!this->has_phase(phase))
-    return fail(str_sprintf("Phase %c has no current transformer", phase < PHASES ? phase_letter(phase) : '?'));
+bool MeterSettings::write_file_(uint8_t phase, const PhaseRecord &record) {
+  const PhaseRecord old = this->file_.record(phase);
+  this->file_.set_record(phase, record);
+  this->keeper_->ensure_config_dir();
+  if (this->file_.save_to_file(this->keeper_->get_storage(), this->keeper_->get_config_dir()))
+    return true;
+  this->file_.set_record(phase, old);
+  return false;
+}
+
+static MeterSettings::Result fail(MeterSettings::Result result, std::string why, std::string *error) {
+  ESP_LOGW(TAG, "%s", why.c_str());
+  if (error != nullptr)
+    *error = std::move(why);
+  return result;
+}
+
+MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &record, std::string *error) {
   const char name = phase_letter(phase);
+  if (!this->file_loaded_)
+    return fail(Result::UNAVAILABLE, "meter.json did not load; fix it and reboot", error);
+  if (this->meter_->is_failed())
+    return fail(Result::FAILED, "The meter failed its setup; nothing was written", error);
+  const Setting next = this->merge_(phase, record);
+  // Asked before anything is written: a setting the chip cannot run is the request's fault, a write
+  // that fails after it the device's.
+  if (!this->meter_->can_apply_current_transformer(phase, next.turns, next.phase_shift, next.pga)) {
+    return fail(
+        Result::REFUSED,
+        str_sprintf("The meter refused phase %c at %.2f turns, phase shift %.3f, PGA %s; the device log says why", name,
+                    next.turns, next.phase_shift, pga_name(next.pga)),
+        error);
+  }
+  const PhaseRecord old = this->file_.record(phase);
+  const bool keep = this->can_save() && !(record == old);
+  // The file first, as virtual_inputs does: what the chip runs is never what a reboot would lose.
+  if (keep && !this->write_file_(phase, record))
+    return fail(Result::FAILED, "meter.json was not written; nothing changed", error);
+  if (!this->write_(phase, next)) {
+    if (keep && !this->write_file_(phase, old))
+      ESP_LOGE(TAG, "meter.json keeps phase %c's setting the chip did not take", name);
+    this->file_.set_record(phase, old);
+    this->publish_(phase);
+    return fail(Result::FAILED, str_sprintf("The meter did not take phase %c's setting; the device log says why", name),
+                error);
+  }
+  if (!this->can_save()) {
+    this->file_.set_record(phase, record);
+    ESP_LOGW(TAG, "Storage unavailable: phase %c's change lasts until the next reboot only", name);
+  }
+  this->publish_(phase);
+  return Result::OK;
+}
+
+MeterSettings::Result MeterSettings::change(uint8_t phase, const PhaseRecord &update, std::string *error) {
+  if (!this->has_phase(phase)) {
+    return fail(Result::REFUSED,
+                str_sprintf("Phase %c has no current transformer", phase < PHASES ? phase_letter(phase) : '?'), error);
+  }
   if (update.empty())
-    return fail("Nothing to change: give turns, phase_shift or pga");
+    return fail(Result::REFUSED, "Nothing to change: give turns, phase_shift or pga", error);
   if (update.turns.has_value() && !valid_turns(*update.turns))
-    return fail(str_sprintf("'turns' must be above 0 and at most %.0f", MAX_TURNS));
+    return fail(Result::REFUSED, str_sprintf("'turns' must be above 0 and at most %.0f", MAX_TURNS), error);
   if (update.phase_shift.has_value() && !valid_phase_shift(*update.phase_shift))
-    return fail("'phase_shift' must be a number of degrees");
+    return fail(Result::REFUSED, "'phase_shift' must be a number of degrees", error);
   if (update.pga.has_value() && pga_name(*update.pga) == nullptr)
-    return fail("'pga' must be auto, 1x, 2x or 4x");
+    return fail(Result::REFUSED, "'pga' must be auto, 1x, 2x or 4x", error);
 
   PhaseRecord record = this->file_.record(phase);
   if (update.turns.has_value())
@@ -135,53 +197,25 @@ bool MeterSettings::change(uint8_t phase, const PhaseRecord &update, std::string
     record.phase_shift = update.phase_shift;
   if (update.pga.has_value())
     record.pga = update.pga;
-  const Setting next = this->merge_(phase, record);
-  if (!this->write_(phase, next)) {
-    return fail(
-        str_sprintf("The meter refused phase %c at %.2f turns, phase shift %.3f, PGA %s; the device log says why", name,
-                    next.turns, next.phase_shift, pga_name(next.pga)));
+  const Result result = this->commit_(phase, record, error);
+  if (result == Result::OK) {
+    const Setting next = this->setting(phase);
+    ESP_LOGI(TAG, "Phase %c: %.2f turns, phase shift %.3f, PGA %s", phase_letter(phase), next.turns, next.phase_shift,
+             pga_name(next.pga));
   }
-  this->file_.set_record(phase, record);
-  this->file_.mark_dirty();
-  // Without storage the keeper logs that the change lasts until the next reboot.
-  if (this->keeper_ != nullptr)
-    this->keeper_->save(this->file_.get_key());
-  ESP_LOGI(TAG, "Phase %c: %.2f turns, phase shift %.3f, PGA %s", name, next.turns, next.phase_shift,
-           pga_name(next.pga));
-  this->publish_(phase);
-  return true;
+  return result;
 }
 
-bool MeterSettings::reset(uint8_t phase, std::string *error) {
+MeterSettings::Result MeterSettings::reset(uint8_t phase, std::string *error) {
   if (!this->has_phase(phase)) {
-    const std::string why =
-        str_sprintf("Phase %c has no current transformer", phase < PHASES ? phase_letter(phase) : '?');
-    ESP_LOGW(TAG, "%s", why.c_str());
-    if (error != nullptr)
-      *error = why;
-    return false;
+    return fail(Result::REFUSED,
+                str_sprintf("Phase %c has no current transformer", phase < PHASES ? phase_letter(phase) : '?'), error);
   }
-  const char name = phase_letter(phase);
-  // The record goes only once the chip runs the YAML values: a refused reset leaves both the meter
-  // and meter.json on the setting it had, so what is reported is what runs, and a retry can follow.
-  const bool ok = this->write_(phase, this->defaults_[phase]);
-  if (!ok) {
-    this->publish_(phase);
-    const std::string why = str_sprintf("The meter refused phase %c's YAML values; the device log says why", name);
-    ESP_LOGW(TAG, "%s", why.c_str());
-    if (error != nullptr)
-      *error = why;
-    return false;
-  }
-  if (this->stored(phase)) {
-    this->file_.set_record(phase, PhaseRecord{});
-    this->file_.mark_dirty();
-    if (this->keeper_ != nullptr)
-      this->keeper_->save(this->file_.get_key());
-  }
-  this->publish_(phase);
-  ESP_LOGI(TAG, "Phase %c back to its YAML values", name);
-  return true;
+  // A reset the chip does not take leaves the record and the chip on the setting they had.
+  const Result result = this->commit_(phase, PhaseRecord{}, error);
+  if (result == Result::OK)
+    ESP_LOGI(TAG, "Phase %c back to its YAML values", phase_letter(phase));
+  return result;
 }
 
 void MeterSettings::publish_(uint8_t phase) {
@@ -203,14 +237,14 @@ void MeterSettings::control_number_(uint8_t phase, NumberField field, float valu
     update.phase_shift = value;
   }
   // A refused value: the entity shows the one still in force.
-  if (!this->change(phase, update))
+  if (this->change(phase, update) != Result::OK)
     this->publish_(phase);
 }
 
 void MeterSettings::control_pga_(uint8_t phase, size_t index) {
   PhaseRecord update;
   update.pga = index == 0 ? PGA_AUTO : static_cast<uint8_t>(index - 1);
-  if (!this->change(phase, update))
+  if (this->change(phase, update) != Result::OK)
     this->publish_(phase);
 }
 

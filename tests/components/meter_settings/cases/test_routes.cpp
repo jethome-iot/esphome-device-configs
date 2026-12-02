@@ -114,7 +114,6 @@ TEST_F(Routes, ASaveGoesToTheChipThenToTheFile) {
   EXPECT_EQ(this->gain(0), 32663);
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->rig->turns_a.state, 2000);
-  this->rig->flush();
   JsonDocument doc;
   ASSERT_EQ(deserializeJson(doc, read_file()), DeserializationError::Ok);
   EXPECT_EQ(doc["records"][0]["phase"].as<std::string>(), "A");
@@ -138,9 +137,37 @@ TEST_F(Routes, ASettingTheChipRefusesIs400AndChangesNothing) {
   EXPECT_EQ(reply.error(),
             "The meter refused phase A at 6000.00 turns, phase shift 0.000, PGA auto; the device log says why");
   EXPECT_EQ(this->gain(0), 65327);
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
   EXPECT_EQ(read_file(), before);
   EXPECT_EQ(this->get()["phases"][0]["turns"].as<float>(), 2000);
+}
+
+TEST_F(Routes, AFileThatDidNotLoadIs503UntilFixed) {
+  write_file("{oops");
+  this->rig->boot();
+  this->rig->chip.clear_writes();
+
+  EXPECT_FALSE(this->get()["can_save"].as<bool>());
+  for (const char *url : {SAVE, RESET}) {
+    Reply reply = this->post(url, R"({"phase":"A","turns":2000})");
+    EXPECT_EQ(reply.code, 503) << url;
+    EXPECT_EQ(reply.error(), "meter.json did not load; fix it and reboot") << url;
+  }
+  EXPECT_TRUE(this->rig->chip.writes().empty());
+  EXPECT_EQ(read_file(), "{oops");
+}
+
+TEST_F(Routes, TheEntitySettingsDoNotHoldMeterJson) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
+  this->rig->boot();
+
+  Reply caps = this->get("/api/device/capabilities");
+  for (JsonVariant type : caps.json["entity_settings"]["types"].as<JsonArray>())
+    EXPECT_NE(type.as<std::string>(), "meter");
+  Reply reply = this->get("/api/device/entity-settings?type=meter");
+  EXPECT_EQ(reply.code, 404);
+  EXPECT_EQ(reply.error(), "Settings type not found");
+  reply = this->get("/api/device/entity-settings-meta");
+  EXPECT_TRUE(reply.json["settings"]["meter"].isNull());
 }
 
 TEST_F(Routes, ABodyThatIsNotAChangeIs400) {
@@ -169,7 +196,7 @@ TEST_F(Routes, ABodyThatIsNotAChangeIs400) {
     EXPECT_EQ(reply.error(), error) << body;
   }
   EXPECT_TRUE(this->rig->chip.writes().empty());
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  EXPECT_FALSE(file_exists());
   EXPECT_EQ(this->call(HTTP_POST, SAVE, R"({"phase":"A","turns":2000})", "text/plain").code, 415);
 }
 
@@ -183,7 +210,6 @@ TEST_F(Routes, AResetPutsThePhaseBackToItsYamlValues) {
   EXPECT_EQ(reply.json["phases"][0]["turns"].as<float>(), 3000);
   EXPECT_TRUE(reply.json["phases"][1]["stored"].as<bool>());
   EXPECT_EQ(this->gain(0), 48995);
-  this->rig->flush();
   EXPECT_EQ(read_file().find("\"A\""), std::string::npos);
 
   reply = this->post(RESET, R"({"phase":"C"})");

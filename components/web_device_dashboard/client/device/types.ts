@@ -700,15 +700,16 @@ export interface MeterSettings {
      *  the phase's own compensation counts against it too. */
     phase_shift_max: number
   }
-  /** A save or a reset can be kept: false when the user partition did not mount, and then both
-   *  are `503`. */
+  /** A save or a reset can be kept: false when the user partition did not mount or `meter.json`
+   *  is there but did not load at boot, and then both are `503`. */
   can_save: boolean
 }
 
 /** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept. Written
- *  to the chip at once and kept only once the chip took it. `400` for a phase without a
- *  transformer, a field out of range or a setting the chip cannot run (the error says which, the
- *  phase unchanged); `503` when `can_save` is false or the loop task is busy. */
+ *  to `meter.json` and the chip at once; anything but `200` leaves the phase as it was. `400` for a
+ *  phase without a transformer, a field out of range or a setting the chip cannot run (the error
+ *  says which); `500` for a meter that failed its setup, a write the chip did not read back or a
+ *  file that was not written; `503` when `can_save` is false or the loop task is busy. */
 export interface MeterSavePayload {
   phase: MeterPhaseName
   turns?: number
@@ -716,9 +717,8 @@ export interface MeterSavePayload {
   pga?: MeterPga
 }
 
-/** POST /meter/reset — drop what the user set on a phase and write its YAML values to the chip.
- *  `400` for a phase without a transformer, `500` when the chip does not take the YAML values (the
- *  user's record is gone all the same), `503` as for a save. */
+/** POST /meter/reset — drop what the user set on a phase, which runs its YAML values again.
+ *  `400`, `500` and `503` as for a save; anything but `200` keeps the record. */
 export interface MeterResetPayload {
   phase: MeterPhaseName
 }

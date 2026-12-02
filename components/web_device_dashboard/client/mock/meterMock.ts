@@ -1,8 +1,8 @@
 // meter_settings for a dev server's mock device, behind GET /meter and POST /meter/save and
 // /reset: each phase's current transformer, with the firmware's refusals, in its order, with its
 // codes and messages. The chip's own refusal is the firmware's gain and PGA rule over the phase's
-// model; a current_peak threshold the gain cannot hold and a write the chip does not read back are
-// device-only. Lives with the client it mocks so the two change together. No Vue, no app aliases
+// model; a current_peak threshold the gain cannot hold, and the 500s (a meter that failed its
+// setup, a write the chip does not read back, a file not written), are device-only. Lives with the client it mocks so the two change together. No Vue, no app aliases
 // and no timers, so node's test runner takes it as it is.
 import type {
   MeterPga,
@@ -42,8 +42,8 @@ export interface MeterMockOptions {
   lineFrequency?: 50 | 60
   /** meter.json at power-on: what the user set, a field left out following the YAML. */
   stored?: ReadonlyArray<Partial<MeterTransformer> & { phase: MeterPhaseName }>
-  /** `nostorage` (the partition did not mount) or `busy` (the loop task misses every other
-   *  request); anything else is a working device. */
+  /** `nostorage` (the partition did not mount), `badfile` (meter.json is there but did not load)
+   *  or `busy` (the loop task misses every other request); anything else is a working device. */
   mode?: string
 }
 
@@ -88,6 +88,7 @@ export function chipTakes(model: MeterPhaseModel, turns: number, pga: MeterPga):
 export function createMeterMock(options: MeterMockOptions) {
   const mode = options.mode ?? ''
   const storage = mode !== 'nostorage'
+  const fileLoaded = storage && mode !== 'badfile'
   const maxShift = Math.fround((255 * 360 * (options.lineFrequency ?? 50)) / 2.048e6)
   const model = (phase: MeterPhaseName) => options.phases.find((p) => p.phase === phase)
 
@@ -99,8 +100,9 @@ export function createMeterMock(options: MeterMockOptions) {
   })
   const chipRuns = (m: MeterPhaseModel, t: MeterTransformer) =>
     chipTakes(m, t.turns, t.pga) && Math.abs(Math.fround((m.boardPhase ?? 0) + t.phase_shift)) <= maxShift
-  // A partition that did not mount gives the boot no record; one the chip refuses is dropped.
-  if (storage) {
+  // Neither a partition that did not mount nor a file that did not load gives the boot any record;
+  // one the chip refuses is dropped.
+  if (fileLoaded) {
     for (const { phase, ...record } of options.stored ?? []) {
       const m = model(phase)
       if (m && chipRuns(m, merge(m, record))) records.set(phase, record)
@@ -122,7 +124,7 @@ export function createMeterMock(options: MeterMockOptions) {
       defaults: { ...m.defaults },
       stored: records.has(m.phase)
     }))
-    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: maxShift }, can_save: storage }
+    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: maxShift }, can_save: fileLoaded }
   }
   const ok = (): MockReply => ({ status: 200, body: settings() as unknown as Record<string, unknown> })
 
@@ -144,11 +146,13 @@ export function createMeterMock(options: MeterMockOptions) {
     }
   }
 
-  /** What every POST checks first, in the firmware's order: the body, the storage, the phase. */
+  /** What every POST checks first, in the firmware's order: the body, the storage, the file, the
+   *  phase. */
   function request(raw: string): { body: Record<string, unknown>; phase: MeterPhaseName } | MockReply {
     const body = parse(raw)
     if (!body) return refuse(400, 'Invalid JSON')
     if (!storage) return refuse(503, 'Meter settings storage unavailable')
+    if (!fileLoaded) return refuse(503, 'meter.json did not load; fix it and reboot')
     const phase = typeof body.phase === 'string' ? body.phase.toUpperCase() : ''
     if (phase !== 'A' && phase !== 'B' && phase !== 'C') return refuse(400, "'phase' must be A, B or C")
     return { body, phase }
@@ -201,7 +205,15 @@ export function createMeterMock(options: MeterMockOptions) {
     const req = request(raw)
     if ('status' in req) return req
     if (busy('write')) return refuse(503, 'Device busy')
-    if (!model(req.phase)) return noTransformer(req.phase)
+    const m = model(req.phase)
+    if (!m) return noTransformer(req.phase)
+    const yaml = m.defaults
+    if (!chipRuns(m, yaml))
+      return refuse(
+        400,
+        `The meter refused phase ${req.phase} at ${yaml.turns.toFixed(2)} turns, phase shift ` +
+          `${yaml.phase_shift.toFixed(3)}, PGA ${yaml.pga}; the device log says why`
+      )
     records.delete(req.phase)
     return ok()
   }

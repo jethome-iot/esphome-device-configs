@@ -44,19 +44,20 @@ class MeterSelect : public select::Select {
 };
 
 /// The current transformers of an atm90e32 as the user set them, kept in meter.json in the
-/// config_json keeper's folder and written to the chip. See README.md.
+/// config_json keeper's folder and written to the chip. The keeper only lends its folder: the file is
+/// no settings type of its, so the entity settings neither list nor reset it. See README.md.
 ///
 /// Everything here runs on the loop task; a web handler hands its calls over.
 class MeterSettings : public Component {
  public:
   void setup() override;
   void dump_config() override;
-  // After the keeper loaded meter.json (HARDWARE + 5); the meter set up long before, at IO.
+  // After the keeper has mounted its folder (HARDWARE + 5); the meter set up long before, at IO.
   float get_setup_priority() const override { return setup_priority::HARDWARE + 4.0f; }
 
   void set_meter(atm90e32::ATM90E32Component *meter) { this->meter_ = meter; }
-  /// Hands the keeper meter.json, which it loads at its setup and saves after a change.
-  void set_keeper(config_json::ConfigJsonKeeper *keeper);
+  /// The keeper whose folder holds meter.json.
+  void set_keeper(config_json::ConfigJsonKeeper *keeper) { this->keeper_ = keeper; }
   void set_line_frequency(int hz) { this->line_frequency_ = hz; }
   void set_turns_number(uint8_t phase, number::Number *number) { this->entities_[phase].turns = number; }
   void set_phase_shift_number(uint8_t phase, number::Number *number) { this->entities_[phase].phase_shift = number; }
@@ -80,24 +81,42 @@ class MeterSettings : public Component {
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
   /// The most PhiX can shift a phase, in degrees at the line frequency: 255 cycles of 2.048 MHz.
   float max_phase_shift() const { return 255.0f * 360.0f * this->line_frequency_ / 2.048e6f; }
-  /// A change made now survives a reboot.
+  /// The keeper's folder can be written.
   bool can_save() const { return this->keeper_ != nullptr && this->keeper_->can_save(); }
+  /// meter.json loaded at boot, or there was none; one that did not waits for a person to fix it.
+  bool file_loaded() const { return this->file_loaded_; }
 
-  /// Checks the fields set in @p update, writes the phase's transformer to the meter, and only
-  /// once the meter took it stores them over the phase's record and saves the file. False, with
-  /// the record and the chip as they were, for a phase without a transformer, a field out of range
-  /// or a setting the meter refuses; @p error then says why.
-  bool change(uint8_t phase, const PhaseRecord &update, std::string *error = nullptr);
-  /// Drops the phase's record and writes its YAML values to the meter. False for a phase without
-  /// a transformer, or when the meter does not take them; the record is gone either way.
-  bool reset(uint8_t phase, std::string *error = nullptr);
+  /// How a change or a reset ended; on anything but OK the record, the file and the chip are as
+  /// they were.
+  enum class Result : uint8_t {
+    OK,
+    /// The request's: a phase without a transformer, a field out of range, or a setting the chip
+    /// cannot run.
+    REFUSED,
+    /// meter.json is there but did not load at boot.
+    UNAVAILABLE,
+    /// The device's: the meter failed its setup, the chip did not read the write back, or the file
+    /// was not written.
+    FAILED,
+  };
+  /// Checks the fields set in @p update and puts them over the phase's record: the file is written,
+  /// then the chip. Without storage the chip alone takes it, until the next reboot. @p error says
+  /// why it did not.
+  Result change(uint8_t phase, const PhaseRecord &update, std::string *error = nullptr);
+  /// Drops the phase's record, in the file and then on the chip, which runs the YAML values again.
+  Result reset(uint8_t phase, std::string *error = nullptr);
 
  protected:
   friend class MeterNumber;
   friend class MeterSelect;
 
+  void load_();
   /// Writes @p next to the meter; on a failure puts back what the meter ran, if anything was written.
   bool write_(uint8_t phase, const Setting &next);
+  /// Writes meter.json with @p record for the phase; false, with the table as it was, when it fails.
+  bool write_file_(uint8_t phase, const PhaseRecord &record);
+  /// The record put in force: checked against the meter, written to the file, then to the chip.
+  Result commit_(uint8_t phase, const PhaseRecord &record, std::string *error);
   Setting merge_(uint8_t phase, const PhaseRecord &record) const;
   void publish_(uint8_t phase);
   void control_number_(uint8_t phase, NumberField field, float value);
@@ -106,6 +125,7 @@ class MeterSettings : public Component {
   atm90e32::ATM90E32Component *meter_{nullptr};
   config_json::ConfigJsonKeeper *keeper_{nullptr};
   MeterFile file_;
+  bool file_loaded_{true};
   int line_frequency_{50};
   std::array<bool, PHASES> has_{};
   std::array<Setting, PHASES> defaults_{};
