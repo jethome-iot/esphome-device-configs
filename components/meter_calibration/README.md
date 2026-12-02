@@ -28,7 +28,7 @@ meter_calibration:
 | Option          | Default | Meaning |
 | --------------- | ------- | ------- |
 | `meter_id`      |         | The `atm90e32` sensor platform to calibrate |
-| `board_info_id` |         | The `jethome_board_info` over the measuring board's EEPROM |
+| `board_info_id` |         | The `jethome_board_info` over the measuring board's EEPROM, with `required: false` |
 | `board_model`   |         | A record for another board model is foreign. Left out, any model is taken |
 
 A meter with `enable_gain_calibration` or `enable_offset_calibration` is refused at build time:

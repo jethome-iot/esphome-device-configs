@@ -79,8 +79,16 @@ def meter(**config):
 
 
 class FinalValidate(unittest.TestCase):
-    def validate(self, sensors):
-        token = fv.full_config.set({"sensor": sensors})
+    def validate(self, sensors, required=False):
+        token = fv.full_config.set(
+            {
+                "sensor": sensors,
+                "jethome_board_info": [
+                    {"id": ID("board_info"), "required": True},
+                    {"id": ID("meter_board"), "required": required},
+                ],
+            }
+        )
         try:
             return meter_calibration.FINAL_VALIDATE_SCHEMA(
                 {"meter_id": ID("meter"), "board_info_id": ID("meter_board")}
@@ -99,6 +107,14 @@ class FinalValidate(unittest.TestCase):
                 ),
             ]
         )
+
+    def test_a_board_info_that_must_find_a_header_is_refused(self):
+        with self.assertRaisesRegex(
+            cv.Invalid,
+            "jethome_board_info 'meter_board' needs required: false: a measuring board's "
+            "EEPROM is blank until the station has calibrated it",
+        ):
+            self.validate([meter()], required=True)
 
     def test_an_id_that_is_not_an_atm90e32_is_refused(self):
         with self.assertRaisesRegex(
