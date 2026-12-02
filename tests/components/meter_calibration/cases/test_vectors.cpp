@@ -39,7 +39,7 @@ TEST(Vectors, TheCasesAreForThisFirmwaresBoard) {
   const JsonDocument doc = cases();
   EXPECT_STREQ(doc["reader_board_model"].as<const char *>(), "JXD-D3-PM3-3");
   EXPECT_EQ(doc["image_size"].as<int>(), 8192);
-  EXPECT_EQ(doc["cases"].size(), 38u);
+  EXPECT_EQ(doc["cases"].size(), 40u);
 }
 
 TEST(Vectors, EveryImageEndsInItsCasesOutcome) {
