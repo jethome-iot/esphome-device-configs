@@ -413,6 +413,8 @@ class CurrentTransformer(unittest.TestCase):
         self.assertEqual(f(48995, 3000, 2, 4.8, 100, 2000, auto), (65327, 1))
         self.assertIsNone(f(48995, 3000, 2, 4.8, 100, 6000, auto))
         self.assertEqual(f(48995, 3000, 2, None, None, 1500, 2), (24498, 2))
+        # 13980.5 rounds away from zero, as the firmware's std::round does.
+        self.assertEqual(f(27961, 3000, 2, None, None, 1500, 2), (13981, 2))
 
     def test_the_pm380_transformer_passes(self):
         extra_config.validate_calibration(self.config())
@@ -452,6 +454,16 @@ class CurrentTransformer(unittest.TestCase):
             extra_config.validate_calibration(
                 self.config({"phase_shift": 1.2}, phase_compensation=1.2)
             )
+
+    def test_a_current_peak_past_the_derived_gain_is_refused(self):
+        conf = self.config(
+            {"turns": 1000.0, "reference_turns": 3000.0, "pga": self.MODES("4X")}
+        )
+        conf["thresholds"] = {"current_peak": 60.0}
+        with self.assertRaisesRegex(cv.Invalid, "16332"):
+            extra_config.validate_calibration(conf)
+        conf["thresholds"] = {"current_peak": 40.0}
+        extra_config.validate_calibration(conf)
 
     def test_the_action_needs_a_field(self):
         with self.assertRaisesRegex(cv.Invalid, "at least one of"):

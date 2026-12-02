@@ -146,11 +146,13 @@ def current_transformer_gain(
     """The gain and PGA code the C++ derives at setup (current_transformer_gain), or None."""
 
     def gain_at(code: int) -> int:
-        return round(
+        # Halves away from zero, as std::round does; Python's round() goes to even.
+        return math.floor(
             reference_gain
             * (turns / reference_turns)
             * (1 << reference_pga)
             / (1 << code)
+            + 0.5
         )
 
     if pga != PGA_AUTO:
@@ -257,6 +259,42 @@ def _validate_current_transformer(config, index, phase, conf, ct, limit) -> None
         )
 
 
+def _validate_current_peak(config: ConfigType) -> None:
+    """OITh is written at the highest current gain the chip runs, the derived ones included."""
+    peak = config.get("thresholds", {}).get("current_peak")
+    if peak is None:
+        return
+    gains = []
+    for phase in PHASES:
+        conf = config.get(phase)
+        if conf is None:
+            continue
+        ct = conf.get(CONF_CURRENT_TRANSFORMER)
+        if ct is None:
+            gains.append(conf["gain_ct"])
+            continue
+        result = current_transformer_gain(
+            conf["gain_ct"],
+            ct.get(CONF_REFERENCE_TURNS, ct[CONF_TURNS]),
+            _reference_pga(config, ct),
+            ct.get(CONF_BURDEN),
+            ct.get(CONF_PGA_DESIGN_CURRENT),
+            ct[CONF_TURNS],
+            ct[CONF_PGA].enum_value,
+        )
+        if result is not None:
+            gains.append(result[0])
+    if not gains:
+        return
+    limit = 65535 * max(gains) / (1000 * math.sqrt(2) * 16384)
+    if peak > limit:
+        raise cv.Invalid(
+            f"thresholds.current_peak ({peak:.1f}) cannot fit the 16-bit threshold register at "
+            f"the current gain the transformers give ({max(gains)}); the highest value that fits "
+            f"is {limit:.1f}."
+        )
+
+
 def validate_calibration(config: ConfigType) -> ConfigType:
     line_frequency = int(config[CONF_LINE_FREQUENCY].enum_value)
     limit = max_phase_compensation(line_frequency)
@@ -290,6 +328,7 @@ def validate_calibration(config: ConfigType) -> ConfigType:
                 "the PGA belongs to the input."
             )
         pga_by_input[source] = (phase, str(pga))
+    _validate_current_peak(config)
     return config
 
 
