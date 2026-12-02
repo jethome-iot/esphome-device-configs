@@ -42,7 +42,8 @@ CSV included.
 
 `littlefs_storage` finds its partition by label, whatever the subtype, so the volume sits on
 `jc_store` (subtype `0x4A`). With a fixed table it adds no row of its own: `partition_size` is a
-configuration error, and `partition_label` must name a data row of the table.
+configuration error, and `partition_label` must name `jc_store`, the row jetcontrol-cpp keeps its
+record store in.
 
 ## Boards on the older table
 

@@ -182,13 +182,13 @@ class FixedTable(unittest.TestCase):
             )
 
     def test_a_label_the_jethome_table_lacks_is_refused(self):
-        for label in ("littlefs", "fsdata", "ota_0"):
+        for label in ("littlefs", "fsdata", "ota_0", "jc_hist"):
             with (
                 self.subTest(label=label),
                 self.assertRaisesRegex(
                     cv.Invalid,
                     f"partition_label '{label}' is not a partition of the "
-                    "jethome_partitions table a volume can take; those are jc_store, jc_hist$",
+                    "jethome_partitions table a volume can take; those are jc_store$",
                 ),
             ):
                 self.validate({"partition_label": label}, self.JETHOME)
@@ -227,6 +227,55 @@ class FixedTable(unittest.TestCase):
             with self.subTest(esp32=esp32):
                 config = self.validate({"partition_size": "2MB"}, {"esp32": esp32})
                 self.assertEqual(config["partition_size"], 2 * 1024 * 1024)
+
+
+class CodeGeneration(unittest.TestCase):
+    """Whether the component adds its partition: never to a table that comes whole."""
+
+    def run_to_code(self, full_config):
+        import asyncio
+        from unittest import mock
+
+        saved = CORE.config
+        CORE.config = full_config
+        try:
+            with (
+                mock.patch.object(littlefs_storage.cg, "new_Pvariable"),
+                mock.patch.object(
+                    littlefs_storage.cg, "register_component", mock.AsyncMock()
+                ),
+                mock.patch.object(littlefs_storage.cg, "add"),
+                mock.patch.object(littlefs_storage.esp32, "require_vfs_dir"),
+                mock.patch.object(littlefs_storage.esp32, "add_idf_component"),
+                mock.patch.object(
+                    littlefs_storage.esp32, "add_partition"
+                ) as add_partition,
+            ):
+                asyncio.run(
+                    littlefs_storage.to_code(
+                        {
+                            "id": "user_storage",
+                            "partition_label": "data",
+                            "base_path": "/littlefs",
+                            "format_if_mount_failed": True,
+                        }
+                    )
+                )
+            return add_partition
+        finally:
+            CORE.config = saved
+
+    def test_a_generated_table_gets_the_partition_at_its_default_size(self):
+        add_partition = self.run_to_code({"esp32": {}})
+        add_partition.assert_called_once_with("data", "data", "littlefs", 1024 * 1024)
+
+    def test_a_fixed_table_gets_no_partition(self):
+        for full_config in (
+            {"esp32": {}, "jethome_partitions": {}},
+            {"esp32": {"partitions": "partitions.csv"}},
+        ):
+            with self.subTest(full_config=full_config):
+                self.run_to_code(full_config).assert_not_called()
 
 
 if __name__ == "__main__":

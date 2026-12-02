@@ -95,13 +95,14 @@ def _final_validate(config):
     return config
 
 
-# Rows ESP-IDF itself owns: a volume there would be formatted over NVS, the boot slot record or a
-# core dump, and the erase switch would wipe them.
-SYSTEM_SUBTYPES = {"nvs", "nvs_keys", "ota", "phy", "coredump"}
+# The row jetcontrol-cpp keeps its record store in and this firmware its volume, the one a handover
+# erases. Every other row is ESP-IDF's (NVS, the boot slot record, a core dump) or jetcontrol-cpp's
+# alone (its history).
+VOLUME_SUBTYPE = "0x4a"
 
 
 def _user_row(row) -> bool:
-    return row.type == "data" and row.subtype not in SYSTEM_SUBTYPES
+    return row.type == "data" and row.subtype.lower() == VOLUME_SUBTYPE
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
