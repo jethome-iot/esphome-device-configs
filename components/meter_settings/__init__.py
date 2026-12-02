@@ -18,6 +18,7 @@ from esphome.const import (
     PLATFORM_HOST,
 )
 from esphome.core import CORE
+from esphome.types import ConfigType
 
 CODEOWNERS = ["@jethome-iot"]
 DEPENDENCIES = ["config_json"]
@@ -126,14 +127,22 @@ def _final_validate(config):
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def phase_shift_bounds(
+    meter: ConfigType, key: str, max_shift: float
+) -> tuple[float, float]:
+    """The shift entity's range: PhiX takes the board's phase_compensation plus the shift, so the
+    shift's own range is the chip's, moved by the board's part."""
+    board = meter.get(key, {}).get(extra_config.CONF_PHASE_COMPENSATION, 0.0)
+    return round(-max_shift - board, 3), round(max_shift - board, 3)
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_meter(await cg.get_variable(config[CONF_METER_ID])))
     cg.add(var.set_keeper(await cg.get_variable(config[CONF_CONFIG_JSON_ID])))
-    line_frequency = meter_config(CORE.config, config[CONF_METER_ID])[
-        CONF_LINE_FREQUENCY
-    ].enum_value
+    meter = meter_config(CORE.config, config[CONF_METER_ID])
+    line_frequency = meter[CONF_LINE_FREQUENCY].enum_value
     cg.add(var.set_line_frequency(line_frequency))
     max_shift = extra_config.max_phase_compensation(line_frequency)
 
@@ -153,13 +162,14 @@ async def to_code(config):
             )
             cg.add(var.set_turns_number(phase, entity))
         if shift := conf.get(CONF_PHASE_SHIFT):
+            low, high = phase_shift_bounds(meter, key, max_shift)
             entity = await number.new_number(
                 shift,
                 var,
                 phase,
                 NumberField.PHASE_SHIFT,
-                min_value=-round(max_shift, 3),
-                max_value=round(max_shift, 3),
+                min_value=low,
+                max_value=high,
                 step=PHASE_SHIFT_STEP,
             )
             cg.add(var.set_phase_shift_number(phase, entity))

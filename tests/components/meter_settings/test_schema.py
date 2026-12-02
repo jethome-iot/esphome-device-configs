@@ -150,5 +150,22 @@ class FinalValidate(unittest.TestCase):
             self.validate([{"platform": "template", "id": ID("meter")}])
 
 
+class PhaseShiftBounds(unittest.TestCase):
+    MAX = 2.241
+
+    def test_without_board_compensation_the_range_is_the_chip_s(self):
+        self.assertEqual(
+            meter_settings.phase_shift_bounds({"phase_a": {}}, "phase_a", self.MAX),
+            (-2.241, 2.241),
+        )
+
+    def test_the_board_s_compensation_moves_the_range(self):
+        meter = {"phase_a": {"phase_compensation": 0.1}}
+        low, high = meter_settings.phase_shift_bounds(meter, "phase_a", self.MAX)
+        self.assertEqual((low, high), (-2.341, 2.141))
+        # -2.3 with +0.1 on the board is -2.2 in PhiX: within the chip's 2.241.
+        self.assertLessEqual(low, -2.3)
+
+
 if __name__ == "__main__":
     unittest.main()
