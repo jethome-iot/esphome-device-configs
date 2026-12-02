@@ -560,19 +560,40 @@ bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, fl
     ESP_LOGW(TAG, "Phase %c: no PGA gives a current gain for %.1f turns; nothing written", "ABC"[phase], turns);
     return false;
   }
+  if (!std::isnan(this->threshold_current_peak_a_)) {
+    // OITh is written at the highest current gain of the configured phases: a gain that leaves no
+    // room for current_peak would have the register clamp it, and the over-current alarm move.
+    uint16_t highest = gain;
+    for (uint8_t p = 0; p < 3; p++) {
+      if (p != phase && this->has_config_current_gain_[p])
+        highest = std::max(highest, this->gain_phase_[p].current_gain);
+    }
+    const float limit = 65535.0f * highest / (1000.0f * std::sqrt(2.0f) * 16384.0f);
+    if (this->threshold_current_peak_a_ > limit) {
+      ESP_LOGW(TAG, "Phase %c: at gain %u current_peak %.1f A cannot fit OITh (at most %.1f A); nothing written",
+               "ABC"[phase], gain, this->threshold_current_peak_a_, limit);
+      return false;
+    }
+  }
   JetHomeCalibrationUpdate update;
   update.current_gain = gain;
   update.pga = code;
   update.phase_degrees = ct.board_phase + phase_shift;
-  if (!this->apply_phase_calibration(phase, update))
-    return false;
-  ct.turns = turns;
-  ct.phase_shift = phase_shift;
-  ct.pga = pga;
-  return true;
+  bool written = false;
+  const bool ok = this->apply_phase_calibration(phase, update, &written);
+  // Once anything went to the chip, it holds this setting (or part of it, which the caller learns
+  // from false): the next change derives from it, not from the one before.
+  if (written) {
+    ct.turns = turns;
+    ct.phase_shift = phase_shift;
+    ct.pga = pga;
+  }
+  return ok;
 }
 
-bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update) {
+bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written) {
+  if (written != nullptr)
+    *written = false;
   if (phase > 2) {
     ESP_LOGW(TAG, "Calibration for phase %u not written: there are phases 0-2", phase);
     return false;
@@ -633,6 +654,8 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
   if (update.fundamental_power_gain.has_value())
     cal.fundamental_power_gain = *update.fundamental_power_gain;
 
+  if (written != nullptr)
+    *written = true;
   if (gains)
     this->write_gains_to_registers_();
   this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x55AA);

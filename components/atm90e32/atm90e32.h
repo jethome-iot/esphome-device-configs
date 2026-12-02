@@ -193,7 +193,9 @@ class ATM90E32Component final : public PollingComponent,
   };
   // Writes the update to the chip at once, under one unlock, and reads it back: true when every
   // register holds what was written. Nothing is stored across a reboot.
-  bool apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update);
+  // written, when given, is set once the first register write is sent: false means a refusal
+  // left the chip untouched.
+  bool apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written = nullptr);
 
   // JetHome: a phase's current transformer (#383). The phase's gain_ct holds for reference_turns at
   // reference_pga; the gain for other turns and another PGA scales from it. pga_design_current is

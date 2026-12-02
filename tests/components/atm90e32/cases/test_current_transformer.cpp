@@ -121,6 +121,46 @@ TEST(CurrentTransformer, ARefusedChangeWritesNothingAndKeepsTheSetting) {
   EXPECT_EQ(access.component.get_current_transformer(0).turns, 3000);
 }
 
+TEST(CurrentTransformer, AChangeThatLeavesNoRoomForTheCurrentPeakIsRefused) {
+  Access access;
+  access.component.set_threshold_current_peak_a(60.0f);
+  // Phase A alone carries a current gain: the others set none, so OITh follows phase A's.
+  access.component.set_ct_gain(0, 48995);
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0, 2);
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.component.set_pga_gain(0x2A);
+  access.configure_chip();
+  access.chip.clear_writes();
+
+  // 1000 turns at 4X: gain 16332, room for about 46 A.
+  EXPECT_FALSE(access.component.apply_current_transformer(0, 1000, 0, 2));
+  EXPECT_TRUE(access.chip.writes().empty());
+  EXPECT_TRUE(access.component.apply_current_transformer(0, 2500, 0, 2));
+}
+
+TEST(CurrentTransformer, AHalfRoundsAwayFromZeroAsTheBuildDoes) {
+  uint16_t gain;
+  uint8_t code;
+  ASSERT_TRUE(C::current_transformer_gain(27961, 3000, 2, 0, 0, 1500, 2, gain, code));
+  EXPECT_EQ(gain, 13981);
+}
+
+TEST(CurrentTransformer, AChangeWrittenButNotReadBackIsTheSettingFromThenOn) {
+  Access access;
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0, 2);
+  configure(access);
+  access.chip.stick(ATM90E32_REGISTER_PHIA);
+
+  EXPECT_FALSE(access.component.apply_current_transformer(0, 2500, 0.5f, 2));
+
+  // Gain and PGA went in; a later shift-only change derives from 2500 turns, not 3000.
+  EXPECT_EQ(access.component.get_current_transformer(0).turns, 2500);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINA), 40829);
+}
+
 TEST(CurrentTransformer, TheActionKeepsWhatItLeavesOut) {
   Access access;
   access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
