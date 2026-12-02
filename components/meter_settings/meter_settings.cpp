@@ -86,6 +86,13 @@ MeterSettings::Setting MeterSettings::setting(uint8_t phase) const {
   return this->merge_(phase, this->file_.record(phase));
 }
 
+MeterSettings::Setting MeterSettings::active(uint8_t phase) const {
+  if (this->meter_ == nullptr || this->meter_->is_failed())
+    return this->setting(phase);
+  const auto running = this->meter_->get_current_transformer(phase);
+  return {running.turns, running.phase_shift, running.pga};
+}
+
 static bool same(const atm90e32::ATM90E32Component::CurrentTransformerSetting &a,
                  const atm90e32::ATM90E32Component::CurrentTransformerSetting &b) {
   return a.turns == b.turns && a.phase_shift == b.phase_shift && a.pga == b.pga;
@@ -155,28 +162,30 @@ bool MeterSettings::reset(uint8_t phase, std::string *error) {
     return false;
   }
   const char name = phase_letter(phase);
-  if (this->stored(phase)) {
-    this->file_.set_record(phase, PhaseRecord{});
-    this->file_.mark_dirty();
-    if (this->keeper_ != nullptr)
-      this->keeper_->save(this->file_.get_key());
-  }
+  // The record goes only once the chip runs the YAML values: a refused reset leaves both the meter
+  // and meter.json on the setting it had, so what is reported is what runs, and a retry can follow.
   const bool ok = this->write_(phase, this->defaults_[phase]);
-  this->publish_(phase);
   if (!ok) {
-    // The record is gone all the same: the next boot writes the YAML values.
+    this->publish_(phase);
     const std::string why = str_sprintf("The meter refused phase %c's YAML values; the device log says why", name);
     ESP_LOGW(TAG, "%s", why.c_str());
     if (error != nullptr)
       *error = why;
     return false;
   }
+  if (this->stored(phase)) {
+    this->file_.set_record(phase, PhaseRecord{});
+    this->file_.mark_dirty();
+    if (this->keeper_ != nullptr)
+      this->keeper_->save(this->file_.get_key());
+  }
+  this->publish_(phase);
   ESP_LOGI(TAG, "Phase %c back to its YAML values", name);
   return true;
 }
 
 void MeterSettings::publish_(uint8_t phase) {
-  const Setting setting = this->setting(phase);
+  const Setting setting = this->active(phase);
   const Entities &entities = this->entities_[phase];
   if (entities.turns != nullptr)
     entities.turns->publish_state(setting.turns);

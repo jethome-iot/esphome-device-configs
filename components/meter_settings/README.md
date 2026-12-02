@@ -57,7 +57,9 @@ run (a gain past 16 bits, a phase shift past what the chip can delay) is refused
 keeps what it had: an entity shows that value again, and the dashboard says why. Without the
 partition a change still applies, and the log says it lasts until the next reboot.
 
-A reset drops what the user set on the phase and writes its YAML values to the chip.
+A reset writes the phase's YAML values to the chip and, once the chip runs them, drops what the
+user set. If the chip refuses them, the phase keeps its setting and its record, and the reset
+can be tried again. The dashboard and the entities always show what the chip runs.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
 
@@ -92,7 +94,7 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
 - `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them; false,
   with nothing changed, for a phase without a transformer, a field out of range or a setting the
   chip refuses
-- `reset(phase, &error)`: drop the phase's record and write its YAML values
+- `reset(phase, &error)`: write the phase's YAML values, and drop its record once the chip runs them
 
 [`web_device_dashboard`](../web_device_dashboard/README.md) reads, changes and resets them over
 HTTP under `/api/device/meter`.
