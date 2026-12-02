@@ -51,15 +51,16 @@ A phase listed here without a `current_transformer:` is refused at build time. T
 
 ## Changes
 
-A change is written to the chip first. Only once the chip took it is it kept, shown on the entities
-and saved, a few seconds later, with any other change made meanwhile. A setting the chip cannot
-run (a gain past 16 bits, a phase shift past what the chip can delay) is refused, and the phase
-keeps what it had: an entity shows that value again, and the dashboard says why. Without the
-partition a change still applies, and the log says it lasts until the next reboot.
+A change is checked against what the chip can run first: a gain past 16 bits, a phase shift past
+what the chip can delay or a gain that leaves no room for the over-current threshold is refused,
+and the phase keeps what it had. Then the file is written at once, then the chip. A chip that does
+not read the write back gets the setting it had again, and so does the file. An entity whose value
+is refused shows the one in force again, and the dashboard says why. Without the partition a change
+still applies, and the log says it lasts until the next reboot.
 
-A reset writes the phase's YAML values to the chip and, once the chip runs them, drops what the
-user set. If the chip refuses them, the phase keeps its setting and its record, and the reset
-can be tried again. The dashboard and the entities always show what the chip runs.
+A reset drops what the user set on the phase the same way, and the chip runs the YAML values again.
+If the chip does not take them, the phase keeps its setting and its record, and the reset can be
+tried again. The dashboard and the entities always show what the chip runs.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
 
@@ -75,10 +76,13 @@ user set; a field left out takes the YAML value:
 `turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`,
 `1x`, `2x` and `4x`. A record that breaks a rule, names a phase without a transformer or holds a
 setting the chip refuses is skipped and the rest load; of two records for one phase the later
-wins. A file that is missing or does not load leaves every phase at its YAML values. While the
-meter failed its own setup, nothing from the file is applied, and nothing in it is lost.
+wins. Without the file every phase runs its YAML values. A file that is there but does not load
+leaves every phase at its YAML values too, and is not written over: changes and resets are refused
+until it is fixed and the device rebooted. While the meter failed its own setup, nothing from the
+file is applied, and nothing in it is lost.
 
-The file is read at boot. It lives on the user partition: an OTA update keeps it, a factory reset
+The file is read at boot. It is the component's own: the keeper only lends its folder, so the entity
+settings neither list it nor clear it. It lives on the user partition: an OTA update keeps it, a factory reset
 wipes it, and a backup of the partition carries it.
 
 ## From lambdas
@@ -90,11 +94,15 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
   YAML; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
 - `stored(phase)`: the phase has a record in the file
 - `max_phase_shift()`: the most the chip can shift a phase at the line frequency, in degrees
-- `can_save()`: a change made now survives a reboot
-- `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them; false,
-  with nothing changed, for a phase without a transformer, a field out of range or a setting the
-  chip refuses
-- `reset(phase, &error)`: write the phase's YAML values, and drop its record once the chip runs them
+- `can_save()`: the keeper's folder can be written; `file_loaded()`: the file loaded at boot or
+  there was none
+- `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them
+- `reset(phase, &error)`: drop the phase's record and run its YAML values
+
+Both answer a `Result`, with nothing changed unless it is `OK`: `REFUSED` for a phase without a
+transformer, a field out of range or a setting the chip cannot run; `UNAVAILABLE` for a file that
+did not load at boot; `FAILED` for a meter that failed its setup, a write the chip did not read
+back or a file that was not written.
 
 [`web_device_dashboard`](../web_device_dashboard/README.md) reads, changes and resets them over
 HTTP under `/api/device/meter`.
@@ -104,6 +112,6 @@ HTTP under `/api/device/meter`.
 `tests/components/meter_settings/` boots the meter over the harness's fake ATM90E32AS, the keeper
 over a directory that stands in for the partition, and the settings with their entities, in the
 firmware's priority order: the file applied to the chip, the records it skips, changes from the API
-and the entities, refused ones, a write the chip does not read back, the reset, and storage that is
-not there; and `web_device_dashboard`'s meter routes over them, every body they take and refuse.
+and the entities, refused ones, a write the chip does not read back, the reset, a file that did not
+load, storage that is not there and the keeper's own settings; and `web_device_dashboard`'s meter routes over them, every body they take and refuse.
 The real LittleFS is out of reach on the host.

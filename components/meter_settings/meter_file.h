@@ -21,6 +21,9 @@ struct PhaseRecord {
   optional<uint8_t> pga;        // a code 0-2, or PGA_AUTO
 
   bool empty() const { return !this->turns.has_value() && !this->phase_shift.has_value() && !this->pga.has_value(); }
+  bool operator==(const PhaseRecord &other) const {
+    return this->turns == other.turns && this->phase_shift == other.phase_shift && this->pga == other.pga;
+  }
 };
 
 /// Above 0 and at most MAX_TURNS.
@@ -42,7 +45,8 @@ class MeterFile : public config_json::SettingsBaseJson {
   const char *get_key() override { return "meter"; }
   bool parse_json(JsonObject root, uint32_t version) override;
   void write_json(JsonObject root, uint32_t version) override;
-  // MeterSettings writes the records to the meter itself: the chip has to take them first.
+  // MeterSettings loads and saves the file itself and writes the records to the chip; a keeper
+  // never holds it.
   void apply() override {}
   size_t size() override;
   void reset() override;

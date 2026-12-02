@@ -10,6 +10,11 @@ namespace esphome::meter_settings::testing {
 namespace {
 
 using C = ATM90E32Component;
+using Result = MeterSettings::Result;
+constexpr Result OK = Result::OK;
+constexpr Result REFUSED = Result::REFUSED;
+constexpr Result FAILED = Result::FAILED;
+constexpr Result UNAVAILABLE = Result::UNAVAILABLE;
 
 JsonDocument parse(const std::string &text) {
   JsonDocument doc;
@@ -108,8 +113,45 @@ TEST_F(Settings, AFileThatDoesNotParseLeavesTheYamlValuesAndTheFile) {
 
   EXPECT_FALSE(this->rig->settings.stored(0));
   EXPECT_EQ(this->gain(0), 48995);
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
   EXPECT_EQ(read_file(), "{oops");
+}
+
+TEST_F(Settings, AFileThatDidNotLoadRefusesEveryChangeUntilFixed) {
+  write_file("{oops");
+  this->rig->boot();
+  ASSERT_FALSE(this->rig->settings.file_loaded());
+  this->rig->chip.clear_writes();
+
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), UNAVAILABLE);
+  EXPECT_EQ(error, "meter.json did not load; fix it and reboot");
+  EXPECT_EQ(this->rig->settings.reset(0, &error), UNAVAILABLE);
+  // An entity is refused the same way, and shows the value in force.
+  this->rig->turns_a.make_call().set_value(2000).perform();
+  EXPECT_EQ(this->rig->turns_a.state, 3000);
+  EXPECT_TRUE(this->rig->chip.writes().empty());
+  EXPECT_EQ(read_file(), "{oops");
+}
+
+TEST_F(Settings, AMissingFileIsNoFailure) {
+  this->rig->boot();
+  EXPECT_TRUE(this->rig->settings.file_loaded());
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), OK) << error;
+  EXPECT_TRUE(file_exists());
+}
+
+TEST_F(Settings, TheKeeperNeitherHoldsNorResetsMeterJson) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
+  this->rig->boot();
+  const std::string before = read_file();
+
+  EXPECT_TRUE(this->rig->keeper.settings().empty());
+  EXPECT_EQ(this->rig->keeper.get_settings("meter"), nullptr);
+  this->rig->keeper.reset_all();
+  EXPECT_EQ(read_file(), before);
+  EXPECT_TRUE(this->rig->settings.stored(0));
+  EXPECT_EQ(this->gain(0), 65327);
 }
 
 TEST_F(Settings, ARecordThePhaseCannotTakeIsDroppedAndTheYamlValuesStay) {
@@ -125,7 +167,6 @@ TEST_F(Settings, ARecordThePhaseCannotTakeIsDroppedAndTheYamlValuesStay) {
   EXPECT_TRUE(log().has_warning("the meter refused phase A's record"));
   EXPECT_TRUE(log().has_warning("phase C has no current transformer"));
   // Dropped from what is in force, not from the disk: nothing was saved.
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
   EXPECT_NE(read_file().find("6000"), std::string::npos);
 }
 
@@ -138,7 +179,8 @@ TEST_F(Settings, AMeterThatFailedSetupKeepsTheRecordsUnapplied) {
   EXPECT_TRUE(this->rig->settings.stored(0));
   EXPECT_TRUE(log().has_warning("phase A not applied, the meter failed setup"));
   std::string error;
-  EXPECT_FALSE(this->rig->settings.change(0, turns(1000), &error));
+  EXPECT_EQ(this->rig->settings.change(0, turns(1000), &error), FAILED);
+  EXPECT_EQ(error, "The meter failed its setup; nothing was written");
   EXPECT_EQ(this->rig->settings.setting(0).turns, 2000);
   // Nothing reached the chip, so there was nothing to put back.
   EXPECT_FALSE(log().has_error("did not go back"));
@@ -150,11 +192,10 @@ TEST_F(Settings, AChangeGoesToTheChipThenToTheFile) {
   this->rig->boot();
 
   std::string error;
-  ASSERT_TRUE(this->rig->settings.change(0, turns(2000), &error)) << error;
+  ASSERT_EQ(this->rig->settings.change(0, turns(2000), &error), OK) << error;
   EXPECT_EQ(this->gain(0), 65327);
   EXPECT_EQ(this->pga(0), 1);
   EXPECT_EQ(this->rig->turns_a.state, 2000);
-  this->rig->flush();
   JsonDocument doc = parse(read_file());
   EXPECT_EQ(doc["version"].as<int>(), 1);
   ASSERT_EQ(doc["records"].size(), 1u);
@@ -166,10 +207,9 @@ TEST_F(Settings, AChangeGoesToTheChipThenToTheFile) {
 
   PhaseRecord pga;
   pga.pga = 2;
-  ASSERT_TRUE(this->rig->settings.change(0, pga, &error)) << error;
+  ASSERT_EQ(this->rig->settings.change(0, pga, &error), OK) << error;
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->gain(0), 32663);  // 48995 x 2000 / 3000 at 4X
-  this->rig->flush();
   doc = parse(read_file());
   EXPECT_EQ(doc["records"][0]["turns"].as<int>(), 2000);
   EXPECT_EQ(doc["records"][0]["pga"].as<std::string>(), "4x");
@@ -181,17 +221,17 @@ TEST_F(Settings, ARefusedChangeLeavesTheChipTheRecordAndTheFile) {
   this->rig->chip.clear_writes();
 
   std::string error;
-  EXPECT_FALSE(this->rig->settings.change(0, turns(6000), &error));
+  EXPECT_EQ(this->rig->settings.change(0, turns(6000), &error), REFUSED);
   EXPECT_EQ(error, "The meter refused phase A at 6000.00 turns, phase shift 0.000, PGA auto; the device log says why");
   EXPECT_TRUE(this->rig->chip.writes().empty());
   EXPECT_EQ(this->rig->settings.setting(0).turns, 2000);
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  EXPECT_EQ(read_file().find("6000"), std::string::npos);
   EXPECT_EQ(this->rig->turns_a.state, 2000);
 
   // 3000 turns at a set 2X: 97990, past 16 bits.
   PhaseRecord pga;
   pga.pga = 1;
-  EXPECT_FALSE(this->rig->settings.change(1, pga, &error));
+  EXPECT_EQ(this->rig->settings.change(1, pga, &error), REFUSED);
   EXPECT_EQ(this->rig->settings.setting(1).pga, 2);
 }
 
@@ -200,25 +240,25 @@ TEST_F(Settings, AValueOutOfRangeIsRefusedBeforeTheMeterSeesIt) {
   this->rig->chip.clear_writes();
 
   std::string error;
-  EXPECT_FALSE(this->rig->settings.change(0, turns(0), &error));
+  EXPECT_EQ(this->rig->settings.change(0, turns(0), &error), REFUSED);
   EXPECT_EQ(error, "'turns' must be above 0 and at most 100000");
-  EXPECT_FALSE(this->rig->settings.change(0, turns(100000.5f), &error));
-  EXPECT_FALSE(this->rig->settings.change(0, turns(NAN), &error));
+  EXPECT_EQ(this->rig->settings.change(0, turns(100000.5f), &error), REFUSED);
+  EXPECT_EQ(this->rig->settings.change(0, turns(NAN), &error), REFUSED);
   PhaseRecord shift;
   shift.phase_shift = INFINITY;
-  EXPECT_FALSE(this->rig->settings.change(0, shift, &error));
+  EXPECT_EQ(this->rig->settings.change(0, shift, &error), REFUSED);
   EXPECT_EQ(error, "'phase_shift' must be a number of degrees");
   PhaseRecord pga;
   pga.pga = 3;
-  EXPECT_FALSE(this->rig->settings.change(0, pga, &error));
+  EXPECT_EQ(this->rig->settings.change(0, pga, &error), REFUSED);
   EXPECT_EQ(error, "'pga' must be auto, 1x, 2x or 4x");
-  EXPECT_FALSE(this->rig->settings.change(0, PhaseRecord{}, &error));
+  EXPECT_EQ(this->rig->settings.change(0, PhaseRecord{}, &error), REFUSED);
   EXPECT_EQ(error, "Nothing to change: give turns, phase_shift or pga");
-  EXPECT_FALSE(this->rig->settings.change(2, turns(2000), &error));
+  EXPECT_EQ(this->rig->settings.change(2, turns(2000), &error), REFUSED);
   EXPECT_EQ(error, "Phase C has no current transformer");
-  EXPECT_FALSE(this->rig->settings.change(7, turns(2000), &error));
+  EXPECT_EQ(this->rig->settings.change(7, turns(2000), &error), REFUSED);
   EXPECT_TRUE(this->rig->chip.writes().empty());
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  EXPECT_FALSE(file_exists());
 }
 
 TEST_F(Settings, AWriteTheChipDoesNotReadBackIsUndone) {
@@ -226,13 +266,15 @@ TEST_F(Settings, AWriteTheChipDoesNotReadBackIsUndone) {
   this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);
 
   std::string error;
-  EXPECT_FALSE(this->rig->settings.change(0, turns(2000), &error));
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), FAILED);
+  EXPECT_EQ(error, "The meter did not take phase A's setting; the device log says why");
   // The meter's model and the chip are back where they were, and nothing was stored.
   EXPECT_EQ(this->rig->meter.get_current_transformer(0).turns, 3000);
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->gain(0), 48995);
   EXPECT_FALSE(this->rig->settings.stored(0));
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  // The file went first and is back as it was.
+  EXPECT_EQ(read_file().find("2000"), std::string::npos);
 }
 
 TEST_F(Settings, AResetDropsTheRecordAndWritesTheYamlValues) {
@@ -241,21 +283,20 @@ TEST_F(Settings, AResetDropsTheRecordAndWritesTheYamlValues) {
   ASSERT_EQ(this->pga(0), 0);
 
   std::string error;
-  ASSERT_TRUE(this->rig->settings.reset(0, &error)) << error;
+  ASSERT_EQ(this->rig->settings.reset(0, &error), OK) << error;
   EXPECT_FALSE(this->rig->settings.stored(0));
   EXPECT_EQ(this->gain(0), 48995);
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->rig->turns_a.state, 3000);
   EXPECT_EQ(std::string(this->rig->pga_a.current_option().c_str()), "auto");
-  this->rig->flush();
   JsonDocument doc = parse(read_file());
   ASSERT_EQ(doc["records"].size(), 1u);
   EXPECT_EQ(doc["records"][0]["phase"].as<std::string>(), "B");
 
   // A phase with nothing stored has nothing to save.
-  ASSERT_TRUE(this->rig->settings.reset(0, &error));
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
-  EXPECT_FALSE(this->rig->settings.reset(2, &error));
+  ASSERT_EQ(this->rig->settings.reset(0, &error), OK);
+  EXPECT_EQ(parse(read_file())["records"].size(), 1u);
+  EXPECT_EQ(this->rig->settings.reset(2, &error), REFUSED);
   EXPECT_EQ(error, "Phase C has no current transformer");
 }
 
@@ -268,13 +309,13 @@ TEST_F(Settings, AResetTheChipRefusesKeepsTheRecordAndReportsWhatRuns) {
   this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);
 
   std::string error;
-  EXPECT_FALSE(this->rig->settings.reset(0, &error));
+  EXPECT_EQ(this->rig->settings.reset(0, &error), FAILED);
 
   EXPECT_TRUE(this->rig->settings.stored(0));
   EXPECT_EQ(this->gain(0), gain_3500);
   EXPECT_EQ(this->rig->settings.active(0).turns, 3500);
   EXPECT_EQ(this->rig->turns_a.state, 3500);
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  EXPECT_NE(read_file().find("3500"), std::string::npos);
 }
 
 // --- The entities ---
@@ -291,7 +332,6 @@ TEST_F(Settings, AnEntityChangeIsWrittenAndStored) {
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->gain(0), 32663);
   EXPECT_EQ(std::string(this->rig->pga_a.current_option().c_str()), "4x");
-  this->rig->flush();
   JsonDocument doc = parse(read_file());
   EXPECT_EQ(doc["records"][0]["turns"].as<int>(), 2000);
   EXPECT_FLOAT_EQ(doc["records"][0]["phase_shift"].as<float>(), 0.25f);
@@ -307,7 +347,7 @@ TEST_F(Settings, AnEntityTheMeterRefusesShowsTheValueInForce) {
   // 7000 turns at phase B's 4X: past 16 bits.
   this->rig->turns_b.make_call().set_value(7000).perform();
   EXPECT_EQ(this->rig->turns_b.state, 3000);
-  EXPECT_FALSE(this->rig->keeper.is_save_pending());
+  EXPECT_FALSE(file_exists());
 }
 
 TEST_F(Settings, WithoutStorageAChangeStillAppliesAndSaysItWillNotLast) {
@@ -320,10 +360,10 @@ TEST_F(Settings, WithoutStorageAChangeStillAppliesAndSaysItWillNotLast) {
   EXPECT_FALSE(this->rig->settings.stored(0));
 
   std::string error;
-  ASSERT_TRUE(this->rig->settings.change(0, turns(1000), &error)) << error;
+  ASSERT_EQ(this->rig->settings.change(0, turns(1000), &error), OK) << error;
   EXPECT_EQ(this->gain(0), 65327);
   EXPECT_EQ(this->pga(0), 0);
-  EXPECT_TRUE(log().has_error("the change lasts until the next reboot only"));
+  EXPECT_TRUE(log().has_warning("phase A's change lasts until the next reboot only"));
   EXPECT_NE(read_file().find("2000"), std::string::npos);
 }
 

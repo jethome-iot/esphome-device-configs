@@ -65,8 +65,8 @@ class LogCapture {
 inline LogCapture &log() { return LogCapture::instance(); }
 
 // One device: the meter over the fake chip, as test.yaml configures it, the keeper over a
-// directory, and the settings with their entities. Never freed: a pending save is a scheduler entry
-// pointing at the keeper, and the keeper holds the settings' file.
+// directory, and the settings with their entities. Never freed: the keeper registered itself as the
+// global one the dashboard reads.
 struct Rig {
   FakeATM90E32 chip;
   spi::NullPin cs;
@@ -123,12 +123,6 @@ struct Rig {
     this->keeper.setup();
     this->settings.setup();
   }
-
-  // A pending save written now, rather than after the keeper's delay.
-  void flush() {
-    ASSERT_TRUE(this->keeper.is_save_pending());
-    this->keeper.save_immediate();
-  }
 };
 
 inline std::vector<Rig *> &rigs() {
@@ -163,8 +157,6 @@ class Settings : public ::testing::Test {
     this->rig = new Rig();
     rigs().push_back(this->rig);
   }
-
-  void TearDown() override { this->rig->keeper.cancel_pending_save(); }
 
   // The fake chip's registers for a phase.
   uint16_t gain(uint8_t phase) const {

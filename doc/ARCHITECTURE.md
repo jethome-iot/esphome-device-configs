@@ -199,8 +199,10 @@ stored bindings to `bindings`, which looks an input up as it takes a binding, an
 and after the thermostats have claimed their relays, and drives the `Follow` relays they left free
 once there; until then input changes are ignored. A relay whose start mode closes it at boot
 stays closed until its thermostat's first loop pass. See [ENTITY_SETTINGS.md](ENTITY_SETTINGS.md).
-`meter_settings` sets up at `HARDWARE + 4`, right after the keeper has loaded `meter.json`, and
-writes it to the `atm90e32`, which configured the chip from its YAML at `IO`.
+`meter_settings` sets up at `HARDWARE + 4`, once the keeper has its folder, reads `meter.json`
+there itself, as `virtual_inputs` does its file, and writes it to the `atm90e32`, which configured
+the chip from its YAML at `IO`. The file is no settings type of the keeper's, so the entity settings
+neither list nor reset it.
 `timezone_settings` sets up at `HARDWARE - 1`, right after the globals have restored Home
 Assistant's zone at `HARDWARE`, and puts the zone in effect before anything that reads the local
 time sets up. `ntp_servers` sets up at `BEFORE_CONNECTION - 1`, right after `sntp_time` has

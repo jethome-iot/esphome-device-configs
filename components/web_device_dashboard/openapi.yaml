@@ -1817,10 +1817,9 @@ paths:
       summary: Change a phase's current transformer.
       description: >-
         Any of `turns`, `phase_shift` and `pga`; the rest stay as they are.
-        Written to the chip at once, and kept only once the chip took it: a
-        setting the chip cannot run leaves the phase, the chip and the file as
-        they were. Saved to `meter.json` a few seconds later, with no
-        confirmation and no reboot.
+        Checked against what the chip can run, then written to `meter.json`
+        and to the chip at once, with no confirmation and no reboot. Anything
+        but `200` leaves the phase, the file and the chip as they were.
       requestBody:
         required: true
         content:
@@ -1844,9 +1843,8 @@ paths:
             not `A`, `B` or `C` or has no transformer, none of the three fields,
             a field that is out of range or not of its type (`null` included),
             or a setting the chip cannot run: a gain past 16 bits at every PGA
-            allowed, a phase shift past what the chip can delay, a gain that
-            leaves no room for the over-current threshold, or a write the chip
-            did not read back. Nothing changed.
+            allowed, a phase shift past what the chip can delay, or a gain that
+            leaves no room for the over-current threshold. Nothing changed.
           content:
             application/json:
               schema:
@@ -1880,6 +1878,8 @@ paths:
           $ref: "#/components/responses/BodyTooLarge"
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/MeterWriteFailed"
         "503":
           $ref: "#/components/responses/MeterUnwritable"
 
@@ -1889,8 +1889,10 @@ paths:
       operationId: resetMeterPhase
       summary: Put a phase back to its YAML values.
       description: >-
-        Drops what the user set on the phase and writes its YAML values to the
-        chip. A phase with nothing set is written again all the same.
+        Drops what the user set on the phase, in `meter.json` and then on the
+        chip, which runs its YAML values again. A phase with nothing set is
+        written to the chip again all the same. Anything but `200` leaves the
+        phase, the file and the chip as they were.
       requestBody:
         required: true
         content:
@@ -1908,8 +1910,9 @@ paths:
                 $ref: "#/components/schemas/MeterSettings"
         "400":
           description: >-
-            A body that is not a JSON object (`Invalid JSON`), or a `phase` that
-            is not `A`, `B` or `C` or has no transformer. Nothing changed.
+            A body that is not a JSON object (`Invalid JSON`), a `phase` that is
+            not `A`, `B` or `C` or has no transformer, or YAML values the chip
+            cannot run beside the other phases' gains. Nothing changed.
           content:
             application/json:
               schema:
@@ -1926,16 +1929,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
         "500":
-          description: >-
-            The chip did not take the YAML values. What the user set is gone all
-            the same, so the next boot writes them. The log says why.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-              example:
-                success: false
-                error: The meter refused phase A's YAML values; the device log says why
+          $ref: "#/components/responses/MeterWriteFailed"
         "503":
           $ref: "#/components/responses/MeterUnwritable"
 
@@ -2135,11 +2129,36 @@ components:
               value:
                 success: false
                 error: Not found
+    MeterWriteFailed:
+      description: >-
+        The device's fault: the meter failed its setup, the chip did not read
+        the write back (it gets its setting back), or `meter.json` could not be
+        written. Nothing changed; the log says why.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          examples:
+            failed:
+              value:
+                success: false
+                error: The meter failed its setup; nothing was written
+            readback:
+              value:
+                success: false
+                error: The meter did not take phase A's setting; the device log says why
+            file:
+              value:
+                success: false
+                error: meter.json was not written; nothing changed
     MeterUnwritable:
       description: >-
         The user partition did not mount (`Meter settings storage
-        unavailable`), so `can_save` is false; or the loop task did not take
-        the request in time (`Device busy`). Nothing changed.
+        unavailable`); `meter.json` is there but did not load at boot, so it
+        waits for a person to fix it and a reboot (`meter.json did not load;
+        fix it and reboot`) — `can_save` is false in both cases; or the loop
+        task did not take the request in time (`Device busy`). Nothing
+        changed.
       content:
         application/json:
           schema:
@@ -2149,6 +2168,10 @@ components:
               value:
                 success: false
                 error: Meter settings storage unavailable
+            unloaded:
+              value:
+                success: false
+                error: meter.json did not load; fix it and reboot
             busy:
               value:
                 success: false
@@ -3752,7 +3775,8 @@ components:
           type: boolean
           description: >-
             A save or a reset can be kept. False when the user partition did not
-            mount; both routes are `503` then.
+            mount, or `meter.json` is there but did not load at boot; both
+            routes are `503` then.
       example:
         phases:
           - phase: A
