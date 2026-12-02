@@ -4,7 +4,7 @@
 # on the host; no bus is opened.
 esphome:
   name: atm90e32-test
-  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/fake_atm90e32.h, cases]
   libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
