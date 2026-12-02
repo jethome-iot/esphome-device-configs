@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
@@ -11,6 +12,14 @@ namespace esphome::littlefs_storage {
 /// What the NVS record says. Three outcomes, not two: a record that cannot be read is not the
 /// same answer as one that says no wipe was asked for.
 enum class WipeRequest : uint8_t { NONE, PENDING, UNKNOWN };
+
+struct EraseResult {
+  bool ok{false};
+  // How far the erase got: the whole partition on success.
+  size_t bytes{0};
+  // Why it stopped, when it did.
+  const char *error{nullptr};
+};
 
 class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbstract {
  public:
@@ -26,6 +35,16 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   // Wipes the partition at the next boot, or right away when the request cannot be recorded.
   // Call after global_preferences->reset(): it erases NVS.
   bool request_format() override;
+
+  // Stops serving the volume for the rest of the run and refuses every later wipe: the file API
+  // asks is_mounted() before each request. The VFS stays registered, since unregistering frees what
+  // an operation already running on the web server's task still holds; writers that flush at
+  // shutdown still reach it. Whoever erases afterwards stops those first.
+  void release();
+  // Releases the volume, then erases the whole partition for the firmware that boots next. Main
+  // loop only, as the last thing before a reboot, so nothing writes the region afterwards.
+  EraseResult erase_partition();
+  const std::string &get_partition_label() const { return this->partition_label_; }
 
   bool is_mounted() const override { return this->mounted_; }
   const std::string &get_base_path() const override { return this->base_path_; }
@@ -46,7 +65,10 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   std::string partition_label_;
   std::string base_path_;
   bool format_if_mount_failed_{true};
-  bool mounted_{false};
+  // Read by the file API on the web server's task too.
+  std::atomic<bool> mounted_{false};
+  // Given up by release(): nothing mounts or wipes it again in this run.
+  bool released_{false};
 };
 
 }  // namespace esphome::littlefs_storage

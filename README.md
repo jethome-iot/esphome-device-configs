@@ -49,7 +49,8 @@ no recompile.
   request, with a rollback to the previous one ([details](doc/RELEASE.md#updates-on-the-device))
 - **Files and crash reports**: a 4 MB user partition, kept across updates and served over HTTP;
   after a crash the device saves a report there ([files](components/web_file_browser/README.md),
-  [crash reports](components/crash_report/README.md))
+  [crash reports](components/crash_report/README.md)). **Erase storage on the next update**, off
+  at every boot, has the next successful firmware update erase it
 
 ## Getting started
 
@@ -68,7 +69,7 @@ esphome run devices/JXD/jxd-r6-e1eth-lcd.yaml   # first flash, over USB
 
 Later builds go over the network while **Allow uploads from ESPHome** is on
 ([Uploads from ESPHome](doc/HOME_ASSISTANT.md#uploads-from-esphome)). A change to the partition
-table, such as the size of the storage partition, still needs USB: OTA keeps the table it finds.
+table still needs USB: OTA keeps the table it finds.
 
 ```bash
 esphome run devices/JXD/jxd-r6-e1eth-lcd.yaml --device <IP_ADDRESS>
@@ -76,6 +77,28 @@ esphome run devices/JXD/jxd-r6-e1eth-lcd.yaml --device <IP_ADDRESS>
 
 The ESPHome Builder add-on imports these configs from `dist/`. A firmware built there is yours to
 update: it gets no updates from JetHome.
+
+### Moving from 2026.11 or earlier
+
+Releases after 2026.11.0.0 lay out the flash the way JetHome's other firmware for these boards
+does. A board flashed with 2026.11.0.0 or an earlier release keeps its old layout, because an
+update over the network cannot change it. Offered the new release, such a board installs it,
+fails to start it and goes back to its firmware by itself, and the update stays on offer.
+
+Move it once over USB: erase the whole flash, then write the factory image of the release from
+its GitHub release page.
+
+```bash
+python -m esptool --chip esp32 --port <PORT> erase-flash
+python -m esptool --chip esp32 --port <PORT> write-flash 0x0 jxd-r6-e1eth-lcd-<version>-factory.bin
+```
+
+From the sources, `esphome run devices/JXD/<device>.yaml` over USB after the erase does the
+same. The move clears the settings, the network, the Home Assistant key and the files, and the
+web password goes back to `admin` / `admin`.
+
+A firmware built in the ESPHome Builder from an older `dist/` is in the same position: after
+importing the new one, install it once over USB, after the same erase.
 
 ### First steps
 

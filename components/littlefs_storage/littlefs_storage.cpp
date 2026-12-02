@@ -1,7 +1,10 @@
 #include "littlefs_storage.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 #include <esp_littlefs.h>
+#include <esp_partition.h>
+#include <algorithm>
 #include <nvs.h>
 #include <nvs_flash.h>
 
@@ -80,6 +83,10 @@ void LittleFSStorage::dump_config() {
 }
 
 bool LittleFSStorage::request_format() {
+  if (this->released_) {
+    ESP_LOGE(TAG, "'%s' was released for erasing; nothing to wipe", this->partition_label_.c_str());
+    return false;
+  }
   esp_err_t err = this->record_format_request_();
   if (err == ESP_OK)
     return true;
@@ -163,6 +170,39 @@ bool LittleFSStorage::clear_format_request_() {
     return false;
   }
   return true;
+}
+
+void LittleFSStorage::release() {
+  this->released_ = true;
+  this->mounted_ = false;
+}
+
+EraseResult LittleFSStorage::erase_partition() {
+  // The erase unit of the flash: one feed of the watchdog per block keeps a 4 MB erase, tens of
+  // seconds on the loop task, from reading as a hang.
+  static constexpr size_t ERASE_BLOCK = 64 * 1024;
+
+  EraseResult result;
+  this->release();
+  const esp_partition_t *partition =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, this->partition_label_.c_str());
+  if (partition == nullptr) {
+    result.error = "partition not found";
+    return result;
+  }
+  const size_t size = partition->size;
+  for (size_t offset = 0; offset < size; offset += ERASE_BLOCK) {
+    const size_t length = std::min<size_t>(ERASE_BLOCK, size - offset);
+    esp_err_t err = esp_partition_erase_range(partition, offset, length);
+    if (err != ESP_OK) {
+      result.error = esp_err_to_name(err);
+      return result;
+    }
+    result.bytes = offset + length;
+    App.feed_wdt();
+  }
+  result.ok = true;
+  return result;
 }
 
 filesystem_storage_abstract::StorageInfo LittleFSStorage::get_storage_info() const {

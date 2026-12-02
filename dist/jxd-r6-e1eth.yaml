@@ -297,6 +297,13 @@ switch:
       number: 5
       mode:
         output: true
+  - platform: storage_erase
+    id: storage_erase_request
+    name: Erase storage on the next update
+    storage: user_storage
+    disabled_by_default: true
+    web_server:
+      sorting_group_id: group_system
 preferences:
   flash_write_interval: 5s
 external_components:
@@ -308,6 +315,7 @@ external_components:
     components:
       - i2c_eeprom
       - jethome_board_info
+      - jethome_partitions
       - status_indicator
   - source:
       type: git
@@ -414,6 +422,7 @@ external_components:
       - littlefs_storage
       - config_base
       - config_json
+      - storage_erase
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
@@ -454,6 +463,7 @@ external_components:
     components:
       - web_file_browser
       - web_origin_guard
+jethome_partitions: null
 i2c_eeprom:
   - id: eeprom_cpu
     size: 64KB
@@ -1189,8 +1199,7 @@ schedules:
   time_id: pcf8563_time
 littlefs_storage:
   id: user_storage
-  partition_label: littlefs
-  partition_size: 4MB
+  partition_label: jc_store
   base_path: /littlefs
 config_json:
   id: config_json_keeper

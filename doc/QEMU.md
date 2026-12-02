@@ -246,3 +246,7 @@ survive restarts. It is rebuilt from the firmware whenever that firmware is newe
 rebuild starts from blank flash**; `--fresh` forces the same on demand, and `run --no-build`
 keeps state across a code change. The padding matters — `truncate` would pad with zeros and
 leave NVS and LittleFS reading garbage instead of blank flash.
+
+The image is laid out by the board's partition table ([JETCONTROL.md](JETCONTROL.md)). One kept
+from a build of 2026.11.0.0 or earlier has the old layout: a firmware of this tree booted on it
+stops and rolls back, so start it with `--fresh`.
