@@ -64,6 +64,51 @@ TEST(Encoding, Utf8TextIsJsonAndInvalidUtf8IsNot) {
   EXPECT_EQ(parse(bad), Outcome::CORRUPT);
 }
 
+// A version 2 file around one value: unsupported when the value is JSON, corrupt when it is not.
+std::string v2_with(const std::string &value) { return "{\"format_version\":2,\"x\":" + value + "}"; }
+
+TEST(Encoding, EveryJsonValueShapeIsCheckedBeforeTheVersion) {
+  for (const char *good : {"\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\\u12aF\"", "-0", "0.5", "-1.25e+3", "1E-2", "true",
+                           "false", "null", "[]", "{}", "[[[[[1]]]]]", "\"\xF0\x9F\x98\x80\""}) {
+    SCOPED_TRACE(good);
+    EXPECT_EQ(parse(v2_with(good)), Outcome::UNSUPPORTED);
+  }
+  for (const char *bad : {"\"\\x\"",
+                          "\"\\u12G4\"",
+                          "\"\\u12\"",
+                          "1.",
+                          "-",
+                          "1e",
+                          "1e+",
+                          "+1",
+                          ".5",
+                          "01",
+                          "tru",
+                          "nul",
+                          "[1 2]",
+                          "[1,]",
+                          "{\"a\"}",
+                          "{\"a\":1,}",
+                          "\"\xED\xA0\x80\"",
+                          "\"\xF4\x90\x80\x80\"",
+                          "\"\xE2\x82\"",
+                          "\"\xF8\x88\x80\x80\x80\"",
+                          "\"abc"}) {
+    SCOPED_TRACE(bad);
+    EXPECT_EQ(parse(v2_with(bad)), Outcome::CORRUPT);
+  }
+}
+
+TEST(Encoding, NestingPastSixteenLevelsIsCorrupt) {
+  EXPECT_EQ(parse(v2_with(std::string(14, '[') + std::string(14, ']'))), Outcome::UNSUPPORTED);
+  EXPECT_EQ(parse(v2_with(std::string(16, '[') + std::string(16, ']'))), Outcome::CORRUPT);
+}
+
+TEST(Schema, ANulInAStringIsNotPrintableText) {
+  EXPECT_EQ(parse(full_with("\"board_serial\":\"PM33-2026-000123\"", "\"board_serial\":\"PM33\\u0000-2026\"")),
+            Outcome::CORRUPT);
+}
+
 TEST(Version, AnUnknownVersionIsUnsupportedWhateverElseTheFileHolds) {
   std::string why;
   EXPECT_EQ(parse("{\"format_version\":2,\"anything\":true}", nullptr, &why), Outcome::UNSUPPORTED);
