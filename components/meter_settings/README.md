@@ -47,7 +47,8 @@ A phase listed here without a `current_transformer:` is refused at build time. T
 - `turns`: 0.01 to 100000, in hundredths: a calibration measures fractions of a turn.
 - `phase_shift`: degrees, within what the chip can shift at the line frequency (±2.241° at 50 Hz,
   ±2.689° at 60 Hz), in thousandths. The phase's own `phase_compensation` adds to it, or the
-  board's phase from its factory calibration, which the chip then holds to the same limit.
+  board's phase from its factory calibration, and the range moves by it: the one in force at
+  boot.
 - `pga`: `auto`, `1x`, `2x` or `4x`. `auto` takes the highest PGA the transformer's
   `pga_design_current` fits.
 
