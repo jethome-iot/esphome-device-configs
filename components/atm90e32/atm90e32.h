@@ -224,6 +224,9 @@ class ATM90E32Component final : public PollingComponent,
   // Changes a phase's transformer at run time: its turns, its phase shift, and its PGA (a code, or
   // PGA_AUTO). Writes through apply_phase_calibration(); false when refused or not read back.
   bool apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga);
+  // JetHome: whether apply_current_transformer() would pass every check it makes before its first
+  // write, so a caller can tell a setting the meter cannot take from a write that fails. Writes nothing.
+  bool can_apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga) const;
   struct CurrentTransformerSetting {
     float turns;
     float phase_shift;
@@ -531,6 +534,10 @@ class ATM90E32Component final : public PollingComponent,
   } jh_ct_[3];
   void prepare_jethome_ct_();
   bool apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written);
+  // JetHome: the checks before the first write of the two above; each logs why it refuses.
+  bool check_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update) const;
+  bool current_transformer_update_(uint8_t phase, float turns, float phase_shift, uint8_t pga,
+                                   JetHomeCalibrationUpdate &update) const;
   void write_jethome_calibration_();
   bool verify_jethome_calibration_();
   bool verify_jethome_thresholds_();

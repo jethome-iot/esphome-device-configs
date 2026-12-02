@@ -549,12 +549,13 @@ void ATM90E32Component::prepare_jethome_ct_() {
   }
 }
 
-bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga) {
+bool ATM90E32Component::current_transformer_update_(uint8_t phase, float turns, float phase_shift, uint8_t pga,
+                                                    JetHomeCalibrationUpdate &update) const {
   if (phase > 2 || !this->jh_ct_[phase].enabled) {
     ESP_LOGW(TAG, "Current transformer for phase %u not written: the phase has no current_transformer", phase);
     return false;
   }
-  auto &ct = this->jh_ct_[phase];
+  const auto &ct = this->jh_ct_[phase];
   uint16_t gain;
   uint8_t code;
   if (!current_transformer_gain(ct.reference_gain, ct.reference_turns, ct.reference_pga, ct.burden_ohm,
@@ -577,10 +578,24 @@ bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, fl
       return false;
     }
   }
-  JetHomeCalibrationUpdate update;
+  update = JetHomeCalibrationUpdate{};
   update.current_gain = gain;
   update.pga = code;
   update.phase_degrees = ct.board_phase + phase_shift;
+  return this->check_phase_calibration_(phase, update);
+}
+
+bool ATM90E32Component::can_apply_current_transformer(uint8_t phase, float turns, float phase_shift,
+                                                      uint8_t pga) const {
+  JetHomeCalibrationUpdate update;
+  return this->current_transformer_update_(phase, turns, phase_shift, pga, update);
+}
+
+bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga) {
+  JetHomeCalibrationUpdate update;
+  if (!this->current_transformer_update_(phase, turns, phase_shift, pga, update))
+    return false;
+  auto &ct = this->jh_ct_[phase];
   bool written = false;
   const bool ok = this->apply_phase_calibration_(phase, update, &written);
   // Once anything went to the chip, it holds this setting (or part of it, which the caller learns
@@ -618,9 +633,7 @@ bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCali
   return ok;
 }
 
-bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written) {
-  if (written != nullptr)
-    *written = false;
+bool ATM90E32Component::check_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update) const {
   if (phase > 2) {
     ESP_LOGW(TAG, "Calibration for phase %u not written: there are phases 0-2", phase);
     return false;
@@ -630,7 +643,6 @@ bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCal
     ESP_LOGW(TAG, "Phase %c calibration not written: the chip failed setup", name);
     return false;
   }
-  // Everything is checked before the first write, so a refused update writes nothing.
   if (update.pga.has_value()) {
     if (*update.pga > 2) {
       ESP_LOGW(TAG, "Phase %c calibration not written: PGA code %u is not 1X, 2X or 4X", name, *update.pga);
@@ -655,6 +667,16 @@ bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCal
     ESP_LOGW(TAG, "Phase %c calibration not written: gains belong to enable_gain_calibration", name);
     return false;
   }
+  return true;
+}
+
+bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written) {
+  if (written != nullptr)
+    *written = false;
+  // Everything is checked before the first write, so a refused update writes nothing.
+  if (!this->check_phase_calibration_(phase, update))
+    return false;
+  const char name = "ABC"[phase];
   // The gains go through upstream's path, which rewrites the thresholds they scale (SagTh, OVTh,
   // OITh, and PhaseLossTh here) under one unlock, and can verify them.
   const bool gains = update.voltage_gain.has_value() || update.current_gain.has_value();

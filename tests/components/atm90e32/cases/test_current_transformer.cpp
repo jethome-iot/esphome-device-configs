@@ -140,6 +140,48 @@ TEST(CurrentTransformer, AChangeThatLeavesNoRoomForTheCurrentPeakIsRefused) {
   EXPECT_TRUE(access.component.apply_current_transformer(0, 2500, 0, 2));
 }
 
+TEST(CurrentTransformer, CanApplyAnswersAsApplyWouldAndWritesNothing) {
+  Access access;
+  access.component.set_threshold_current_peak_a(60.0f);
+  access.component.set_ct_gain(0, 48995);
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0, 2);
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.component.set_pga_gain(0x2A);
+  access.configure_chip();
+  access.chip.clear_writes();
+
+  struct Case {
+    uint8_t phase;
+    float turns;
+    float shift;
+    uint8_t pga;
+  };
+  const Case refused[] = {
+      {0, 6000, 0, AUTO},  // no PGA gives a 16-bit gain
+      {0, 1000, 0, 2},     // no room for the current peak
+      {0, 3000, 3.0f, 2},  // past what PhiX can delay
+      {0, 3000, 0, 3},     // not a PGA
+      {1, 3000, 0, 2},     // no transformer
+  };
+  for (const Case &c : refused)
+    EXPECT_FALSE(access.component.can_apply_current_transformer(c.phase, c.turns, c.shift, c.pga)) << c.turns;
+  EXPECT_TRUE(access.component.can_apply_current_transformer(0, 2500, 0.5f, 2));
+  EXPECT_TRUE(access.chip.writes().empty());
+  EXPECT_EQ(access.component.get_current_transformer(0).turns, 3000);
+
+  // apply_current_transformer() refuses exactly these, and takes the one that passes.
+  for (const Case &c : refused)
+    EXPECT_FALSE(access.component.apply_current_transformer(c.phase, c.turns, c.shift, c.pga)) << c.turns;
+  EXPECT_TRUE(access.chip.writes().empty());
+  EXPECT_TRUE(access.component.apply_current_transformer(0, 2500, 0.5f, 2));
+
+  // A chip that failed setup takes nothing.
+  access.component.mark_failed();
+  EXPECT_FALSE(access.component.can_apply_current_transformer(0, 2500, 0.5f, 2));
+}
+
 TEST(CurrentTransformer, TheAdcEdgeFallsWhereTheBuildPutsIt) {
   // 3.6f x 200 / 1000 is just under 0.72: 1X fits, as the build's check found with float inputs.
   uint16_t gain;

@@ -190,7 +190,10 @@ hunk.
   - `ATM90E32Component::apply_current_transformer(phase, turns, phase_shift, pga)` and the
     `atm90e32.set_current_transformer` action (`turns`, `phase_shift`, `pga`, each optional and
     templatable) change it at run time. The gain is derived again from `gain_ct`, not from the
-    gain of the moment. Nothing is stored.
+    gain of the moment. Nothing is stored. `can_apply_current_transformer()`, with the same
+    arguments, writes nothing and says whether the change passes every check made before the
+    first write: a setting the chip cannot run is refused there, a write it does not read back
+    only after.
   - On a phase with a transformer, `apply_phase_calibration()` and `atm90e32.set_calibration`
     refuse a current gain or PGA, which the transformer sets. Their `phase_compensation` is the
     board's phase, and the transformer's shift is added to it.
