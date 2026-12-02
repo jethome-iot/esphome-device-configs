@@ -187,8 +187,27 @@ class FixedTable(unittest.TestCase):
                 self.subTest(label=label),
                 self.assertRaisesRegex(
                     cv.Invalid,
-                    f"partition_label '{label}' is not a data partition of the "
-                    "jethome_partitions table; it has .*jc_store",
+                    f"partition_label '{label}' is not a partition of the "
+                    "jethome_partitions table a volume can take; those are jc_store, jc_hist$",
+                ),
+            ):
+                self.validate({"partition_label": label}, self.JETHOME)
+
+    def test_a_row_esp_idf_owns_is_refused(self):
+        # A volume formatted there would take NVS, the boot slot record or a core dump with it.
+        for label in (
+            "nvs",
+            "nvs_key",
+            "otadata",
+            "phy_init",
+            "coredump",
+            "fctry",
+            "jc_nvs",
+        ):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    cv.Invalid, f"partition_label '{label}' is not a partition"
                 ),
             ):
                 self.validate({"partition_label": label}, self.JETHOME)

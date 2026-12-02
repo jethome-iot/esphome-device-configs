@@ -84,15 +84,24 @@ def _final_validate(config):
         from esphome.components import jethome_partitions
 
         row = jethome_partitions.find_partition(config[CONF_PARTITION_LABEL])
-        if row is None or row.type != "data":
+        if row is None or not _user_row(row):
             labels = ", ".join(
-                p.name for p in jethome_partitions.partitions() if p.type == "data"
+                p.name for p in jethome_partitions.partitions() if _user_row(p)
             )
             raise cv.Invalid(
-                f"partition_label '{config[CONF_PARTITION_LABEL]}' is not a data partition of "
-                f"the jethome_partitions table; it has {labels}"
+                f"partition_label '{config[CONF_PARTITION_LABEL]}' is not a partition of the "
+                f"jethome_partitions table a volume can take; those are {labels}"
             )
     return config
+
+
+# Rows ESP-IDF itself owns: a volume there would be formatted over NVS, the boot slot record or a
+# core dump, and the erase switch would wipe them.
+SYSTEM_SUBTYPES = {"nvs", "nvs_keys", "ota", "phy", "coredump"}
+
+
+def _user_row(row) -> bool:
+    return row.type == "data" and row.subtype not in SYSTEM_SUBTYPES
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
