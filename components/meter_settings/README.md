@@ -94,10 +94,14 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
   chip refuses
 - `reset(phase, &error)`: drop the phase's record and write its YAML values
 
+[`web_device_dashboard`](../web_device_dashboard/README.md) reads, changes and resets them over
+HTTP under `/api/device/meter`.
+
 ## Tests
 
 `tests/components/meter_settings/` boots the meter over the harness's fake ATM90E32AS, the keeper
 over a directory that stands in for the partition, and the settings with their entities, in the
 firmware's priority order: the file applied to the chip, the records it skips, changes from the API
 and the entities, refused ones, a write the chip does not read back, the reset, and storage that is
-not there. The real LittleFS is out of reach on the host.
+not there; and `web_device_dashboard`'s meter routes over them, every body they take and refuse.
+The real LittleFS is out of reach on the host.
