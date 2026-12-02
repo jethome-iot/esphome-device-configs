@@ -192,7 +192,8 @@ export function createMeterMock(options: MeterMockOptions) {
       return refuse(400, turnsError)
     if (update.phase_shift !== undefined && !Number.isFinite(update.phase_shift))
       return refuse(400, "'phase_shift' must be a number of degrees")
-    const record = { ...records.get(phase), ...update }
+    // Over what is shown while the chip does not run the record; the whole setting replaces it.
+    const record = { ...(waiting.has(phase) ? m.defaults : records.get(phase)), ...update }
     const next = merge(m, record)
     if (!chipRuns(m, next))
       return refuse(
