@@ -489,7 +489,7 @@ bool ATM90E32Component::verify_jethome_thresholds_() {
 }
 
 // The ADC takes 720 mV rms at its input (application note 46103, 4.2.4: PGA x R x I / N).
-static constexpr float ADC_INPUT_MAX_VRMS = 0.72f;
+static constexpr double ADC_INPUT_MAX_VRMS = 0.72;
 
 bool ATM90E32Component::current_transformer_gain(uint16_t reference_gain, float reference_turns, uint8_t reference_pga,
                                                  float burden_ohm, float pga_design_current, float turns, uint8_t pga,
@@ -515,7 +515,7 @@ bool ATM90E32Component::current_transformer_gain(uint16_t reference_gain, float 
     return false;
   // The highest PGA that keeps the design current within the ADC's range and the gain within 16 bits.
   for (int code = 2; code >= 0; code--) {
-    const float input_vrms = float(1u << code) * burden_ohm * pga_design_current / turns;
+    const double input_vrms = double(1u << code) * double(burden_ohm) * double(pga_design_current) / double(turns);
     if (input_vrms >= ADC_INPUT_MAX_VRMS || !fits(gain_at(code)))
       continue;
     gain_out = static_cast<uint16_t>(gain_at(code));
