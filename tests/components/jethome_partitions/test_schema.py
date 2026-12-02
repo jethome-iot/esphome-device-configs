@@ -177,5 +177,38 @@ class Schema(unittest.TestCase):
                 )
 
 
+class CodeGeneration(unittest.TestCase):
+    """What the component hands the build: the table file and the offset."""
+
+    def setUp(self):
+        from esphome.components.esp32 import const as esp32_const
+
+        self.esp32_const = esp32_const
+        self.saved = CORE.data.get(esp32_const.KEY_ESP32)
+        CORE.data[esp32_const.KEY_ESP32] = {
+            esp32_const.KEY_EXTRA_BUILD_FILES: {},
+            esp32_const.KEY_SDKCONFIG_OPTIONS: {},
+        }
+
+    def tearDown(self):
+        if self.saved is None:
+            CORE.data.pop(self.esp32_const.KEY_ESP32, None)
+        else:
+            CORE.data[self.esp32_const.KEY_ESP32] = self.saved
+
+    def test_the_table_and_its_offset_reach_the_build(self):
+        import asyncio
+
+        asyncio.run(jethome_partitions.to_code({}))
+        data = CORE.data[self.esp32_const.KEY_ESP32]
+        build_file = data[self.esp32_const.KEY_EXTRA_BUILD_FILES]["partitions.csv"]
+        self.assertEqual(Path(build_file["path"]), jethome_partitions.TABLE_FILE)
+        offset = data[self.esp32_const.KEY_SDKCONFIG_OPTIONS][
+            "CONFIG_PARTITION_TABLE_OFFSET"
+        ]
+        # Written unquoted as 0xE000: a quoted string would not be a Kconfig hex value.
+        self.assertEqual(str(offset), "0xE000")
+
+
 if __name__ == "__main__":
     unittest.main()
