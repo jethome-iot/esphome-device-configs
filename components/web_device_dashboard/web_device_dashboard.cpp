@@ -570,23 +570,6 @@ void WebDeviceDashboard::handle_network_(AsyncWebServerRequest *request) {
   request->send(200, "application/json", body.c_str());
 }
 
-#ifdef USE_WEB_AUTH
-// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
-void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
-  auto *auth = web_auth::global_web_auth;
-  if (auth == nullptr) {
-    this->send_error_(request, 503, "Web auth not available");
-    return;
-  }
-  const web_auth::WebAuth::Status status = auth->status();
-  auto body = json::build_json([&status](JsonObject root) {
-    root["username"] = status.username;
-    root["password_length"] = status.password_length;
-    root["is_default"] = status.is_default;
-  });
-  request->send(200, "application/json", body.c_str());
-}
-
 // The media type on its own: parameters dropped, surrounding space gone, case ignored. The
 // one type, not anything that merely contains it.
 static bool says_json(const optional<std::string> &content_type) {
@@ -607,6 +590,23 @@ bool WebDeviceDashboard::require_json_(AsyncWebServerRequest *request) {
     return true;
   this->send_error_(request, 415, "Expected Content-Type: application/json");
   return false;
+}
+
+#ifdef USE_WEB_AUTH
+// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
+void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
+  auto *auth = web_auth::global_web_auth;
+  if (auth == nullptr) {
+    this->send_error_(request, 503, "Web auth not available");
+    return;
+  }
+  const web_auth::WebAuth::Status status = auth->status();
+  auto body = json::build_json([&status](JsonObject root) {
+    root["username"] = status.username;
+    root["password_length"] = status.password_length;
+    root["is_default"] = status.is_default;
+  });
+  request->send(200, "application/json", body.c_str());
 }
 
 // POST {"username", "password"}. The new pair is checked here and applied from the loop task,
