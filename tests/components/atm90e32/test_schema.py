@@ -455,15 +455,27 @@ class CurrentTransformer(unittest.TestCase):
                 self.config({"phase_shift": 1.2}, phase_compensation=1.2)
             )
 
-    def test_a_current_peak_past_the_derived_gain_is_refused(self):
-        conf = self.config(
-            {"turns": 1000.0, "reference_turns": 3000.0, "pga": self.MODES("4X")}
+    def thresholds_config(self, ct, peak):
+        conf = self.config(ct)
+        conf["phase_a"]["gain_voltage"] = 39470
+        conf["thresholds"] = atm90e32.THRESHOLDS_SCHEMA({"current_peak": peak})
+        return conf
+
+    def test_upstream_s_current_peak_check_uses_the_derived_gain(self):
+        # 1000 turns at 4X: gain 16332, room for about 46 A, where gain_ct would allow 141 A.
+        low = {"turns": 1000.0, "reference_turns": 3000.0, "pga": self.MODES("4X")}
+        with self.assertRaisesRegex(cv.Invalid, "gain_ct: 16332"):
+            atm90e32._validate_thresholds(self.thresholds_config(low, 60.0))
+        atm90e32._validate_thresholds(self.thresholds_config(low, 40.0))
+
+    def test_a_derived_gain_above_gain_ct_allows_a_higher_current_peak(self):
+        # gain_ct 10000 at 4X for 3000 turns, run at 1X: gain 40000, room for about 113 A.
+        conf = self.thresholds_config(
+            {"pga": self.MODES("1X"), "reference_pga": self.PGA("4X")}, 60.0
         )
-        conf["thresholds"] = {"current_peak": 60.0}
-        with self.assertRaisesRegex(cv.Invalid, "16332"):
-            extra_config.validate_calibration(conf)
-        conf["thresholds"] = {"current_peak": 40.0}
-        extra_config.validate_calibration(conf)
+        conf["phase_a"]["gain_ct"] = 10000
+        self.assertEqual(extra_config.effective_gain(conf, "phase_a", "gain_ct"), 40000)
+        atm90e32._validate_thresholds(conf)
 
     def test_the_action_needs_a_field(self):
         with self.assertRaisesRegex(cv.Invalid, "at least one of"):
