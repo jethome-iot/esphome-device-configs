@@ -34,6 +34,10 @@ class ATM90E32CalibrationTestAccess {
 #ifdef USE_BINARY_SENSOR
   void poll_status() { this->component.poll_jethome_status_(); }
 #endif
+  uint16_t voltage_gain(uint8_t phase) const { return this->component.gain_phase_[phase].voltage_gain; }
+  uint16_t current_gain(uint8_t phase) const { return this->component.gain_phase_[phase].current_gain; }
+  uint16_t ct_reference_gain(uint8_t phase) const { return this->component.jh_ct_[phase].reference_gain; }
+  float ct_reference_turns(uint8_t phase) const { return this->component.jh_ct_[phase].reference_turns; }
   // The gains the component holds as written to the chip, as setup or a restore leaves them.
   void set_applied_gains(uint8_t phase, uint16_t voltage, uint16_t current) {
     this->component.gain_phase_[phase].voltage_gain = voltage;
