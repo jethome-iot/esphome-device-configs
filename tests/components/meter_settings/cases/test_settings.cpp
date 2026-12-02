@@ -54,6 +54,14 @@ TEST_F(Settings, WithoutAFileThePhasesRunTheirYamlValues) {
   EXPECT_FALSE(file_exists());
 }
 
+// The firmware's order: the keeper's folder, then meter_calibration at DATA - 2, which the
+// transformers' gains derive from, then the settings.
+TEST_F(Settings, TheSettingsSetUpAfterTheKeeperAndTheFactoryCalibration) {
+  EXPECT_LT(this->rig->settings.get_setup_priority(), this->rig->keeper.get_setup_priority());
+  EXPECT_LT(this->rig->settings.get_setup_priority(), setup_priority::DATA - 2.0f);
+  EXPECT_LT(this->rig->keeper.get_setup_priority(), this->rig->meter.get_setup_priority());
+}
+
 TEST_F(Settings, ARecordIsWrittenToTheChipOverTheYamlValues) {
   write_file(R"({"version":1,"records":[{"phase":"A","turns":2000,"phase_shift":-0.1},)"
              R"({"phase":"b","pga":"4X","turns":1500.5}]})");
