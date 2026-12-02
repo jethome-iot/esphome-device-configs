@@ -132,6 +132,8 @@ class MeterSettings : public Component {
   config_json::ConfigJsonKeeper *keeper_{nullptr};
   MeterFile file_;
   bool file_loaded_{true};
+  /// A write of meter.json failed: the table holds changes the file does not.
+  bool file_behind_{false};
   std::array<bool, PHASES> applied_{true, true, true};
   int line_frequency_{50};
   std::array<bool, PHASES> has_{};
