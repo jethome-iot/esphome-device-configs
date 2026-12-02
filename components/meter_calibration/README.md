@@ -50,7 +50,7 @@ The read follows the format's procedure and ends in one of these:
 
 Anything but `ok` leaves the meter on the calibration its YAML sets, and says why once, at boot.
 
-An `ok` record goes to the meter at once, under one unlock, and is read back. Each group the
+An `ok` record goes to the meter at once and is read back. Each group the
 station calibrated is written; a group it left out keeps the YAML's values:
 
 - gains: `ugain` to UgainX. `igain` holds for `i_scale_ratio` turns at the record's `pga_gain`.
@@ -67,8 +67,9 @@ station calibrated is written; a group it left out keeps the YAML's values:
 
 The offsets hold at the record's gain and PGA. The format gives no rule to move them to another
 one, so they are written as they are. `plconst` other than 140625000, the PL constant every energy
-scale of the meter assumes, is logged and not written. The acceptance results (`err_*_pct`) and
-the station's details are only shown by `dump_config`.
+scale of the meter assumes, is logged and not written. The acceptance results (`err_*_pct`), the
+reference point and the rest of the station's details change nothing: `get_record()` holds them,
+and `dump_config` shows the board, the station, the time, the line frequency and the groups.
 
 A record the meter refuses, such as a gain no PGA can give for a transformer's turns, writes
 nothing, and the YAML's calibration runs. A record written whose registers do not read back is

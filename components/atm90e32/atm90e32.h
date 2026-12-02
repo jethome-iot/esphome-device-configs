@@ -191,7 +191,7 @@ class ATM90E32Component final : public PollingComponent,
     optional<int16_t> fundamental_power_offset;
     optional<int16_t> fundamental_power_gain;
   };
-  // Writes the update to the chip at once, under one unlock, and reads it back: true when every
+  // Writes the update to the chip at once and reads it back: true when every
   // register holds what was written. Nothing is stored across a reboot.
   // written, when given, is set once the first register write is sent: false means a refusal
   // left the chip untouched.
@@ -261,7 +261,7 @@ class ATM90E32Component final : public PollingComponent,
     BoardPhaseCalibration phase[3];
     float current_scale{1};
   };
-  // Writes the board's calibration at run time under one unlock and reads it back. On a phase with
+  // Writes the board's calibration at run time, at once, and reads it back. On a phase with
   // a current transformer the current gain becomes the transformer's reference, gain_ct for
   // current_scale turns at pga, and the gain and PGA the turns call for are derived from it; on one
   // without, the gain and PGA are written as given. phase_cycles is the board's phase, which a
