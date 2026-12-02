@@ -71,7 +71,8 @@ scale of the meter assumes, is logged and not written. The acceptance results (`
 the station's details are only shown by `dump_config`.
 
 A record the meter refuses, such as a gain no PGA can give for a transformer's turns, writes
-nothing, and the YAML's calibration runs.
+nothing, and the YAML's calibration runs. A record written whose registers do not read back is
+an error: the chip then holds part of it.
 
 `meter_settings`, when the device has it, writes the user's transformers after this, so their
 gains derive from the factory calibration.
@@ -80,4 +81,5 @@ gains derive from the factory calibration.
 
 - `get_outcome()`: `Outcome::OK`, `NO_RECORD`, `CORRUPT`, `UNSUPPORTED`, `FOREIGN` or `UNREADABLE`
 - `is_applied()`: the meter runs the record
+- `is_written()`: the record went to the chip, read back or not
 - `get_record()`: the record as read, when the outcome is `OK`

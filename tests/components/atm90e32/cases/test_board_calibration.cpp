@@ -165,7 +165,9 @@ TEST(BoardCalibration, WhatTheChipCannotRunIsRefusedBeforeTheFirstWrite) {
     c.prepare(access, cal);
     access.chip.clear_writes();
 
-    EXPECT_FALSE(access.component.apply_board_calibration(cal));
+    bool written = true;
+    EXPECT_FALSE(access.component.apply_board_calibration(cal, &written));
+    EXPECT_FALSE(written);
     EXPECT_TRUE(access.chip.writes().empty());
   }
 }
@@ -178,7 +180,9 @@ TEST(BoardCalibration, ARegisterThatDoesNotTakeTheWriteIsReported) {
   cal.phase[0].voltage_offset = 1;
   cal.phase[0].current_offset = 2;
 
-  EXPECT_FALSE(access.component.apply_board_calibration(cal));
+  bool written = false;
+  EXPECT_FALSE(access.component.apply_board_calibration(cal, &written));
+  EXPECT_TRUE(written);
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_UOFFSETA), 1);
 }
 

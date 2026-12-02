@@ -149,7 +149,18 @@ TEST(Record, ARecordTheMeterRefusesLeavesTheYamlAndSaysSo) {
   EXPECT_EQ(rig.calibration.get_outcome(), Outcome::OK);
   EXPECT_FALSE(rig.calibration.is_applied());
   EXPECT_TRUE(log().has_warning("The meter did not take the factory calibration of board PM33-2026-000123"));
+  EXPECT_FALSE(rig.calibration.is_written());
   EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UOFFSETA), 0);
+}
+
+TEST(Record, ARecordThatDoesNotReadBackIsAnError) {
+  Rig rig(vector_file("images/ok_full.bin"));
+  rig.chip.stick(ATM90E32_REGISTER_UOFFSETA);  // the record writes -12 there
+  rig.boot();
+  EXPECT_FALSE(rig.calibration.is_applied());
+  EXPECT_TRUE(rig.calibration.is_written());
+  EXPECT_TRUE(log().has_error("The factory calibration of board PM33-2026-000123 was written but does not read back"));
+  EXPECT_FALSE(log().has_warning("the configured calibration runs"));
 }
 
 TEST(Record, AMeterThatFailedSetupTakesNothing) {
