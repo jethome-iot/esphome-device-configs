@@ -1818,7 +1818,10 @@ paths:
         Any of `turns`, `phase_shift` and `pga`; the rest stay as they are.
         Checked against what the chip can run, then written to `meter.json`
         and to the chip at once, with no confirmation and no reboot. Anything
-        but `200` leaves the phase, the file and the chip as they were.
+        but `200` leaves the phase, the file and the chip as they were. One exception: when the chip does not take the change and
+        `meter.json` cannot be put back either, the `500` leaves the new
+        setting in the file, not applied (`applied: false`); the chip keeps
+        what it ran, and the next boot tries the file again.
       requestBody:
         required: true
         content:
@@ -1891,7 +1894,10 @@ paths:
         Drops what the user set on the phase, in `meter.json` and then on the
         chip, which runs its YAML values again. A phase with nothing set is
         written to the chip again all the same. Anything but `200` leaves the
-        phase, the file and the chip as they were.
+        phase, the file and the chip as they were. One exception: when the chip does not take the change and
+        `meter.json` cannot be put back either, the `500` leaves the new
+        setting in the file, not applied (`applied: false`); the chip keeps
+        what it ran, and the next boot tries the file again.
       requestBody:
         required: true
         content:
