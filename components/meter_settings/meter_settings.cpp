@@ -106,8 +106,10 @@ MeterSettings::Setting MeterSettings::setting(uint8_t phase) const {
 }
 
 MeterSettings::Setting MeterSettings::active(uint8_t phase) const {
+  // A meter that failed setup runs nothing of ours: its YAML values stand, and a stored record
+  // shows as not applied.
   if (this->meter_ == nullptr || this->meter_->is_failed())
-    return this->setting(phase);
+    return this->defaults_[phase];
   const auto running = this->meter_->get_current_transformer(phase);
   return {running.turns, running.phase_shift, running.pga};
 }

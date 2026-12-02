@@ -60,7 +60,8 @@ still applies, and the log says it lasts until the next reboot.
 
 A reset drops what the user set on the phase the same way, and the chip runs the YAML values again.
 If the chip does not take them, the phase keeps its setting and its record, and the reset can be
-tried again. The dashboard and the entities always show what the chip runs.
+tried again. The dashboard and the entities always show what the chip runs; while the meter has
+failed its setup, they show the YAML values, and a stored record as not applied.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
 
