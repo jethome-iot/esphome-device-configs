@@ -262,8 +262,9 @@ class ATM90E32Component final : public PollingComponent,
   // without, the gain and PGA are written as given. phase_cycles is the board's phase, which a
   // transformer's shift adds to. The station calibrates on the power-on channel maps, so a phase
   // reading another input is refused, as is anything the chip cannot run: nothing is then written.
-  // False also when a register does not read back.
-  bool apply_board_calibration(const BoardCalibration &calibration);
+  // False also when a register does not read back; written, when given, then says the chip holds
+  // part or all of it.
+  bool apply_board_calibration(const BoardCalibration &calibration, bool *written = nullptr);
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }

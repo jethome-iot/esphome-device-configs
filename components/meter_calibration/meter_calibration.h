@@ -29,6 +29,9 @@ class MeterCalibration : public Component {
   Outcome get_outcome() const { return this->outcome_; }
   /// The meter runs the record.
   bool is_applied() const { return this->applied_; }
+  /// The record went to the chip, all of it read back or not: false only when the meter refused it
+  /// and runs the configured calibration.
+  bool is_written() const { return this->written_; }
   /// The record read; meaningful when the outcome is OK.
   const MeterCal &get_record() const { return this->record_; }
 
@@ -47,6 +50,7 @@ class MeterCalibration : public Component {
   std::string reason_;
   MeterCal record_;
   bool applied_{false};
+  bool written_{false};
 };
 
 }  // namespace esphome::meter_calibration
