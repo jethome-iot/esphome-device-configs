@@ -161,6 +161,63 @@ TEST(CurrentTransformer, AChangeWrittenButNotReadBackIsTheSettingFromThenOn) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINA), 40829);
 }
 
+TEST(CurrentTransformer, SetCalibrationOnATransformerPhaseMovesTheBoardPhaseOnly) {
+  Access access;
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0.1f, 2);
+  configure(access);
+  C::JetHomeCalibrationUpdate update;
+  update.phase_degrees = 0.2f;
+
+  EXPECT_TRUE(access.component.apply_phase_calibration(0, update));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHIA), C::phase_compensation_register(0.3f, 50));
+
+  // A later transformer change keeps the new board phase under its shift.
+  EXPECT_TRUE(access.component.apply_current_transformer(0, 3000, 0.05f, 2));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHIA), C::phase_compensation_register(0.25f, 50));
+}
+
+TEST(CurrentTransformer, SetCalibrationCannotTakeTheGainOrPgaFromTheTransformer) {
+  Access access;
+  access.component.set_current_transformer_model(1, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(1, 3000, 0, AUTO);
+  configure(access);
+  access.chip.clear_writes();
+  C::JetHomeCalibrationUpdate gain;
+  gain.current_gain = 20000;
+  C::JetHomeCalibrationUpdate pga;
+  pga.pga = 0;
+
+  EXPECT_FALSE(access.component.apply_phase_calibration(1, gain));
+  EXPECT_FALSE(access.component.apply_phase_calibration(1, pga));
+  EXPECT_TRUE(access.chip.writes().empty());
+}
+
+TEST(CurrentTransformer, TheCurrentPeakCheckTakesTheHighestGainOfEveryPhase) {
+  Access access;
+  access.component.set_threshold_current_peak_a(60.0f);
+  // Phase B runs 48995, room for about 141 A: phase A may go low as long as B stays highest.
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0, 2);
+  configure(access);
+
+  EXPECT_TRUE(access.component.apply_current_transformer(0, 1000, 0, 2));  // A at 16332
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINA), 16332);
+}
+
+TEST(CurrentTransformer, AFailedReadbackOnATransformerPhaseReloadsItsGain) {
+  Access access;
+  access.component.set_current_transformer_model(2, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(2, 3000, 0, 2);
+  configure(access);
+  access.chip.stick(ATM90E32_REGISTER_IGAINC);
+  access.chip.set(ATM90E32_REGISTER_IPEAKC, 1000);
+
+  EXPECT_FALSE(access.component.apply_current_transformer(2, 2500, 0, 2));
+
+  EXPECT_NEAR(access.peak_current(2), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
+}
+
 TEST(CurrentTransformer, TheActionKeepsWhatItLeavesOut) {
   Access access;
   access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
