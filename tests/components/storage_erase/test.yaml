@@ -1,0 +1,38 @@
+# Google Test binary for components/storage_erase, built through esphome compile by tests/run.py.
+# The harness main.cpp replaces the generated one, so nothing declared here is ever set up: the
+# sections exist to get the sources compiled. The cases build the switch over an erase of their
+# own; the real one is littlefs_storage's, ESP-IDF only.
+esphome:
+  name: storage-erase-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+      # The cases read the erase's log lines through a listener.
+      - -DUSE_LOG_LISTENERS
+      - -DESPHOME_LOG_MAX_LISTENERS=1
+
+host:
+
+logger:
+  level: DEBUG
+
+# Every OTA path reports through the global listener this brings in.
+ota:
+  - platform: esphome
+
+external_components:
+  - source: ../../harness/components
+    components: [storage_erase_host]
+  - source: ../../../components
+    components: [storage_erase]
+
+storage_erase_host:

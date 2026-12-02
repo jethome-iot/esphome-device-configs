@@ -27,6 +27,8 @@ tests/
       one_wire_host         # test-only 1-Wire bus: the cases set what the boot scan found
       pid_host              # test-only key that pulls upstream's pid in: climate_hub's
                             # autotuner is checked against upstream's own
+      storage_erase_host    # test-only key that pulls storage_erase in: its switch needs a
+                            # littlefs_storage, which the host has none of
       web_server            # stand-in for upstream's, which builds for ESP platforms only
       web_server_base       # stand-in for upstream's, so HTTP handlers run on the host
   components/
@@ -65,6 +67,8 @@ tests/
     schedules_no_climate/     # schedules on a firmware without climate_hub; its own suite
                               # builds with it
     status_indicator/
+    storage_erase/            # the cases build the switch over an erase of their own; the real
+                              # one is littlefs_storage's, ESP-IDF only
     switch_hold/
     timezone_settings/        # posix_tz_cases.tsv: what ESPHome's Python parser makes of every
                               # zone in tzdata, which the device's parser is held to; written by

@@ -49,7 +49,8 @@ no recompile.
   request, with a rollback to the previous one ([details](doc/RELEASE.md#updates-on-the-device))
 - **Files and crash reports**: a 4 MB user partition, kept across updates and served over HTTP;
   after a crash the device saves a report there ([files](components/web_file_browser/README.md),
-  [crash reports](components/crash_report/README.md))
+  [crash reports](components/crash_report/README.md)). **Erase storage on the next update**, off
+  at every boot, has the next successful firmware update erase it
 
 ## Getting started
 

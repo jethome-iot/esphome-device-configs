@@ -78,9 +78,25 @@ the image's project. The image then has to find `jc_store` blank:
 So the move works only with `jc_store` erased first. A LittleFS format does not erase the region:
 it writes the superblock pair and leaves the rest as it was.
 
-Whether this firmware erases `jc_store` itself when it installs a jetcontrol-cpp image is still
-open in #366. Until then, a board is handed over with jetcontrol-cpp's own tooling over USB, which
-erases the rows it owns.
+The switch **Erase storage on the next update** (`storage_erase`, `features/storage.yaml`) does
+that erase. To hand a board over:
+
+1. Turn the switch on: on the dashboard's Entities screen, or in Home Assistant once the entity
+   is enabled there (it is disabled by default).
+2. Upload the jetcontrol-cpp app image through `/update` (the dashboard's firmware upload).
+
+Once the image is written and set to boot, and before the reboot, the firmware unmounts LittleFS
+for good, erases `jc_store` in 64 KB blocks and logs how many bytes it erased and how long that
+took. jetcontrol-cpp then finds the region blank and formats its store.
+
+- A failed or aborted upload erases nothing, and the switch stays on.
+- The switch is off at every boot and goes off once it has fired; turning it off withdraws the
+  request. It never turns itself off on a timer.
+- If the new image does not stay and the bootloader brings this firmware back, the firmware
+  formats the blank partition and comes up with empty files. Preferences in `nvs` are untouched.
+
+The time the erase takes on a board is not measured yet. It is the time between the end of the
+upload and the reboot.
 
 ## Running jetcontrol-cpp in QEMU
 

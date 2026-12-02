@@ -3,7 +3,7 @@
 # jetcontrol-cpp keeps its record store in.
 external_components:
   - source: ${components}
-    components: [filesystem_storage_abstract, littlefs_storage, config_base, config_json]
+    components: [filesystem_storage_abstract, littlefs_storage, config_base, config_json, storage_erase]
 
 littlefs_storage:
   id: user_storage
@@ -13,3 +13,14 @@ littlefs_storage:
 config_json:
   id: config_json_keeper
   storage: user_storage
+
+switch:
+  # Has the next successful update erase the partition, for a firmware that keeps its own data
+  # there (doc/JETCONTROL.md). Off at every boot, and off again once it has fired.
+  - platform: storage_erase
+    id: storage_erase_request
+    name: Erase storage on the next update
+    storage: user_storage
+    disabled_by_default: true
+    web_server:
+      sorting_group_id: group_system

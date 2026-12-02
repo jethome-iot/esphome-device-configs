@@ -12,6 +12,14 @@ namespace esphome::littlefs_storage {
 /// same answer as one that says no wipe was asked for.
 enum class WipeRequest : uint8_t { NONE, PENDING, UNKNOWN };
 
+struct EraseResult {
+  bool ok{false};
+  // How far the erase got: the whole partition on success.
+  size_t bytes{0};
+  // Why it stopped, when it did.
+  const char *error{nullptr};
+};
+
 class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbstract {
  public:
   void setup() override;
@@ -26,6 +34,11 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   // Wipes the partition at the next boot, or right away when the request cannot be recorded.
   // Call after global_preferences->reset(): it erases NVS.
   bool request_format() override;
+
+  // Unmounts the volume for the rest of the run, refusing every later write and wipe, and erases
+  // the whole partition, for the firmware that boots next. Main loop only, right before a reboot.
+  EraseResult release_and_erase();
+  const std::string &get_partition_label() const { return this->partition_label_; }
 
   bool is_mounted() const override { return this->mounted_; }
   const std::string &get_base_path() const override { return this->base_path_; }
@@ -47,6 +60,8 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   std::string base_path_;
   bool format_if_mount_failed_{true};
   bool mounted_{false};
+  // Given up by release_and_erase(): nothing mounts or wipes it again in this run.
+  bool released_{false};
 };
 
 }  // namespace esphome::littlefs_storage
