@@ -100,12 +100,15 @@ export function createMeterMock(options: MeterMockOptions) {
   })
   const chipRuns = (m: MeterPhaseModel, t: MeterTransformer) =>
     chipTakes(m, t.turns, t.pga) && Math.abs(Math.fround((m.boardPhase ?? 0) + t.phase_shift)) <= maxShift
-  // Neither a partition that did not mount nor a file that did not load gives the boot any record;
-  // one the chip refuses is dropped.
+  // Records the chip does not run at boot: kept, and the YAML values run until a change or a reset.
+  const waiting = new Set<MeterPhaseName>()
+  // Neither a partition that did not mount nor a file that did not load gives the boot any record.
   if (fileLoaded) {
     for (const { phase, ...record } of options.stored ?? []) {
       const m = model(phase)
-      if (m && chipRuns(m, merge(m, record))) records.set(phase, record)
+      if (!m) continue
+      records.set(phase, record)
+      if (!chipRuns(m, merge(m, record))) waiting.add(phase)
     }
   }
 
@@ -120,9 +123,10 @@ export function createMeterMock(options: MeterMockOptions) {
   function settings(): MeterSettings {
     const phases: MeterPhase[] = options.phases.map((m) => ({
       phase: m.phase,
-      ...merge(m, records.get(m.phase)),
+      ...(waiting.has(m.phase) ? m.defaults : merge(m, records.get(m.phase))),
       defaults: { ...m.defaults },
-      stored: records.has(m.phase)
+      stored: records.has(m.phase),
+      applied: !waiting.has(m.phase)
     }))
     return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: maxShift }, can_save: fileLoaded }
   }
@@ -197,6 +201,7 @@ export function createMeterMock(options: MeterMockOptions) {
           `${next.phase_shift.toFixed(3)}, PGA ${next.pga}; the device log says why`
       )
     records.set(phase, record)
+    waiting.delete(phase)
     return ok()
   }
 
@@ -215,6 +220,7 @@ export function createMeterMock(options: MeterMockOptions) {
           `${yaml.phase_shift.toFixed(3)}, PGA ${yaml.pga}; the device log says why`
       )
     records.delete(req.phase)
+    waiting.delete(req.phase)
     return ok()
   }
 

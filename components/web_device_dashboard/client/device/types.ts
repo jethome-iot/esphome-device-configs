@@ -687,6 +687,10 @@ export interface MeterPhase extends MeterTransformer {
   defaults: MeterTransformer
   /** The user set something on the phase: it has a record in `meter.json`. */
   stored: boolean
+  /** The chip runs that record, or there is none. False while a stored record waits — the chip
+   *  refused it at boot — and the values above are then the ones that run; a change or a reset
+   *  settles it. */
+  applied: boolean
 }
 
 /** GET /meter — the phases with a current transformer, phase order. A save and a reset answer the
