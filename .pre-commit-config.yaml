@@ -14,11 +14,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
-      # Generated files are the generators' business; the BDF fonts are upstream.
+      # Generated files are the generators' business; the BDF fonts are upstream, and so are the
+      # meter.cal vectors, whose bytes are what the suite tests.
       - id: end-of-file-fixer
-        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$)
+        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$|tests/components/meter_calibration/vectors/)
       - id: trailing-whitespace
-        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$)
+        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$|tests/components/meter_calibration/vectors/)
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.20.0
     hooks:

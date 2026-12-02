@@ -728,6 +728,172 @@ bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCal
   return ok;
 }
 
+bool ATM90E32Component::apply_board_calibration(const BoardCalibration &calibration) {
+  if (this->is_failed()) {
+    ESP_LOGW(TAG, "Board calibration not written: the chip failed setup");
+    return false;
+  }
+  bool gains = false, offsets = false;
+  for (const auto &b : calibration.phase) {
+    gains |= b.voltage_gain.has_value() || b.current_gain.has_value();
+    offsets |= b.voltage_offset.has_value() || b.current_offset.has_value() || b.active_power_offset.has_value() ||
+               b.reactive_power_offset.has_value();
+  }
+  // One owner for what upstream's calibration stores and restores at each boot.
+  if (gains && this->enable_gain_calibration_) {
+    ESP_LOGW(TAG, "Board calibration not written: gains belong to enable_gain_calibration");
+    return false;
+  }
+  if (offsets && this->enable_offset_calibration_) {
+    ESP_LOGW(TAG, "Board calibration not written: offsets belong to enable_offset_calibration");
+    return false;
+  }
+  if (!(calibration.current_scale > 0) || !std::isfinite(calibration.current_scale)) {
+    ESP_LOGW(TAG, "Board calibration not written: current scale %f is not a number of turns",
+             calibration.current_scale);
+    return false;
+  }
+
+  // Everything is checked before the first write, so a refusal leaves the chip as it was.
+  struct Plan {
+    optional<uint16_t> current_gain;
+    uint8_t pga{0};
+    float board_phase{0};
+  } plan[3];
+  const float limit = 255.0f * 360.0f * this->line_freq_ / 2.048e6f;
+  for (uint8_t p = 0; p < 3; p++) {
+    const auto &b = calibration.phase[p];
+    const auto &ct = this->jh_ct_[p];
+    const auto &cal = this->jh_cal_[p];
+    const char name = "ABC"[p];
+    // ChannelMapI/U codes: I0-I2 are 0-2, U0-U2 are 4-6.
+    if (cal.current_input.value_or(p) != p || cal.voltage_input.value_or(p + 4) != p + 4) {
+      ESP_LOGW(TAG, "Board calibration not written: phase %c reads another input than the station calibrated", name);
+      return false;
+    }
+    if (b.current_gain.has_value()) {
+      if (b.pga > 2) {
+        ESP_LOGW(TAG, "Board calibration not written: phase %c PGA code %u is not 1X, 2X or 4X", name, b.pga);
+        return false;
+      }
+      if (ct.enabled) {
+        uint16_t gain;
+        if (!current_transformer_gain(*b.current_gain, calibration.current_scale, b.pga, ct.burden_ohm,
+                                      ct.pga_design_current, ct.turns, ct.pga, gain, plan[p].pga)) {
+          ESP_LOGW(TAG, "Board calibration not written: no PGA gives phase %c a current gain for %.1f turns", name,
+                   ct.turns);
+          return false;
+        }
+        plan[p].current_gain = gain;
+      } else {
+        plan[p].current_gain = *b.current_gain;
+        plan[p].pga = b.pga;
+      }
+    }
+    // A delay in cycles is a time, so it holds at any line frequency; in degrees it is at this one.
+    plan[p].board_phase = b.phase_cycles.has_value() ? *b.phase_cycles * 360.0f * this->line_freq_ / 2.048e6f
+                          : ct.enabled               ? ct.board_phase
+                                                     : cal.phase_degrees.value_or(0.0f);
+    const float total = plan[p].board_phase + (ct.enabled ? ct.phase_shift : 0.0f);
+    if (std::fabs(total) > limit) {
+      ESP_LOGW(TAG, "Board calibration not written: phase %c compensation %.3f is past %.3f degrees", name, total,
+               limit);
+      return false;
+    }
+  }
+  if (!std::isnan(this->threshold_current_peak_a_)) {
+    // OITh is written at the highest current gain of the configured phases (see
+    // current_transformer_update_()).
+    uint16_t highest = 0;
+    for (uint8_t p = 0; p < 3; p++) {
+      if (this->has_config_current_gain_[p])
+        highest = std::max(highest, plan[p].current_gain.value_or(this->gain_phase_[p].current_gain));
+    }
+    const float room = 65535.0f * highest / (1000.0f * std::sqrt(2.0f) * 16384.0f);
+    if (this->threshold_current_peak_a_ > room) {
+      ESP_LOGW(TAG, "Board calibration not written: at gain %u current_peak %.1f A cannot fit OITh (at most %.1f A)",
+               highest, this->threshold_current_peak_a_, room);
+      return false;
+    }
+  }
+
+  for (uint8_t p = 0; p < 3; p++) {
+    const auto &b = calibration.phase[p];
+    auto &ct = this->jh_ct_[p];
+    auto &cal = this->jh_cal_[p];
+    if (b.voltage_gain.has_value())
+      this->gain_phase_[p].voltage_gain = *b.voltage_gain;
+    if (plan[p].current_gain.has_value()) {
+      this->gain_phase_[p].current_gain = *plan[p].current_gain;
+      cal.pga = plan[p].pga;
+      if (ct.enabled) {
+        // The transformer's gain derives from the board's now, at boot and at every later change.
+        ct.reference_gain = *b.current_gain;
+        ct.reference_turns = calibration.current_scale;
+        ct.reference_pga = b.pga;
+      }
+    }
+    if (ct.enabled) {
+      ct.board_phase = plan[p].board_phase;
+      cal.phase_degrees = ct.board_phase + ct.phase_shift;
+    } else if (b.phase_cycles.has_value()) {
+      cal.phase_degrees = plan[p].board_phase;
+    }
+    if (b.energy_gain.has_value())
+      cal.energy_gain = *b.energy_gain;
+  }
+
+  if (gains)
+    this->write_gains_to_registers_();
+  for (uint8_t p = 0; p < 3; p++) {
+    const auto &b = calibration.phase[p];
+    if (b.voltage_offset.has_value() || b.current_offset.has_value()) {
+      this->write_offsets_to_registers_(p, b.voltage_offset.value_or(this->offset_phase_[p].first_offset),
+                                        b.current_offset.value_or(this->offset_phase_[p].second_offset),
+                                        OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT);
+    }
+    if (b.active_power_offset.has_value() || b.reactive_power_offset.has_value()) {
+      this->write_offsets_to_registers_(p, b.active_power_offset.value_or(this->power_offset_phase_[p].first_offset),
+                                        b.reactive_power_offset.value_or(this->power_offset_phase_[p].second_offset),
+                                        OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER);
+    }
+  }
+  this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x55AA);
+  this->write_jethome_calibration_();
+  this->write16_(ATM90E32_REGISTER_CFGREGACCEN, 0x0000);  // relatches the configuration CRC (p. 39)
+
+  bool ok = true;
+  if (gains && !this->verify_gain_writes_()) {
+    // As in apply_phase_calibration_(): the cache follows what the chip runs.
+    ok = false;
+    for (uint8_t p = 0; p < 3; p++) {
+      this->gain_phase_[p].voltage_gain = this->read16_(this->voltage_gain_registers[p]);
+      this->gain_phase_[p].current_gain = this->read16_(this->current_gain_registers[p]);
+    }
+  }
+  if (gains && !this->verify_jethome_thresholds_())
+    ok = false;
+  if (!this->verify_jethome_calibration_())
+    ok = false;
+  for (uint8_t p = 0; p < 3; p++) {
+    const JetHomeRegister written[] = {
+        {this->voltage_offset_registers[p], static_cast<uint16_t>(this->offset_phase_[p].first_offset)},
+        {this->current_offset_registers[p], static_cast<uint16_t>(this->offset_phase_[p].second_offset)},
+        {this->power_offset_registers[p], static_cast<uint16_t>(this->power_offset_phase_[p].first_offset)},
+        {this->reactive_power_offset_registers[p], static_cast<uint16_t>(this->power_offset_phase_[p].second_offset)},
+    };
+    for (const auto &reg : written) {
+      const uint16_t read = this->read16_(reg.address);
+      if (read != reg.value) {
+        ESP_LOGW(TAG, "Register 0x%02X reads 0x%04X after writing 0x%04X", reg.address, read, reg.value);
+        ok = false;
+      }
+    }
+  }
+  ESP_LOGI(TAG, "Board calibration written%s", ok ? "" : ", but it does not read back");
+  return ok;
+}
+
 // Written with the configuration unlocked, at the end of upstream's setup.
 void ATM90E32Component::configure_jethome_() {
   this->write_jethome_calibration_();
