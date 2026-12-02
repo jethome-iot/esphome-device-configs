@@ -818,6 +818,38 @@ bool ATM90E32Component::apply_board_calibration(const BoardCalibration &calibrat
       return false;
     }
   }
+  {
+    // The voltage thresholds are written at the voltage gains too (write_thresholds_()): SagTh and
+    // PhaseLossTh at the lowest of the configured phases, OVTh at the highest. A gain that leaves one
+    // no room would have its register clamp it, and the alarm move.
+    uint16_t lowest = UINT16_MAX, highest = 0;
+    for (uint8_t p = 0; p < 3; p++) {
+      if (!this->has_config_voltage_gain_[p])
+        continue;
+      const uint16_t g = calibration.phase[p].voltage_gain.value_or(this->gain_phase_[p].voltage_gain);
+      lowest = std::min(lowest, g);
+      highest = std::max(highest, g);
+    }
+    auto room = [](uint16_t gain) { return 65535.0f * gain / (100.0f * std::sqrt(2.0f) * 16384.0f); };
+    const struct {
+      const char *name;
+      float volts;
+      uint16_t gain;
+    } thresholds[] = {
+        {"voltage_sag", this->threshold_voltage_sag_v_, lowest},
+        {"voltage_phase_loss_v", this->jh_threshold_phase_loss_v_, lowest},
+        {"voltage_peak", this->threshold_voltage_peak_v_, highest},
+    };
+    for (const auto &t : thresholds) {
+      if (highest == 0 || std::isnan(t.volts) || t.volts <= room(t.gain))
+        continue;
+      ESP_LOGW(TAG,
+               "Board calibration not written: at voltage gain %u %s %.1f V cannot fit its register (at most "
+               "%.1f V)",
+               t.gain, t.name, t.volts, room(t.gain));
+      return false;
+    }
+  }
 
   for (uint8_t p = 0; p < 3; p++) {
     const auto &b = calibration.phase[p];

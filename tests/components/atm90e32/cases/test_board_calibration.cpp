@@ -156,6 +156,18 @@ TEST(BoardCalibration, WhatTheChipCannotRunIsRefusedBeforeTheFirstWrite) {
          for (auto &phase : cal.phase)
            phase.current_gain = 3000;
        }},
+      {"no room for the voltage sag",
+       [](Access &a, C::BoardCalibration &cal) {
+         // At 7000 the register holds 198 V at most.
+         a.component.set_threshold_voltage_sag_v(210.0f);
+         cal.phase[1].voltage_gain = 7000;
+       }},
+      {"no room for the voltage peak",
+       [](Access &a, C::BoardCalibration &cal) {
+         a.component.set_threshold_voltage_peak_v(1000.0f);
+         for (auto &phase : cal.phase)
+           phase.voltage_gain = 30000;  // 849 V at most
+       }},
   };
   for (const auto &c : cases) {
     SCOPED_TRACE(c.what);
