@@ -690,8 +690,8 @@ export interface MeterPhase extends MeterTransformer {
   /** The user set something on the phase: it has a record in `meter.json`. */
   stored: boolean
   /** The chip runs that record, or there is none. False while a stored record waits — the chip
-   *  refused it at boot, or did not take a change the file kept — and the values above are then
-   *  the ones that run; a change or a reset settles it. */
+   *  did not take it at boot, or the meter failed its setup — and the values above are then the
+   *  ones that run; a change or a reset settles it. */
   applied: boolean
 }
 
@@ -712,10 +712,12 @@ export interface MeterSettings {
 }
 
 /** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept. Written
- *  to `meter.json` and the chip at once; anything but `200` leaves the phase as it was. `400` for a
- *  phase without a transformer, a field out of range or a setting the chip cannot run (the error
- *  says which); `500` for a meter that failed its setup, a write the chip did not read back or a
- *  file that was not written; `503` when `can_save` is false or the loop task is busy. */
+ *  to the chip and, once it took it, to `meter.json`.
+ *  Anything but `200` leaves the record and the file as they were, except a `500` for a file that was
+ *  not written: the chip then runs the change until the next reboot, unless a later save writes it.
+ *  `400` for a phase without a transformer, a field out of range or a setting the chip cannot run
+ *  (the error says which); `500` for a meter that failed its setup, a write the chip did not read
+ *  back or that file; `503` when `can_save` is false or the loop task is busy. */
 export interface MeterSavePayload {
   phase: MeterPhaseName
   turns?: number
@@ -723,8 +725,8 @@ export interface MeterSavePayload {
   pga?: MeterPga
 }
 
-/** POST /meter/reset — drop what the user set on a phase, which runs its YAML values again.
- *  `400`, `500` and `503` as for a save; anything but `200` keeps the record. */
+/** POST /meter/reset — run a phase's YAML values and, once the chip took them, drop what the user set.
+ *  `400`, `500` and `503` as for a save. */
 export interface MeterResetPayload {
   phase: MeterPhaseName
 }

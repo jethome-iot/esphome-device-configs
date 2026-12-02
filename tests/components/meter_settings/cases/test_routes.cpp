@@ -190,6 +190,26 @@ TEST_F(Routes, AWriteTheChipDoesNotReadBackIs500AndChangesNothing) {
   EXPECT_EQ(this->get()["phases"][0]["turns"].as<float>(), 2000);
 }
 
+TEST_F(Routes, AFileThatIsNotWrittenIs500WithTheChipOnTheChange) {
+  write_file(R"({"version":1,"records":[{"phase":"B","turns":1500}]})");
+  this->rig->boot();
+  const std::string before = read_file();
+  this->rig->settings.writes = {false, false};
+
+  Reply reply = this->post(SAVE, R"({"phase":"A","turns":2000})");
+  EXPECT_EQ(reply.code, 500);
+  EXPECT_EQ(reply.error(), "meter.json was not written; the change runs until the next reboot");
+  EXPECT_EQ(this->gain(0), 65327);
+  reply = this->post(RESET, R"({"phase":"B"})");
+  EXPECT_EQ(reply.code, 500);
+  EXPECT_EQ(reply.error(), "meter.json was not written; the change runs until the next reboot");
+  EXPECT_EQ(this->gain(1), 48995);
+  EXPECT_EQ(read_file(), before);
+  Reply list = this->get();
+  EXPECT_EQ(list.json["phases"][0]["turns"].as<float>(), 2000);
+  EXPECT_FALSE(list.json["phases"][1]["stored"].as<bool>());
+}
+
 TEST_F(Routes, ASettingThatCannotBePutBackIsLogged) {
   this->rig->boot();
   // Neither the new gain nor the old one reads back.

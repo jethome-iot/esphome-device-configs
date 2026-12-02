@@ -1816,12 +1816,12 @@ paths:
       summary: Change a phase's current transformer.
       description: >-
         Any of `turns`, `phase_shift` and `pga`; the rest stay as they are.
-        Checked against what the chip can run, then written to `meter.json`
-        and to the chip at once, with no confirmation and no reboot. Anything
-        but `200` leaves the phase, the file and the chip as they were. One exception: when the chip does not take the change and
-        `meter.json` cannot be put back either, the `500` leaves the new
-        setting in the file, not applied (`applied: false`); the chip keeps
-        what it ran, and the next boot tries the file again.
+        Checked against what the chip can run, written to the chip,
+        and once the chip took it to `meter.json`, at once, with no
+        confirmation and no reboot. Anything but `200` leaves the record and
+        the file as they were, except a `500` for a file that was not written:
+        the chip then runs the change until the next reboot, unless a later
+        save succeeds and writes it.
       requestBody:
         required: true
         content:
@@ -1891,13 +1891,12 @@ paths:
       operationId: resetMeterPhase
       summary: Put a phase back to its YAML values.
       description: >-
-        Drops what the user set on the phase, in `meter.json` and then on the
-        chip, which runs its YAML values again. A phase with nothing set is
-        written to the chip again all the same. Anything but `200` leaves the
-        phase, the file and the chip as they were. One exception: when the chip does not take the change and
-        `meter.json` cannot be put back either, the `500` leaves the new
-        setting in the file, not applied (`applied: false`); the chip keeps
-        what it ran, and the next boot tries the file again.
+        Writes the phase's YAML values to the chip and, once the chip took
+        them, drops what the user set from `meter.json`. A phase with nothing
+        set is written to the chip again all the same. Anything but `200`
+        leaves the record and the file as they were, except a `500` for a file
+        that was not written: the chip then runs the YAML values until the
+        next reboot, unless a later save succeeds and writes the file.
       requestBody:
         required: true
         content:
@@ -2136,9 +2135,11 @@ components:
                 error: Not found
     MeterWriteFailed:
       description: >-
-        The device's fault: the meter failed its setup, the chip did not read
-        the write back (it gets its setting back), or `meter.json` could not be
-        written. Nothing changed; the log says why.
+        The device's fault: the meter failed its setup, or the chip did not
+        read the write back (it gets its setting back), and nothing changed;
+        or `meter.json` could not be written after the chip took the change,
+        which then runs until the next reboot unless a later save succeeds.
+        The log says why.
       content:
         application/json:
           schema:
@@ -2155,7 +2156,7 @@ components:
             file:
               value:
                 success: false
-                error: meter.json was not written; nothing changed
+                error: meter.json was not written; the change runs until the next reboot
     MeterUnwritable:
       description: >-
         The user partition did not mount (`Meter settings storage
@@ -3754,8 +3755,8 @@ components:
               type: boolean
               description: >-
                 The chip runs the stored record, or there is none. False while
-                a record waits in `meter.json`: the chip refused it at boot, or
-                did not take a change the file kept. The values above are the
+                a record waits in `meter.json`: the chip did not take it at
+                boot, or the meter failed its setup. The values above are the
                 ones the chip runs; a change or a reset settles it.
 
     MeterSettings:

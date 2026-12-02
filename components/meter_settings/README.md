@@ -53,14 +53,17 @@ A phase listed here without a `current_transformer:` is refused at build time. T
 
 A change is checked against what the chip can run first: a gain past 16 bits, a phase shift past
 what the chip can delay or a gain that leaves no room for the over-current threshold is refused,
-and the phase keeps what it had. Then the file is written at once, then the chip. A chip that does
-not read the write back gets the setting it had again, and so does the file. An entity whose value
-is refused shows the one in force again, and the dashboard says why. Without the partition a change
-still applies, and the log says it lasts until the next reboot.
+and the phase keeps what it had. Then the chip is written, and only once it took the setting are
+the record and the file. A chip that does not read the write back gets the setting it had again,
+and nothing else changes. A file that cannot be written leaves the chip on the change and the record
+holding it: the change runs until the next reboot, unless a later save of any phase succeeds and
+writes it, and the dashboard answers `500` saying so. An entity whose value is refused shows the one
+in force again, and the dashboard says why. Without the partition a change still applies, and the
+log says it lasts until the next reboot.
 
-A reset drops what the user set on the phase the same way, and the chip runs the YAML values again.
-If the chip does not take them, the phase keeps its setting and its record, and the reset can be
-tried again. The dashboard and the entities always show what the chip runs; while the meter has
+A reset writes the YAML values to the chip the same way, and drops the record once the chip took
+them. If the chip does not take them, the phase keeps its setting and its record, and the reset can
+be tried again. The dashboard and the entities always show what the chip runs; while the meter has
 failed its setup, they show the YAML values, and a stored record as not applied.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
@@ -80,8 +83,7 @@ one phase the later wins. A record for a phase without a transformer, one the ch
 and every record while the meter failed its own setup are kept but not applied: the phase runs its
 YAML values, the dashboard shows the record stored and not applied, and every later write of the
 file keeps it, so a chip that refused once can take it at the next boot. A change or a reset on the
-phase settles it. If the chip does not take a change and the file cannot be put back either, the
-file keeps the change the same way, and the log says so.
+phase settles it.
 
 Without the file every phase runs its YAML values. A file that is there but does not load leaves
 every phase at its YAML values too, and is not written over: changes and resets are refused until
