@@ -498,10 +498,12 @@ bool ATM90E32Component::current_transformer_gain(uint16_t reference_gain, float 
     return false;
   // Igain is proportional to the turns over the PGA: the secondary current falls with the turns,
   // and a higher PGA does part of the gain in the ADC.
+  // In double, as the build's check does, so both land on the same count.
   auto gain_at = [&](uint8_t code) {
-    return std::round(reference_gain * (turns / reference_turns) * float(1u << reference_pga) / float(1u << code));
+    return std::round(double(reference_gain) * (double(turns) / double(reference_turns)) * double(1u << reference_pga) /
+                      double(1u << code));
   };
-  auto fits = [](float gain) { return gain >= 1.0f && gain <= 65535.0f; };
+  auto fits = [](double gain) { return gain >= 1.0 && gain <= 65535.0; };
   if (pga != PGA_AUTO) {
     if (pga > 2 || !fits(gain_at(pga)))
       return false;
@@ -580,7 +582,7 @@ bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, fl
   update.pga = code;
   update.phase_degrees = ct.board_phase + phase_shift;
   bool written = false;
-  const bool ok = this->apply_phase_calibration(phase, update, &written);
+  const bool ok = this->apply_phase_calibration_(phase, update, &written);
   // Once anything went to the chip, it holds this setting (or part of it, which the caller learns
   // from false): the next change derives from it, not from the one before.
   if (written) {
@@ -592,6 +594,31 @@ bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, fl
 }
 
 bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written) {
+  if (written != nullptr)
+    *written = false;
+  if (phase > 2 || !this->jh_ct_[phase].enabled)
+    return this->apply_phase_calibration_(phase, update, written);
+  // A phase with a transformer: its model owns the current gain and the PGA, and the phase given
+  // here is the board's, which the transformer's shift adds to.
+  auto &ct = this->jh_ct_[phase];
+  if (update.current_gain.has_value() || update.pga.has_value()) {
+    ESP_LOGW(TAG, "Phase %c calibration not written: its current_transformer sets the current gain and PGA",
+             "ABC"[phase]);
+    return false;
+  }
+  JetHomeCalibrationUpdate total = update;
+  if (update.phase_degrees.has_value())
+    total.phase_degrees = *update.phase_degrees + ct.phase_shift;
+  bool any = false;
+  const bool ok = this->apply_phase_calibration_(phase, total, &any);
+  if (any && update.phase_degrees.has_value())
+    ct.board_phase = *update.phase_degrees;
+  if (written != nullptr)
+    *written = any;
+  return ok;
+}
+
+bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written) {
   if (written != nullptr)
     *written = false;
   if (phase > 2) {
