@@ -209,6 +209,20 @@ TEST(Record, AMeterThatFailedSetupTakesNothing) {
   EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
 }
 
+// Every outcome dumps; a timestamp past what the calendar shows dumps in seconds.
+TEST(Dump, DumpConfigRunsOnEveryOutcome) {
+  for (const char *image : {"ok_full", "ok_minimal", "no_record_blank", "corrupt_unknown_key", "foreign_serial"}) {
+    SCOPED_TRACE(image);
+    auto rig = boot_image(image);
+    rig->calibration.dump_config();
+  }
+  auto rig = boot_image("ok_full");
+  rig->calibration.record_.timestamp_unix_s = INT64_MAX;
+  rig->calibration.dump_config();
+  rig->calibration.record_.timestamp_unix_s = 99999999999999999LL;
+  rig->calibration.dump_config();
+}
+
 TEST(Record, BoardCalibrationMapsEachGroup) {
   MeterCal cal;
   ASSERT_EQ(parse(vector_text("files/full.json"), &cal), Outcome::OK);
