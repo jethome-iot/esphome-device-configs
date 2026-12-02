@@ -111,10 +111,12 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
 - `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them
 - `reset(phase, &error)`: drop the phase's record and run its YAML values
 
-Both answer a `Result`, with nothing changed unless it is `OK`: `REFUSED` for a phase without a
-transformer, a field out of range or a setting the chip cannot run; `UNAVAILABLE` for a file that
-did not load at boot; `FAILED` for a meter that failed its setup, a write the chip did not read
-back or a file that was not written.
+Both answer a `Result`: `REFUSED` for a phase without a transformer, a field out of range or a
+setting the chip cannot run; `UNAVAILABLE` for a file that did not load at boot; `FAILED` for a
+meter that failed its setup, a write the chip did not read back or a file that was not written.
+Nothing changes unless it is `OK`, except a `FAILED` for a file that was not written: the chip runs
+the change and the record holds it until the next reboot, and the next change or reset that
+succeeds writes the file, the same one included.
 
 [`web_device_dashboard`](../web_device_dashboard/README.md) reads, changes and resets them over
 HTTP under `/api/device/meter`.
