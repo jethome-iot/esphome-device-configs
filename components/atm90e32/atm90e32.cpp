@@ -133,6 +133,7 @@ void ATM90E32Component::setup() {
 }
 
 void ATM90E32Component::configure_chip_() {
+  this->prepare_jethome_ct_();  // JetHome: each phase's gain and PGA from its current transformer
   const char *cs = this->get_calibration_id_();
   char legacy_cs[GPIO_SUMMARY_MAX_LEN];
   this->get_cs_summary_(legacy_cs);

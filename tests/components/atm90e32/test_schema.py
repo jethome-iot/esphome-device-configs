@@ -387,6 +387,81 @@ class SetCalibrationAction(unittest.TestCase):
             )
 
 
+class CurrentTransformer(unittest.TestCase):
+    PGA = staticmethod(cv.enum(extra_config.PGA_CODES, upper=True))
+    MODES = staticmethod(cv.enum(extra_config.CT_PGA_MODES, upper=True))
+
+    def config(self, ct=None, **phase_a):
+        ct_conf = {
+            "turns": 3000.0,
+            "phase_shift": 0.0,
+            "pga": self.MODES("AUTO"),
+            "burden": 4.8,
+            "pga_design_current": 100.0,
+        }
+        ct_conf.update(ct or {})
+        return {
+            "line_frequency": cv.enum(atm90e32.LINE_FREQS, upper=True)("50HZ"),
+            "gain_pga": cv.enum(atm90e32.PGA_GAINS, upper=True)("4X"),
+            "phase_a": {"gain_ct": 48995, "current_transformer": ct_conf, **phase_a},
+        }
+
+    def test_the_formula_matches_the_firmware_s(self):
+        auto = extra_config.PGA_AUTO
+        f = extra_config.current_transformer_gain
+        self.assertEqual(f(48995, 3000, 2, 4.8, 100, 3000, auto), (48995, 2))
+        self.assertEqual(f(48995, 3000, 2, 4.8, 100, 2000, auto), (65327, 1))
+        self.assertIsNone(f(48995, 3000, 2, 4.8, 100, 6000, auto))
+        self.assertEqual(f(48995, 3000, 2, None, None, 1500, 2), (24498, 2))
+
+    def test_the_pm380_transformer_passes(self):
+        extra_config.validate_calibration(self.config())
+
+    def test_turns_no_pga_can_carry_are_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "no PGA gives a current gain"):
+            extra_config.validate_calibration(
+                self.config({"turns": 6000.0, "reference_turns": 3000.0})
+            )
+
+    def test_auto_without_burden_or_design_current_is_refused(self):
+        conf = self.config()
+        del conf["phase_a"]["current_transformer"]["burden"]
+        with self.assertRaisesRegex(cv.Invalid, "pga auto needs burden"):
+            extra_config.validate_calibration(conf)
+
+    def test_a_phase_gain_pga_beside_a_transformer_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "chooses the phase's PGA"):
+            extra_config.validate_calibration(self.config(gain_pga=self.PGA("2X")))
+
+    def test_upstream_gain_calibration_beside_a_transformer_is_refused(self):
+        conf = self.config()
+        conf["enable_gain_calibration"] = True
+        with self.assertRaisesRegex(cv.Invalid, "enable_gain_calibration"):
+            extra_config.validate_calibration(conf)
+
+    def test_a_shared_current_input_is_refused(self):
+        conf = self.config()
+        conf["phase_b"] = {
+            "current_input": cv.enum(extra_config.INPUTS, upper=True)("I0")
+        }
+        with self.assertRaisesRegex(cv.Invalid, "to itself"):
+            extra_config.validate_calibration(conf)
+
+    def test_compensation_and_shift_together_past_the_ceiling_are_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "add to 2.400"):
+            extra_config.validate_calibration(
+                self.config({"phase_shift": 1.2}, phase_compensation=1.2)
+            )
+
+    def test_the_action_needs_a_field(self):
+        with self.assertRaisesRegex(cv.Invalid, "at least one of"):
+            extra_config.SET_CURRENT_TRANSFORMER_SCHEMA({"id": "meter", "phase": "a"})
+        conf = extra_config.SET_CURRENT_TRANSFORMER_SCHEMA(
+            {"id": "meter", "phase": "c", "turns": 2500, "pga": "auto"}
+        )
+        self.assertEqual(conf["pga"].enum_value, extra_config.PGA_AUTO)
+
+
 class Pins(unittest.TestCase):
     def test_the_platform_takes_both_pins(self):
         keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}

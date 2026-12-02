@@ -194,6 +194,46 @@ class ATM90E32Component final : public PollingComponent,
   // Writes the update to the chip at once, under one unlock, and reads it back: true when every
   // register holds what was written. Nothing is stored across a reboot.
   bool apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update);
+
+  // JetHome: a phase's current transformer (#383). The phase's gain_ct holds for reference_turns at
+  // reference_pga; the gain for other turns and another PGA scales from it. pga_design_current is
+  // the current the automatic PGA sizes the input for, not a limit on what is measured.
+  static constexpr uint8_t PGA_AUTO = 0xFF;
+  void set_current_transformer_model(int phase, float reference_turns, uint8_t reference_pga, float burden_ohm,
+                                     float pga_design_current) {
+    auto &ct = this->jh_ct_[phase];
+    ct.enabled = true;
+    ct.reference_turns = reference_turns;
+    ct.reference_pga = reference_pga;
+    ct.burden_ohm = burden_ohm;
+    ct.pga_design_current = pga_design_current;
+  }
+  void set_current_transformer(int phase, float turns, float phase_shift, uint8_t pga) {
+    auto &ct = this->jh_ct_[phase];
+    ct.turns = turns;
+    ct.phase_shift = phase_shift;
+    ct.pga = pga;
+  }
+  // The current gain and PGA code for a transformer, or false when no PGA gives a gain that fits
+  // 16 bits (and, in auto, keeps the design current within the ADC's 720 mV rms).
+  static bool current_transformer_gain(uint16_t reference_gain, float reference_turns, uint8_t reference_pga,
+                                       float burden_ohm, float pga_design_current, float turns, uint8_t pga,
+                                       uint16_t &gain_out, uint8_t &pga_out);
+  // Changes a phase's transformer at run time: its turns, its phase shift, and its PGA (a code, or
+  // PGA_AUTO). Writes through apply_phase_calibration(); false when refused or not read back.
+  bool apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga);
+  struct CurrentTransformerSetting {
+    float turns;
+    float phase_shift;
+    uint8_t pga;
+  };
+  // What the phase's transformer is set to now; all zero for a phase without one.
+  CurrentTransformerSetting get_current_transformer(uint8_t phase) const {
+    if (phase > 2 || !this->jh_ct_[phase].enabled)
+      return {0, 0, 0};
+    const auto &ct = this->jh_ct_[phase];
+    return {ct.turns, ct.phase_shift, ct.pga};
+  }
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }
@@ -475,6 +515,19 @@ class ATM90E32Component final : public PollingComponent,
   };
   static constexpr uint8_t JH_MAX_CALIBRATION = 40;
   uint8_t collect_jethome_calibration_(JetHomeRegister (&out)[JH_MAX_CALIBRATION]) const;
+  struct JetHomeCurrentTransformer {
+    bool enabled{false};
+    float reference_turns{0};
+    uint8_t reference_pga{0};
+    float burden_ohm{0};
+    float pga_design_current{0};
+    float turns{0};
+    float phase_shift{0};
+    uint8_t pga{PGA_AUTO};
+    float board_phase{0};        // the phase's own phase_compensation, which the shift adds to
+    uint16_t reference_gain{0};  // gain_ct as configured
+  } jh_ct_[3];
+  void prepare_jethome_ct_();
   void write_jethome_calibration_();
   bool verify_jethome_calibration_();
   bool verify_jethome_thresholds_();

@@ -1,0 +1,144 @@
+// A phase's current transformer: the gain and PGA its turns call for, at setup and at run time.
+
+#include <gtest/gtest.h>
+
+#include "common.h"
+#include "esphome/components/atm90e32/automation.h"
+
+namespace esphome::atm90e32::testing {
+namespace {
+
+using C = ATM90E32Component;
+constexpr uint8_t AUTO = C::PGA_AUTO;
+
+// The PM380: gain_ct 48995 for ZEMCTK05 3000:1 at 4X, 4.8 ohm burden, PGA sized for 100 A.
+bool gain_for(float turns, uint8_t pga, uint16_t &gain, uint8_t &code) {
+  return C::current_transformer_gain(48995, 3000, 2, 4.8f, 100.0f, turns, pga, gain, code);
+}
+
+TEST(CurrentTransformer, AutoPicksTheHighestPgaTheDesignCurrentAndTheGainAllow) {
+  uint16_t gain;
+  uint8_t code;
+  ASSERT_TRUE(gain_for(3000, AUTO, gain, code));  // 100 A / 3000 x 4.8 ohm x 4 = 640 mV
+  EXPECT_EQ(code, 2);
+  EXPECT_EQ(gain, 48995);
+  ASSERT_TRUE(gain_for(2000, AUTO, gain, code));  // 4X would take 960 mV: 2X
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(gain, 65327);
+  ASSERT_TRUE(gain_for(1000, AUTO, gain, code));
+  EXPECT_EQ(code, 0);
+  EXPECT_EQ(gain, 65327);
+  EXPECT_FALSE(gain_for(6000, AUTO, gain, code));  // 4X needs a gain past 16 bits
+}
+
+TEST(CurrentTransformer, AManualPgaIsTakenWhenItsGainFits) {
+  uint16_t gain;
+  uint8_t code;
+  ASSERT_TRUE(gain_for(3000, 2, gain, code));
+  EXPECT_EQ(gain, 48995);
+  EXPECT_FALSE(gain_for(6000, 2, gain, code));  // 97990: past 16 bits at any manual PGA it is set to
+  ASSERT_TRUE(gain_for(1500, 2, gain, code));   // manual skips the ADC range check
+  EXPECT_EQ(gain, 24498);
+  EXPECT_FALSE(gain_for(3000, 1, gain, code));  // 2X: 97990
+  EXPECT_FALSE(gain_for(3000, 3, gain, code));  // not a code
+}
+
+TEST(CurrentTransformer, NonsenseTurnsGiveNoGain) {
+  uint16_t gain;
+  uint8_t code;
+  EXPECT_FALSE(gain_for(0, AUTO, gain, code));
+  EXPECT_FALSE(gain_for(-5, 2, gain, code));
+  EXPECT_FALSE(gain_for(NAN, 2, gain, code));
+  EXPECT_FALSE(C::current_transformer_gain(48995, 3000, 2, 0.0f, 100.0f, 3000, AUTO, gain, code));
+}
+
+void configure(Access &access) {
+  for (uint8_t phase = 0; phase < 3; ++phase) {
+    access.component.set_volt_gain(phase, 39470);
+    access.component.set_ct_gain(phase, 48995);
+  }
+  access.component.set_line_freq(50);
+  access.component.set_current_phases(3);
+  access.component.set_pga_gain(0x2A);
+  access.configure_chip();
+}
+
+TEST(CurrentTransformer, SetupWritesTheGainPgaAndPhaseTheTransformerCallsFor) {
+  Access access;
+  access.component.set_phase_compensation(0, 0.2f);
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 2000, 0.1f, AUTO);
+
+  configure(access);
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINA), 65327);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_MMODE1) & 0x3, 1);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHIA), C::phase_compensation_register(0.3f, 50));
+  // Phase B has no transformer: upstream's gain and PGA.
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINB), 48995);
+  EXPECT_EQ((access.chip.reg(ATM90E32_REGISTER_MMODE1) >> 2) & 0x3, 2);
+}
+
+TEST(CurrentTransformer, ATransformerNoPgaFitsKeepsGainCt) {
+  Access access;
+  access.component.set_current_transformer_model(1, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(1, 6000, 0, AUTO);
+
+  configure(access);
+
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINB), 48995);
+}
+
+TEST(CurrentTransformer, ARunTimeChangeRederivesFromTheReference) {
+  Access access;
+  access.component.set_current_transformer_model(2, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(2, 3000, 0, AUTO);
+  configure(access);
+
+  EXPECT_TRUE(access.component.apply_current_transformer(2, 2000, -0.1f, AUTO));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINC), 65327);
+  EXPECT_EQ((access.chip.reg(ATM90E32_REGISTER_MMODE1) >> 4) & 0x3, 1);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_PHIC), C::phase_compensation_register(-0.1f, 50));
+
+  // And back: the reference, not the gain of the moment, is what it scales from.
+  EXPECT_TRUE(access.component.apply_current_transformer(2, 3000, 0, AUTO));
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINC), 48995);
+  const auto setting = access.component.get_current_transformer(2);
+  EXPECT_EQ(setting.turns, 3000);
+  EXPECT_EQ(setting.pga, AUTO);
+}
+
+TEST(CurrentTransformer, ARefusedChangeWritesNothingAndKeepsTheSetting) {
+  Access access;
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0, AUTO);
+  configure(access);
+  access.chip.clear_writes();
+
+  EXPECT_FALSE(access.component.apply_current_transformer(0, 6000, 0, AUTO));
+  EXPECT_FALSE(access.component.apply_current_transformer(1, 3000, 0, AUTO));  // no transformer
+  EXPECT_TRUE(access.chip.writes().empty());
+  EXPECT_EQ(access.component.get_current_transformer(0).turns, 3000);
+}
+
+TEST(CurrentTransformer, TheActionKeepsWhatItLeavesOut) {
+  Access access;
+  access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
+  access.component.set_current_transformer(0, 3000, 0.05f, 2);
+  configure(access);
+  SetCurrentTransformerAction<> action;
+  action.set_parent(&access.component);
+  action.set_phase(0);
+  action.set_turns(+[]() -> float { return 2500.0f; });
+
+  action.play_complex();
+
+  const auto setting = access.component.get_current_transformer(0);
+  EXPECT_EQ(setting.turns, 2500);
+  EXPECT_FLOAT_EQ(setting.phase_shift, 0.05f);
+  EXPECT_EQ(setting.pga, 2);
+  EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_IGAINA), 40829);  // 48995 x 2500 / 3000
+}
+
+}  // namespace
+}  // namespace esphome::atm90e32::testing

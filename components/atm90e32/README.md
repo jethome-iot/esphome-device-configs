@@ -159,3 +159,35 @@ hunk.
     ```
 
     Every field but `id` and `phase` is optional and templatable. At least one is given.
+- `current_transformer:` under a phase describes the phase's transformer (#383), and the gain the
+  chip runs is derived from it:
+
+  ```yaml
+  phase_a:
+    gain_ct: 48995            # the current gain for reference_turns at reference_pga
+    current_transformer:
+      turns: 3000             # nominal, or the exact count a calibration measured
+      phase_shift: 0          # degrees, from the transformer's calibration
+      pga: auto               # auto, 1X, 2X or 4X
+      reference_turns: 3000   # left out: turns
+      reference_pga: 4X       # left out: the platform's gain_pga
+      burden: 4.8 ohm         # the board's burden resistor (auto only)
+      pga_design_current: 100 A  # auto only
+  ```
+
+  - The current gain is `gain_ct × turns / reference_turns × reference_PGA / PGA`. It must fit
+    16 bits.
+  - `phase_shift` adds to the phase's `phase_compensation` in PhiX.
+  - `pga: auto` takes the highest PGA at which `pga_design_current` still fits the ADC's 720 mV rms
+    (application note 46103, 4.2.4: PGA × burden × current / turns) and the gain fits 16 bits.
+  - `pga_design_current` is the current the PGA is sized for, not a limit on what the meter
+    measures: a current above it reads until the ADC itself clips.
+  - A config the gain cannot follow is refused at build time. So is a transformer together with the
+    phase's own `gain_pga`, a current input it shares with another phase, or
+    `enable_gain_calibration`.
+  - Polarity is not a setting: a transformer that faces the wrong way is turned round on the
+    conductor.
+  - `ATM90E32Component::apply_current_transformer(phase, turns, phase_shift, pga)` and the
+    `atm90e32.set_current_transformer` action (`turns`, `phase_shift`, `pga`, each optional and
+    templatable) change it at run time. The gain is derived again from `gain_ct`, not from the
+    gain of the moment. Nothing is stored.
