@@ -61,6 +61,9 @@ writes it, and the dashboard answers `500` saying so. An entity whose value is r
 in force again, and the dashboard says why. Without the partition a change still applies, and the
 log says it lasts until the next reboot.
 
+A change on a phase whose record the chip does not run goes over the values that run, which the
+dashboard and the entities show, and the whole setting becomes the record.
+
 A reset writes the YAML values to the chip the same way, and drops the record once the chip took
 them. If the chip does not take them, the phase keeps its setting and its record, and the reset can
 be tried again. The dashboard and the entities always show what the chip runs; while the meter has

@@ -225,6 +225,28 @@ TEST_F(Settings, AResetTheFileDoesNotTakeRunsUntilALaterSave) {
   EXPECT_EQ(doc["records"][0]["phase"].as<std::string>(), "B");
 }
 
+TEST_F(Settings, APartialChangeOverARecordTheChipDoesNotRunStartsFromWhatRuns) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":6000,"phase_shift":0.2}]})");
+  this->rig->boot();
+  ASSERT_FALSE(this->rig->settings.applied(0));
+
+  PhaseRecord pga;
+  pga.pga = 2;
+  std::string error;
+  ASSERT_EQ(this->rig->settings.change(0, pga, &error), OK) << error;
+  // The turns and the shift are the ones that ran, the YAML's, not the record's 6000 and 0.2.
+  const auto setting = this->rig->settings.setting(0);
+  EXPECT_EQ(setting.turns, 3000);
+  EXPECT_EQ(setting.phase_shift, 0);
+  EXPECT_EQ(setting.pga, 2);
+  EXPECT_EQ(this->gain(0), 48995);
+  EXPECT_EQ(this->pga(0), 2);
+  JsonDocument doc = parse(read_file());
+  EXPECT_EQ(doc["records"][0]["turns"].as<int>(), 3000);
+  EXPECT_EQ(doc["records"][0]["phase_shift"].as<float>(), 0);
+  EXPECT_EQ(doc["records"][0]["pga"].as<std::string>(), "4x");
+}
+
 TEST_F(Settings, AMeterThatFailedSetupKeepsTheRecordsUnapplied) {
   write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
   this->rig->meter.set_host_target(nullptr);  // the chip does not answer

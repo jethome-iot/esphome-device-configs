@@ -103,9 +103,10 @@ class MeterSettings : public Component {
     /// was not written.
     FAILED,
   };
-  /// Checks the fields set in @p update and puts them over the phase's record: the chip is written,
-  /// then, once it took it, the record and the file. Without storage the change lasts until the next
-  /// reboot. @p error says why it did not.
+  /// Checks the fields set in @p update and puts them over the phase's record, or over the values
+  /// that run when the chip does not run the record: the chip is written, then, once it took it, the
+  /// record and the file. Without storage the change lasts until the next reboot. @p error says why
+  /// it did not.
   Result change(uint8_t phase, const PhaseRecord &update, std::string *error = nullptr);
   /// Writes the phase's YAML values to the chip and, once it took them, drops the record and writes
   /// the file.

@@ -709,8 +709,8 @@ export interface MeterSettings {
   can_save: boolean
 }
 
-/** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept. Written
- *  to the chip and, once it took it, to `meter.json`.
+/** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept (over the
+ *  values shown while `applied` is false). Written to the chip and, once it took it, to `meter.json`.
  *  Anything but `200` leaves the record and the file as they were, except a `500` for a file that was
  *  not written: the chip then runs the change until the next reboot, unless a later save writes it.
  *  `400` for a phase without a transformer, a field out of range or a setting the chip cannot run

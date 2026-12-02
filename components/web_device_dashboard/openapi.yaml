@@ -1817,7 +1817,9 @@ paths:
       summary: Change a phase's current transformer.
       description: >-
         Any of `turns`, `phase_shift` and `pga`; the rest stay as they are.
-        Checked against what the chip can run, written to the chip,
+        On a phase whose record the chip does not run (`applied: false`) the
+        fields go over the values shown, and the whole setting becomes the
+        record. Checked against what the chip can run, written to the chip,
         and once the chip took it to `meter.json`, at once, with no
         confirmation and no reboot. Anything but `200` leaves the record and
         the file as they were, except a `500` for a file that was not written:
