@@ -1,5 +1,6 @@
 #include "meter_calibration.h"
 
+#include <cstdio>
 #include <ctime>
 #include <memory>
 
@@ -151,11 +152,12 @@ void MeterCalibration::dump_config() {
   const MeterCal &record = this->record_;
   ESP_LOGCONFIG(TAG, "  Board: %s %s, serial %s", record.board_model.c_str(), record.board_revision.c_str(),
                 record.board_serial.c_str());
-  char when[24] = "?";
+  // A timestamp the calendar cannot show, or one whose year does not fit, is shown in seconds.
+  char when[32];
   const time_t ts = static_cast<time_t>(record.timestamp_unix_s);
   struct tm tm_buf;
-  if (gmtime_r(&ts, &tm_buf) != nullptr)
-    strftime(when, sizeof(when), "%Y-%m-%d %H:%M UTC", &tm_buf);
+  if (gmtime_r(&ts, &tm_buf) == nullptr || strftime(when, sizeof(when), "%Y-%m-%d %H:%M UTC", &tm_buf) == 0)
+    snprintf(when, sizeof(when), "%lld s", static_cast<long long>(record.timestamp_unix_s));
   ESP_LOGCONFIG(TAG, "  Calibrated: %s at station %s, %d Hz%s", when, record.station_id.c_str(), record.line_freq_hz,
                 record.line_verified ? ", checked on the line" : ", not checked on the line");
   ESP_LOGCONFIG(TAG, "  Groups:%s%s%s%s%s", record.ugain.has_value() ? " gains" : "",
