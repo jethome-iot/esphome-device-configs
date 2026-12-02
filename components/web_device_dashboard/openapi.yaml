@@ -11,9 +11,9 @@ info:
     link, on a firmware with a `web_auth` the HTTP credentials, with a
     `dallas_scan` the temperature slots and their offsets, with a `modbus_map`
     the Modbus server's address map, with a `timezone_settings` the clock and
-    the timezone, with a `virtual_inputs` the virtual inputs, and — on a
-    firmware with a `config_json` store — the per-entity settings and their
-    form fields.
+    the timezone, with a `virtual_inputs` the virtual inputs, with a
+    `meter_settings` the meter's current transformers, and — on a firmware with
+    a `config_json` store — the per-entity settings and their form fields.
     ESP-IDF (ESP32) only.
 
     This document is the wire contract; the TypeScript client in `client/device`
@@ -1779,6 +1779,166 @@ paths:
         "503":
           $ref: "#/components/responses/VirtualInputsUnwritable"
 
+  /meter:
+    get:
+      tags: [read]
+      operationId: getMeter
+      summary: The meter's current transformers.
+      description: >-
+        Every phase of the `atm90e32` meter with a current transformer, in phase
+        order, as in force and, under `defaults`, as the YAML has it. A field
+        the user never set follows the YAML. Read on the loop task, which owns
+        the settings.
+      responses:
+        "200":
+          description: The phases with a transformer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeterSettings"
+        "404":
+          $ref: "#/components/responses/NoMeter"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "503":
+          description: The loop task did not take the request in time (`Device busy`). Nothing was read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                success: false
+                error: Device busy
+
+  /meter/save:
+    post:
+      tags: [write]
+      operationId: saveMeterPhase
+      summary: Change a phase's current transformer.
+      description: >-
+        Any of `turns`, `phase_shift` and `pga`; the rest stay as they are.
+        Written to the chip at once, and kept only once the chip took it: a
+        setting the chip cannot run leaves the phase, the chip and the file as
+        they were. Saved to `meter.json` a few seconds later, with no
+        confirmation and no reboot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeterSaveRequest"
+            example:
+              phase: A
+              turns: 2500
+              pga: 4x
+      responses:
+        "200":
+          description: In force and kept; the body is what GET answers now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeterSettings"
+        "400":
+          description: >-
+            A body that is not a JSON object (`Invalid JSON`), a `phase` that is
+            not `A`, `B` or `C` or has no transformer, none of the three fields,
+            a field that is out of range or not of its type (`null` included),
+            or a setting the chip cannot run: a gain past 16 bits at every PGA
+            allowed, a phase shift past what the chip can delay, a gain that
+            leaves no room for the over-current threshold, or a write the chip
+            did not read back. Nothing changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                phase:
+                  value:
+                    success: false
+                    error: "'phase' must be A, B or C"
+                no_transformer:
+                  value:
+                    success: false
+                    error: Phase C has no current transformer
+                turns:
+                  value:
+                    success: false
+                    error: "'turns' must be above 0 and at most 100000"
+                pga:
+                  value:
+                    success: false
+                    error: "'pga' must be auto, 1x, 2x or 4x"
+                refused:
+                  value:
+                    success: false
+                    error: "The meter refused phase A at 6000.00 turns, phase shift 0.000, PGA auto; the device log says why"
+        "404":
+          $ref: "#/components/responses/NoMeter"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          $ref: "#/components/responses/MeterUnwritable"
+
+  /meter/reset:
+    post:
+      tags: [write]
+      operationId: resetMeterPhase
+      summary: Put a phase back to its YAML values.
+      description: >-
+        Drops what the user set on the phase and writes its YAML values to the
+        chip. A phase with nothing set is written again all the same.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeterResetRequest"
+            example:
+              phase: A
+      responses:
+        "200":
+          description: Back to the YAML values; the body is what GET answers now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeterSettings"
+        "400":
+          description: >-
+            A body that is not a JSON object (`Invalid JSON`), or a `phase` that
+            is not `A`, `B` or `C` or has no transformer. Nothing changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                success: false
+                error: Phase C has no current transformer
+        "404":
+          $ref: "#/components/responses/NoMeter"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          description: >-
+            The chip did not take the YAML values. What the user set is gone all
+            the same, so the next boot writes them. The log says why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                success: false
+                error: The meter refused phase A's YAML values; the device log says why
+        "503":
+          $ref: "#/components/responses/MeterUnwritable"
+
 components:
   securitySchemes:
     webServerAuth:
@@ -1953,6 +2113,42 @@ components:
               value:
                 success: false
                 error: The virtual inputs file did not load; fix it and reboot
+            busy:
+              value:
+                success: false
+                error: Device busy
+    NoMeter:
+      description: >-
+        This firmware has no `meter_settings`: `capabilities` carries no
+        `meter`. On a firmware built without one at all the routes do not
+        exist, and the answer is the prefix's plain `Not found`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          examples:
+            unwired:
+              value:
+                success: false
+                error: No meter settings
+            absent:
+              value:
+                success: false
+                error: Not found
+    MeterUnwritable:
+      description: >-
+        The user partition did not mount (`Meter settings storage
+        unavailable`), so `can_save` is false; or the loop task did not take
+        the request in time (`Device busy`). Nothing changed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          examples:
+            unavailable:
+              value:
+                success: false
+                error: Meter settings storage unavailable
             busy:
               value:
                 success: false
@@ -2692,6 +2888,12 @@ components:
           description: >-
             A `virtual_inputs` is in the firmware, so `/virtual-inputs`,
             `/virtual-inputs/save` and `/virtual-inputs/delete` answer.
+        meter:
+          type: boolean
+          enum: [true]
+          description: >-
+            A `meter_settings` is in the firmware, so `/meter`, `/meter/save`
+            and `/meter/reset` answer.
       example:
         reboot: true
         factory_reset:
@@ -2719,6 +2921,7 @@ components:
         temperature_slots: true
         time: true
         virtual_inputs: true
+        meter: true
         modbus:
           bits:
             - address: 0
@@ -3486,6 +3689,109 @@ components:
           type: integer
           minimum: 1
           description: The slot, from 1 up to `max_inputs`.
+
+    MeterTransformer:
+      type: object
+      required: [turns, phase_shift, pga]
+      properties:
+        turns:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 100000
+          description: Turns, fractions included, as a calibration measures them.
+        phase_shift:
+          type: number
+          description: >-
+            Degrees. The phase's own compensation in the YAML adds to it, and
+            the sum is at most `phase_shift_max` either way.
+        pga:
+          type: string
+          enum: [auto, 1x, 2x, 4x]
+          description: >-
+            The PGA of the phase's current input; `auto` takes the highest one
+            the transformer's `pga_design_current` fits.
+
+    MeterPhase:
+      allOf:
+        - $ref: "#/components/schemas/MeterTransformer"
+        - type: object
+          required: [phase, defaults, stored]
+          properties:
+            phase:
+              type: string
+              enum: [A, B, C]
+            defaults:
+              $ref: "#/components/schemas/MeterTransformer"
+            stored:
+              type: boolean
+              description: The user set something on the phase; a reset drops it.
+
+    MeterSettings:
+      type: object
+      required: [phases, limits, can_save]
+      properties:
+        phases:
+          type: array
+          description: The phases with a current transformer, in phase order.
+          items:
+            $ref: "#/components/schemas/MeterPhase"
+        limits:
+          type: object
+          required: [turns_max, phase_shift_max]
+          properties:
+            turns_max:
+              type: integer
+              description: The most turns a transformer may have (100000).
+            phase_shift_max:
+              type: number
+              description: >-
+                The most the chip can shift a phase, in degrees at the line
+                frequency: 255 cycles of 2.048 MHz, 2.241 at 50 Hz and 2.689 at
+                60 Hz.
+        can_save:
+          type: boolean
+          description: >-
+            A save or a reset can be kept. False when the user partition did not
+            mount; both routes are `503` then.
+      example:
+        phases:
+          - phase: A
+            turns: 2500
+            phase_shift: 0
+            pga: 4x
+            defaults:
+              turns: 3000
+              phase_shift: 0
+              pga: auto
+            stored: true
+        limits:
+          turns_max: 100000
+          phase_shift_max: 2.241211
+        can_save: true
+
+    MeterSaveRequest:
+      type: object
+      required: [phase]
+      minProperties: 2
+      properties:
+        phase:
+          type: string
+          description: "`A`, `B` or `C`, in either case."
+        turns:
+          type: number
+        phase_shift:
+          type: number
+        pga:
+          type: string
+          description: "`auto`, `1x`, `2x` or `4x`, in either case."
+
+    MeterResetRequest:
+      type: object
+      required: [phase]
+      properties:
+        phase:
+          type: string
+          description: "`A`, `B` or `C`, in either case."
 
     SuccessEnvelope:
       type: object

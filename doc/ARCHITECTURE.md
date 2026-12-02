@@ -316,7 +316,7 @@ so are its listener and the one that turns away a client past the limit.
   `web_file_browser`, `web_automation_editor`, `web_climate_editor` and `web_schedule_editor`
   out of `CORE.config` to report their prefixes, the id of a `modbus_map` to report the map,
   and the id of a `timezone_settings` to serve `/api/device/time`, with an `ntp_servers`
-  beside it, and of a `virtual_inputs` to serve its routes.
+  beside it, and of a `virtual_inputs` and a `meter_settings` to serve their routes.
 - `components/modbus_map` derives its ranges from the validated `modbus_server` config: each
   `bits:` and `registers:` entry's `address`, `value_type` and whether it has a `write_lambda`,
   `courtesy_response`, and a value's width from `TYPE_REGISTER_MAP` in `modbus/helpers.py`. Final

@@ -62,7 +62,7 @@ tests/
     littlefs_storage/         # test_schema.py alone: the C++ is ESP-IDF only
     loop_job/
     meter_settings/           # the settings over the harness's fake ATM90E32AS, booted in the
-                              # firmware's priority order
+                              # firmware's priority order, and web_device_dashboard's meter routes
     modbus_map/               # test_schema.py alone: the class only holds what the build derived,
                               # and web_device_dashboard's suite reads one
     modbus_tcp/               # MBAP framing, requests answered by a server built like the relay
