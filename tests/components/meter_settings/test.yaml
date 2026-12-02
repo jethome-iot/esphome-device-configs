@@ -1,7 +1,8 @@
 # Google Test binary for components/meter_settings, built through esphome compile by
 # tests/run.py. Nothing declared here is set up: the cases build the meter over the harness's fake
 # ATM90E32AS, the keeper over a directory, and the settings, and boot them in the firmware's
-# priority order.
+# priority order. web_device_dashboard is here for its meter routes, which the cases drive over the
+# harness's web_server_base stand-in.
 esphome:
   name: meter-settings-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/fake_atm90e32.h, cases]
@@ -24,11 +25,31 @@ host:
 logger:
   level: DEBUG
 
+# host: auto-loads network, and the dashboard's /status and /network call the host IPAddress's
+# is_set(), which it has only with IPv6 on. Nothing here opens a socket.
+network:
+  enable_ipv6: true
+
 external_components:
   - source: ../../../components
-    components: [atm90e32, filesystem_storage_abstract, config_base, config_json, meter_settings]
+    components:
+      - atm90e32
+      - filesystem_storage_abstract
+      - config_base
+      - config_json
+      - meter_settings
+      - web_device_dashboard
+      - web_origin_guard
+      - loop_job
+      - firmware_rollback
   - source: ../../harness/components
-    components: [spi, dir_storage]
+    components: [spi, dir_storage, web_server_base, web_server]
+
+web_server_base: {}
+
+web_server: {}
+
+web_device_dashboard:
 
 spi:
   - id: meter_spi
