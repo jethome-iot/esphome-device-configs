@@ -1889,6 +1889,7 @@ static std::string meter_json(meter_settings::MeterSettings *meter) {
       write_transformer(entry, meter->active(phase));
       write_transformer(entry["defaults"].to<JsonObject>(), meter->defaults(phase));
       entry["stored"] = meter->stored(phase);
+      entry["applied"] = meter->applied(phase);
     }
     JsonObject limits = root["limits"].to<JsonObject>();
     limits["turns_max"] = static_cast<uint32_t>(meter_settings::MAX_TURNS);

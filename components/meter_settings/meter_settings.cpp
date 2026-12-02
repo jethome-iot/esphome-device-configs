@@ -38,19 +38,22 @@ void MeterSettings::setup() {
     if (record.empty())
       continue;
     const char name = phase_letter(phase);
+    // A record that is not applied stays in the table, so the next write of the file keeps it: a
+    // chip that failed or refused once may take it at the next boot, and another firmware may have
+    // the transformer this one lacks.
     if (!this->has_[phase]) {
-      ESP_LOGW(TAG, "meter.json: phase %c has no current transformer; its record is ignored", name);
-      this->file_.set_record(phase, PhaseRecord{});
+      ESP_LOGW(TAG, "meter.json: phase %c has no current transformer; its record is kept, not applied", name);
       continue;
     }
-    // Every write would be refused, and dropping the records would lose them at the next save.
+    this->applied_[phase] = false;
     if (this->meter_->is_failed()) {
-      ESP_LOGW(TAG, "meter.json: phase %c not applied, the meter failed setup", name);
+      ESP_LOGW(TAG, "meter.json: phase %c not applied, the meter failed setup; the record is kept", name);
       continue;
     }
-    if (!this->write_(phase, this->merge_(phase, record))) {
-      ESP_LOGW(TAG, "meter.json: the meter refused phase %c's record; the YAML values stay", name);
-      this->file_.set_record(phase, PhaseRecord{});
+    if (this->write_(phase, this->merge_(phase, record))) {
+      this->applied_[phase] = true;
+    } else {
+      ESP_LOGW(TAG, "meter.json: the meter refused phase %c's record; it is kept, and the YAML values run", name);
     }
   }
   for (uint8_t phase = 0; phase < PHASES; phase++) {
@@ -83,7 +86,10 @@ void MeterSettings::dump_config() {
       continue;
     const Setting setting = this->setting(phase);
     ESP_LOGCONFIG(TAG, "  Phase %c: %.2f turns, phase shift %.3f°, PGA %s%s", phase_letter(phase), setting.turns,
-                  setting.phase_shift, pga_name(setting.pga), this->stored(phase) ? " (meter.json)" : "");
+                  setting.phase_shift, pga_name(setting.pga),
+                  !this->stored(phase)    ? ""
+                  : this->applied_[phase] ? " (meter.json)"
+                                          : " (meter.json, not applied)");
   }
 }
 
@@ -172,6 +178,7 @@ MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &r
     this->file_.set_record(phase, record);
     ESP_LOGW(TAG, "Storage unavailable: phase %c's change lasts until the next reboot only", name);
   }
+  this->applied_[phase] = true;
   this->publish_(phase);
   return Result::OK;
 }
