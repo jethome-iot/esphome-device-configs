@@ -1893,8 +1893,25 @@ static std::string meter_json(meter_settings::MeterSettings *meter) {
     JsonObject limits = root["limits"].to<JsonObject>();
     limits["turns_max"] = static_cast<uint32_t>(meter_settings::MAX_TURNS);
     limits["phase_shift_max"] = meter->max_phase_shift();
-    root["can_save"] = meter->can_save();
+    root["can_save"] = meter->can_save() && meter->file_loaded();
   });
+}
+
+// A setting the chip cannot run is the request's fault; a meter that failed or a write that did not
+// take is the device's.
+static int meter_status(meter_settings::MeterSettings::Result result) {
+  using Result = meter_settings::MeterSettings::Result;
+  switch (result) {
+    case Result::OK:
+      return 200;
+    case Result::REFUSED:
+      return 400;
+    case Result::UNAVAILABLE:
+      return 503;
+    case Result::FAILED:
+    default:
+      return 500;
+  }
 }
 
 // GET /api/device/meter: every phase of the meter with a current transformer, as in force and as
@@ -1926,6 +1943,11 @@ bool WebDeviceDashboard::read_meter_request_(AsyncWebServerRequest *request, Jso
   // A change that could not be kept is refused up front, as a virtual input's is.
   if (!this->meter_settings_->can_save()) {
     this->send_error_(request, 503, "Meter settings storage unavailable");
+    return false;
+  }
+  // Left for a person to fix: a write would replace the calibration it holds.
+  if (!this->meter_settings_->file_loaded()) {
+    this->send_error_(request, 503, "meter.json did not load; fix it and reboot");
     return false;
   }
   if (!meter_settings::parse_phase(doc["phase"].as<const char *>(), phase)) {
@@ -1972,11 +1994,9 @@ void WebDeviceDashboard::handle_meter_save_(AsyncWebServerRequest *request) {
   std::string body;
   int code = 0;
   const bool saved = this->run_on_loop_([&]() {
-    // Every refusal of a change is the request's: a value out of range or one the chip cannot run.
-    if (!meter->change(phase, update, &why)) {
-      code = 400;
+    code = meter_status(meter->change(phase, update, &why));
+    if (code != 200)
       return false;
-    }
     body = meter_json(meter);
     return true;
   });
@@ -2001,16 +2021,9 @@ void WebDeviceDashboard::handle_meter_reset_(AsyncWebServerRequest *request) {
   std::string body;
   int code = 0;
   const bool reset = this->run_on_loop_([&]() {
-    if (!meter->has_phase(phase)) {
-      code = 400;
-      why = str_sprintf("Phase %c has no current transformer", meter_settings::phase_letter(phase));
+    code = meter_status(meter->reset(phase, &why));
+    if (code != 200)
       return false;
-    }
-    // The record is gone either way; a chip that does not take the YAML values is the device's fault.
-    if (!meter->reset(phase, &why)) {
-      code = 500;
-      return false;
-    }
     body = meter_json(meter);
     return true;
   });
