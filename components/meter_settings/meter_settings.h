@@ -91,7 +91,9 @@ class MeterSettings : public Component {
   bool file_loaded() const { return this->file_loaded_; }
 
   /// How a change or a reset ended; on anything but OK the record, the file and the chip are as
-  /// they were.
+  /// they were, except a FAILED where the chip did not take the change and the file could not be
+  /// put back: the record and the file then hold the new setting, not applied, and the chip keeps
+  /// what it ran.
   enum class Result : uint8_t {
     OK,
     /// The request's: a phase without a transformer, a field out of range, or a setting the chip
