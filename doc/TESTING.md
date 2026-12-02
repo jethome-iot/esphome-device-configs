@@ -19,6 +19,8 @@ tests/
   harness/
     main.cpp                # upstream's tests/components/main.cpp: runs the tests instead of setup()
     environment.cpp         # constructs App, which that setup would have done
+    fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
+                            # lists it in its includes
     components/
       dir_storage           # test-only storage backend: a directory on the host
       display_menu_host     # test-only key that pulls display_menu_base into a host build
