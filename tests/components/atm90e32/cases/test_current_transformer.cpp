@@ -140,6 +140,15 @@ TEST(CurrentTransformer, AChangeThatLeavesNoRoomForTheCurrentPeakIsRefused) {
   EXPECT_TRUE(access.component.apply_current_transformer(0, 2500, 0, 2));
 }
 
+TEST(CurrentTransformer, TheAdcEdgeFallsWhereTheBuildPutsIt) {
+  // 3.6f x 200 / 1000 is just under 0.72: 1X fits, as the build's check found with float inputs.
+  uint16_t gain;
+  uint8_t code;
+  ASSERT_TRUE(C::current_transformer_gain(16000, 1000, 0, 3.6f, 200.0f, 1000, AUTO, gain, code));
+  EXPECT_EQ(code, 0);
+  EXPECT_EQ(gain, 16000);
+}
+
 TEST(CurrentTransformer, AHalfRoundsAwayFromZeroAsTheBuildDoes) {
   uint16_t gain;
   uint8_t code;
