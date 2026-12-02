@@ -1,7 +1,12 @@
 import esphome.codegen as cg
 from esphome.components import ota, switch
 import esphome.config_validation as cv
-from esphome.const import CONF_RESTORE_MODE, ENTITY_CATEGORY_CONFIG
+from esphome.const import (
+    CONF_INITIAL_STATE,
+    CONF_RESTORE_MODE,
+    CONF_RESTORE_STATE,
+    ENTITY_CATEGORY_CONFIG,
+)
 
 from . import storage_erase_ns
 
@@ -18,7 +23,15 @@ LittleFSStorage = cg.esphome_ns.namespace("littlefs_storage").class_("LittleFSSt
 
 def _never_restored(config):
     # A request left on and restored would erase the files at an ordinary update later.
-    if str(config[CONF_RESTORE_MODE]) != "ALWAYS_OFF":
+    # initial_state first: ESPHome turns it into a restore_state of its own.
+    for key in (CONF_INITIAL_STATE, CONF_RESTORE_STATE):
+        if key in config:
+            raise cv.Invalid(
+                f"the erase request is never restored: every boot starts with it off, so it "
+                f"takes no {key}",
+                path=[key],
+            )
+    if str(config.get(CONF_RESTORE_MODE, "ALWAYS_OFF")) != "ALWAYS_OFF":
         raise cv.Invalid(
             "the erase request is never restored: every boot starts with it off, so restore_mode "
             "can only be ALWAYS_OFF",

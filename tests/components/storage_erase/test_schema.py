@@ -44,6 +44,20 @@ class Schema(unittest.TestCase):
             ):
                 self.validate(restore_mode=mode)
 
+    def test_a_restore_state_or_initial_state_is_refused(self):
+        for key, value in (
+            ("restore_state", {"state": "keep"}),
+            ("initial_state", "ON"),
+        ):
+            with (
+                self.subTest(key=key),
+                self.assertRaisesRegex(
+                    cv.Invalid,
+                    f"never restored: every boot starts with it off, so it takes no {key}",
+                ),
+            ):
+                self.validate(**{key: value})
+
     def test_inverted_is_refused(self):
         with self.assertRaisesRegex(cv.Invalid, "Inverted is not supported"):
             self.validate(inverted=True)
@@ -51,6 +65,39 @@ class Schema(unittest.TestCase):
     def test_the_storage_is_required(self):
         with self.assertRaisesRegex(cv.Invalid, "required key not provided"):
             storage_erase.CONFIG_SCHEMA({"name": next(NAMES)})
+
+
+class CodeGeneration(unittest.TestCase):
+    """What to_code binds: without the OTA listeners the switch would never hear an update."""
+
+    def test_it_binds_the_storage_and_asks_for_the_ota_listeners(self):
+        import asyncio
+        from unittest import mock
+
+        var = mock.MagicMock()
+        storage = mock.MagicMock()
+        storage.__str__.return_value = "user_storage"
+        with (
+            mock.patch.object(
+                storage_erase.switch, "new_switch", mock.AsyncMock(return_value=var)
+            ),
+            mock.patch.object(storage_erase.cg, "register_component", mock.AsyncMock()),
+            mock.patch.object(
+                storage_erase.cg, "get_variable", mock.AsyncMock(return_value=storage)
+            ),
+            mock.patch.object(storage_erase.cg, "add"),
+            mock.patch.object(
+                storage_erase.ota, "request_ota_state_listeners"
+            ) as listeners,
+        ):
+            asyncio.run(storage_erase.to_code({"storage": "user_storage"}))
+        listeners.assert_called_once()
+        self.assertIn(
+            "user_storage->release()", str(var.set_releaser.call_args.args[0])
+        )
+        self.assertIn(
+            "user_storage->erase_partition()", str(var.set_eraser.call_args.args[0])
+        )
 
 
 if __name__ == "__main__":
