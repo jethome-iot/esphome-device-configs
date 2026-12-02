@@ -183,6 +183,44 @@ TEST_F(Settings, ARecordThePhaseCannotTakeIsKeptAndTheYamlValuesRun) {
   EXPECT_EQ(this->gain(0), 65327);
 }
 
+TEST_F(Settings, AFileThatIsNotWrittenChangesNothing) {
+  this->rig->boot();
+  this->rig->chip.clear_writes();
+  this->rig->settings.writes = {false};
+
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), FAILED);
+  EXPECT_EQ(error, "meter.json was not written; nothing changed");
+  EXPECT_TRUE(this->rig->chip.writes().empty());
+  EXPECT_FALSE(this->rig->settings.stored(0));
+  EXPECT_FALSE(file_exists());
+}
+
+TEST_F(Settings, AChangeTheChipDoesNotTakeAndTheFileKeepsWaitsForTheNextBoot) {
+  this->rig->boot();
+  this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);
+  // The change is written; putting the file back fails.
+  this->rig->settings.writes = {true, false};
+
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), FAILED);
+  EXPECT_TRUE(log().has_error("meter.json keeps phase A's setting the chip did not take"));
+  // The table is the file's, not applied; what runs is still the YAML.
+  EXPECT_TRUE(this->rig->settings.stored(0));
+  EXPECT_FALSE(this->rig->settings.applied(0));
+  EXPECT_EQ(this->rig->settings.setting(0).turns, 2000);
+  EXPECT_EQ(this->rig->settings.active(0).turns, 3000);
+  EXPECT_EQ(this->rig->turns_a.state, 3000);
+  EXPECT_NE(read_file().find("2000"), std::string::npos);
+
+  // The next boot, on a chip that takes it, runs what the file holds.
+  auto *next = new Rig();
+  rigs().push_back(next);
+  next->boot();
+  EXPECT_TRUE(next->settings.applied(0));
+  EXPECT_EQ(next->chip.reg(atm90e32::ATM90E32_REGISTER_IGAINA), 65327);
+}
+
 TEST_F(Settings, AMeterThatFailedSetupKeepsTheRecordsUnapplied) {
   write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
   this->rig->meter.set_host_target(nullptr);  // the chip does not answer
