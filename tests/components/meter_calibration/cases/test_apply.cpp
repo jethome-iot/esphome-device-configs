@@ -80,6 +80,31 @@ TEST(Unusable, AnEepromThatDoesNotAnswerIsUnreadable) {
   EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
 }
 
+// The header read, the part stops answering before the walk reaches the file.
+TEST(Unusable, AnEepromThatStopsAnsweringIsUnreadable) {
+  Rig rig(vector_file("images/ok_full.bin"));
+  rig.meter.setup();
+  rig.eeprom.setup();
+  rig.board.setup();
+  rig.bus.present = false;
+  rig.calibration.setup();
+  EXPECT_EQ(rig.calibration.get_outcome(), Outcome::UNREADABLE);
+  EXPECT_TRUE(log().has_warning("meter.cal could not be read (the EEPROM stopped answering)"));
+  EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
+}
+
+// A delay in cycles is a time: a 50 Hz record keeps its cycles on a 60 Hz meter.
+TEST(Record, ARecordFromAnotherLineFrequencyKeepsItsCycles) {
+  Rig rig(vector_file("images/ok_full.bin"));
+  rig.meter.set_line_freq(60);
+  rig.calibration.set_line_frequency(60);
+  rig.boot();
+  ASSERT_TRUE(rig.calibration.is_applied());
+  EXPECT_TRUE(log().has_info("meter.cal was taken at 50 Hz and the meter runs at 60 Hz"));
+  EXPECT_EQ(rig.reg(ATM90E32_REGISTER_PHIA), 57);
+  EXPECT_EQ(rig.reg(ATM90E32_REGISTER_PHIC), 0);
+}
+
 TEST(Record, EveryGroupOfFullReachesTheChip) {
   auto rig = boot_image("ok_full");
   ASSERT_EQ(rig->calibration.get_outcome(), Outcome::OK);
