@@ -94,6 +94,21 @@ TEST(Schema, AnUnknownKeyIsCorruptAtEitherLevel) {
   EXPECT_EQ(parse(full_with("\"operator_code\":7,", "\"operator_code\":7,\"chip\\u0000x\":1,")), Outcome::CORRUPT);
 }
 
+// A null is a value of the wrong type, not a key left out: a group with a null is not absent.
+TEST(Schema, ANullOptionalKeyIsCorruptNotAbsent) {
+  for (const auto &key : {std::make_pair("\"pqgain\":[-120,64,0]", "\"pqgain\":null"),
+                          std::make_pair("\"plconst\":140625000", "\"plconst\":null"),
+                          std::make_pair("\"ugain\":[39470,39512,39388],\"igain\":[31600,31655,31540]",
+                                         "\"ugain\":null,\"igain\":null")}) {
+    SCOPED_TRACE(key.second);
+    EXPECT_EQ(parse(full_with(key.first, key.second)), Outcome::CORRUPT);
+  }
+}
+
+TEST(Version, AChipNameWithANulInItIsAnotherChip) {
+  EXPECT_EQ(parse(full_with("\"chip\":\"atm90e32as\"", "\"chip\":\"atm90e32as\\u0000x\"")), Outcome::UNSUPPORTED);
+}
+
 TEST(Schema, EveryRootKeyIsRequired) {
   for (const char *key :
        {"\"board_model\":\"JXD-D3-PM3-3\",", "\"board_revision\":\"1.2\",", "\"ref_voltage_mv\":230000,",
