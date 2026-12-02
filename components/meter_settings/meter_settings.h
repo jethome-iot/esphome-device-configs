@@ -80,7 +80,8 @@ class MeterSettings : public Component {
   /// The phase has a record in meter.json.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
   /// The chip runs the phase's record, or it has none. False while a record waits in meter.json:
-  /// one the chip refused at boot, or one kept while the meter failed.
+  /// one the chip refused at boot, one kept while the meter failed, or one the file kept after the
+  /// chip did not take it.
   bool applied(uint8_t phase) const { return phase < PHASES && this->applied_[phase]; }
   /// The most PhiX can shift a phase, in degrees at the line frequency: 255 cycles of 2.048 MHz.
   float max_phase_shift() const { return 255.0f * 360.0f * this->line_frequency_ / 2.048e6f; }
@@ -118,6 +119,8 @@ class MeterSettings : public Component {
   bool write_(uint8_t phase, const Setting &next);
   /// Writes meter.json with @p record for the phase; false, with the table as it was, when it fails.
   bool write_file_(uint8_t phase, const PhaseRecord &record);
+  // Seam: the tests make a write fail.
+  virtual bool save_file_();
   /// The record put in force: checked against the meter, written to the file, then to the chip.
   Result commit_(uint8_t phase, const PhaseRecord &record, std::string *error);
   Setting merge_(uint8_t phase, const PhaseRecord &record) const;

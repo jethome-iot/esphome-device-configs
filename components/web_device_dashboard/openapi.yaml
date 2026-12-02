@@ -3752,9 +3752,9 @@ components:
               type: boolean
               description: >-
                 The chip runs the stored record, or there is none. False while
-                a record waits in `meter.json`: the chip refused it at boot. The
-                values above are the ones the chip runs; a change or a reset
-                settles it.
+                a record waits in `meter.json`: the chip refused it at boot, or
+                did not take a change the file kept. The values above are the
+                ones the chip runs; a change or a reset settles it.
 
     MeterSettings:
       type: object
