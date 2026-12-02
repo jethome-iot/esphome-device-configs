@@ -449,6 +449,11 @@ class CurrentTransformer(unittest.TestCase):
         with self.assertRaisesRegex(cv.Invalid, "to itself"):
             extra_config.validate_calibration(conf)
 
+    def test_a_transformer_on_a_non_current_input_is_refused(self):
+        inp = cv.enum(extra_config.INPUTS, upper=True)
+        with self.assertRaisesRegex(cv.Invalid, "needs a current input"):
+            extra_config.validate_calibration(self.config(current_input=inp("U0")))
+
     def test_compensation_and_shift_together_past_the_ceiling_are_refused(self):
         with self.assertRaisesRegex(cv.Invalid, "add to 2.400"):
             extra_config.validate_calibration(
