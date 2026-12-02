@@ -181,6 +181,15 @@ TEST(BoardCalibration, WhatTheChipCannotRunIsRefusedBeforeTheFirstWrite) {
     EXPECT_FALSE(access.component.apply_board_calibration(cal, &written));
     EXPECT_FALSE(written);
     EXPECT_TRUE(access.chip.writes().empty());
+    // Nor did it move what the component holds: the board phase, the transformer's reference and
+    // the gains it scales the peaks and thresholds by.
+    EXPECT_FLOAT_EQ(access.component.get_board_phase(0), 0.0f);
+    EXPECT_EQ(access.ct_reference_gain(0), 48995);
+    EXPECT_EQ(access.ct_reference_turns(0), 3000.0f);
+    for (uint8_t p = 0; p < 3; p++) {
+      EXPECT_EQ(access.voltage_gain(p), 39470);
+      EXPECT_EQ(access.current_gain(p), 48995);
+    }
   }
 }
 
