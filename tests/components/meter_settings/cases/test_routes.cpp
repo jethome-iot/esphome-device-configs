@@ -141,6 +141,68 @@ TEST_F(Routes, ASettingTheChipRefusesIs400AndChangesNothing) {
   EXPECT_EQ(this->get()["phases"][0]["turns"].as<float>(), 2000);
 }
 
+TEST_F(Routes, APhaseShiftTheChipCannotDelayIs400) {
+  this->rig->boot();
+  this->rig->chip.clear_writes();
+
+  Reply reply = this->post(SAVE, R"({"phase":"A","phase_shift":3.0})");
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(),
+            "The meter refused phase A at 3000.00 turns, phase shift 3.000, PGA auto; the device log says why");
+  EXPECT_TRUE(this->rig->chip.writes().empty());
+  EXPECT_FALSE(file_exists());
+}
+
+TEST_F(Routes, AWriteTheChipDoesNotReadBackIs500AndChangesNothing) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
+  this->rig->boot();
+  const std::string before = read_file();
+  this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);  // holds 2000 turns' gain
+
+  // A reset: the YAML gain does not read back, so the record and the chip stay at 2000 turns.
+  Reply reply = this->post(RESET, R"({"phase":"A"})");
+  EXPECT_EQ(reply.code, 500);
+  EXPECT_EQ(reply.error(), "The meter did not take phase A's setting; the device log says why");
+  EXPECT_EQ(read_file(), before);
+  Reply list = this->get();
+  JsonObject a = list["phases"][0];
+  EXPECT_TRUE(a["stored"].as<bool>());
+  EXPECT_EQ(a["turns"].as<float>(), 2000);
+  EXPECT_EQ(this->gain(0), 65327);
+
+  // A save the same way: 4X at 2000 turns is gain 32663.
+  reply = this->post(SAVE, R"({"phase":"A","pga":"4x"})");
+  EXPECT_EQ(reply.code, 500);
+  EXPECT_EQ(read_file(), before);
+  EXPECT_EQ(this->get()["phases"][0]["turns"].as<float>(), 2000);
+}
+
+TEST_F(Routes, ASettingThatCannotBePutBackIsLogged) {
+  this->rig->boot();
+  // Neither the new gain nor the old one reads back.
+  this->rig->chip.stick(atm90e32::ATM90E32_REGISTER_IGAINA);
+  this->rig->chip.set(atm90e32::ATM90E32_REGISTER_IGAINA, 1);
+
+  Reply reply = this->post(SAVE, R"({"phase":"A","turns":2000})");
+  EXPECT_EQ(reply.code, 500);
+  EXPECT_TRUE(log().has_error("Phase A: the previous transformer setting did not go back either"));
+  EXPECT_EQ(read_file().find("2000"), std::string::npos);
+}
+
+TEST_F(Routes, AMeterThatFailedSetupIs500) {
+  write_file(R"({"version":1,"records":[{"phase":"A","turns":2000}]})");
+  this->rig->meter.set_host_target(nullptr);  // the chip does not answer
+  this->rig->boot();
+  const std::string before = read_file();
+
+  for (const char *url : {SAVE, RESET}) {
+    Reply reply = this->post(url, R"({"phase":"A","turns":1000})");
+    EXPECT_EQ(reply.code, 500) << url;
+    EXPECT_EQ(reply.error(), "The meter failed its setup; nothing was written") << url;
+  }
+  EXPECT_EQ(read_file(), before);
+}
+
 TEST_F(Routes, AFileThatDidNotLoadIs503UntilFixed) {
   write_file("{oops");
   this->rig->boot();
