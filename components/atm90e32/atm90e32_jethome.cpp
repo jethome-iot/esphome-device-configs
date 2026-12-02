@@ -31,7 +31,7 @@ float ATM90E32Component::accumulate_energy_(uint16_t a_register, uint64_t &total
 
 // The energy registers are 16-bit and clear on read: 65535 counts hold 204.8 Wh, which a 69 kW
 // meter fills in under 11 s. Reading them only at the publish interval (60 s by default) would
-// lose energy, so every second a timer drains them into the 32-bit totals the sensors publish.
+// lose energy, so every second a timer drains them into the 64-bit totals the sensors publish.
 static constexpr uint32_t ENERGY_DRAIN_MS = 1000;
 
 struct JetHomeEnergy {
