@@ -300,8 +300,9 @@ def _validate_thresholds(config: ConfigType) -> ConfigType:
         # A legacy config without current_peak keeps the fixed OITH register value.
         if gain_key == CONF_GAIN_CT and not explicit[CONF_CURRENT_PEAK]:
             continue
+        # JetHome: the gain the chip runs, which a current_transformer derives from gain_ct.
         gains = {
-            config[phase][gain_key]
+            extra_config.effective_gain(config, phase, gain_key)
             for phase in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
             if phase in config
         }
