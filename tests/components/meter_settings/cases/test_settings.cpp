@@ -183,6 +183,21 @@ TEST_F(Settings, ARecordThePhaseCannotTakeIsKeptAndTheYamlValuesRun) {
   EXPECT_EQ(this->gain(0), 65327);
 }
 
+TEST_F(Settings, RetryingTheSameChangeWritesTheFileItMissed) {
+  this->rig->boot();
+  this->rig->settings.writes = {false};
+
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), FAILED);
+  EXPECT_FALSE(file_exists());
+
+  // The same change again: the record already holds it, the file does not.
+  ASSERT_EQ(this->rig->settings.change(0, turns(2000), &error), OK) << error;
+  JsonDocument doc = parse(read_file());
+  ASSERT_EQ(doc["records"].size(), 1u);
+  EXPECT_EQ(doc["records"][0]["turns"].as<int>(), 2000);
+}
+
 TEST_F(Settings, AChangeTheFileDoesNotTakeRunsUntilALaterSave) {
   this->rig->boot();
   this->rig->settings.writes = {false};

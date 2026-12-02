@@ -171,13 +171,19 @@ MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &r
   this->publish_(phase);
   if (!this->can_save()) {
     ESP_LOGW(TAG, "Storage unavailable: phase %c's change lasts until the next reboot only", name);
-  } else if (changed && !this->save_file_()) {
-    // The chip runs it and the table holds it, so the next save of any phase that succeeds keeps it.
-    ESP_LOGW(TAG,
-             "meter.json was not written: phase %c's change lasts until the next reboot unless a later save "
-             "succeeds",
-             name);
-    return fail(Result::FAILED, "meter.json was not written; the change runs until the next reboot", error);
+  } else if (changed || this->file_behind_) {
+    // A file behind the table is written even when this record did not change: a retry of the same
+    // save is what a person does after a "not written".
+    if (!this->save_file_()) {
+      // The chip runs it and the table holds it, so the next save of any phase that succeeds keeps it.
+      this->file_behind_ = true;
+      ESP_LOGW(TAG,
+               "meter.json was not written: phase %c's change lasts until the next reboot unless a later save "
+               "succeeds",
+               name);
+      return fail(Result::FAILED, "meter.json was not written; the change runs until the next reboot", error);
+    }
+    this->file_behind_ = false;
   }
   return Result::OK;
 }
