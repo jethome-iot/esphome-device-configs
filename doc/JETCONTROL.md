@@ -87,9 +87,10 @@ that erase. To hand a board over:
 2. Upload the jetcontrol-cpp app image through `/update` (the dashboard's firmware upload).
 
 Once the image is written and set to boot, the file API takes no new request. At the reboot,
-after the settings and the thermostats have flushed what they held, the firmware erases `jc_store`
-in 64 KB blocks and logs how many bytes it erased and how long that took. jetcontrol-cpp then finds
-the region blank and formats its store.
+after the settings and the thermostats have flushed what they held, the firmware stops its web
+server, which waits for a file request still running, then erases `jc_store` in 64 KB blocks and
+logs how many bytes it erased and how long that took. jetcontrol-cpp then finds the region blank
+and formats its store.
 
 - A failed or aborted upload erases nothing, and the switch stays on.
 - An erase that stops part way logs why. jetcontrol-cpp then finds the region neither blank nor a

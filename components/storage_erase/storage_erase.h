@@ -36,6 +36,9 @@ class StorageEraseSwitch : public switch_::Switch,
   void set_target(const std::string &target) { this->target_ = target; }
   void set_releaser(std::function<void()> releaser) { this->releaser_ = std::move(releaser); }
   void set_eraser(std::function<EraseOutcome()> eraser) { this->eraser_ = std::move(eraser); }
+  // Stops what can still be writing files on another task, waiting for it: the web server, whose
+  // file API copies and writes on its own task. Bound by codegen where there is one.
+  void set_quiesce(std::function<void()> quiesce) { this->quiesce_ = std::move(quiesce); }
 
   // The last hook before the restart, after every on_shutdown() has flushed what it held: the
   // erase goes here so that nothing writes the region after it.
@@ -56,6 +59,7 @@ class StorageEraseSwitch : public switch_::Switch,
   std::string target_;
   std::function<void()> releaser_;
   std::function<EraseOutcome()> eraser_;
+  std::function<void()> quiesce_;
   // Set by a completed update with the switch on; the reboot after it erases.
   bool armed_{false};
 };

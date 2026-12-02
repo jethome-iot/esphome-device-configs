@@ -24,7 +24,8 @@ void StorageEraseSwitch::on_ota_state(ota::OTAState state) {
   if (state != ota::OTA_COMPLETED || !this->state || this->armed_ || !this->eraser_)
     return;
   this->armed_ = true;
-  // The file API takes no new request from here on; the shutdown flushes come before the erase.
+  // The file API takes no new request from here on; the shutdown flushes and a request already
+  // running finish before the erase.
   if (this->releaser_)
     this->releaser_();
   ESP_LOGW(TAG, "'%s' released; erasing it at the reboot into the new firmware", this->target_.c_str());
@@ -35,6 +36,10 @@ void StorageEraseSwitch::on_powerdown() {
   if (!this->armed_)
     return;
   this->armed_ = false;
+  // A file request already running when the volume was released, a copy say, would otherwise
+  // write on into the erased region; stopping the server waits for it to finish.
+  if (this->quiesce_)
+    this->quiesce_();
   const uint32_t start = millis();
   const EraseOutcome result = this->eraser_();
   const uint32_t elapsed = millis() - start;

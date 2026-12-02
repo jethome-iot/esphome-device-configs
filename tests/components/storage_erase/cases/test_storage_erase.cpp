@@ -38,12 +38,17 @@ struct Rig {
   StorageEraseSwitch *sw{new StorageEraseSwitch()};
   int releases{0};
   int erases{0};
+  int quiesces{0};
+  // What ran first at the powerdown: the web server's stop must come before the erase.
+  bool quiesced_before_erase{false};
   EraseOutcome outcome{true, 4194304, nullptr};
 
   Rig() {
     this->sw->set_target("jc_store");
     this->sw->set_releaser([this]() { this->releases++; });
+    this->sw->set_quiesce([this]() { this->quiesces++; });
     this->sw->set_eraser([this]() {
+      this->quiesced_before_erase = this->quiesces > 0;
       this->erases++;
       return this->outcome;
     });
@@ -85,6 +90,8 @@ TEST(StorageErase, NothingHappensWithTheSwitchOff) {
   rig.sw->on_powerdown();
   EXPECT_EQ(rig.releases, 0);
   EXPECT_EQ(rig.erases, 0);
+  // An ordinary reboot leaves the web server alone.
+  EXPECT_EQ(rig.quiesces, 0);
 }
 
 TEST(StorageErase, TurningItOffWithdrawsTheRequest) {
@@ -117,8 +124,12 @@ TEST(StorageErase, ACompletedUpdateReleasesNowAndErasesAtTheReboot) {
   EXPECT_EQ(rig.releases, 1);
   EXPECT_EQ(rig.erases, 0);
   EXPECT_FALSE(rig.sw->state);
+  EXPECT_EQ(rig.quiesces, 0);
   rig.sw->on_powerdown();
   EXPECT_EQ(rig.erases, 1);
+  // The web server stopped, letting a file request still running finish, before the erase.
+  EXPECT_EQ(rig.quiesces, 1);
+  EXPECT_TRUE(rig.quiesced_before_erase);
   EXPECT_TRUE(Log::instance().has("Erased 'jc_store': 4194304 bytes in "));
   // Fired once: another report and another powerdown find nothing to do.
   rig.sw->on_ota_state(ota::OTA_COMPLETED);

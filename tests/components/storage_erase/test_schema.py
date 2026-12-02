@@ -70,7 +70,7 @@ class Schema(unittest.TestCase):
 class CodeGeneration(unittest.TestCase):
     """What to_code binds: without the OTA listeners the switch would never hear an update."""
 
-    def test_it_binds_the_storage_and_asks_for_the_ota_listeners(self):
+    def run_to_code(self, integrations):
         import asyncio
         from unittest import mock
 
@@ -86,11 +86,16 @@ class CodeGeneration(unittest.TestCase):
                 storage_erase.cg, "get_variable", mock.AsyncMock(return_value=storage)
             ),
             mock.patch.object(storage_erase.cg, "add"),
+            mock.patch.object(storage_erase.CORE, "loaded_integrations", integrations),
             mock.patch.object(
                 storage_erase.ota, "request_ota_state_listeners"
             ) as listeners,
         ):
             asyncio.run(storage_erase.to_code({"storage": "user_storage"}))
+        return var, listeners
+
+    def test_it_binds_the_storage_and_asks_for_the_ota_listeners(self):
+        var, listeners = self.run_to_code({"web_server_base"})
         listeners.assert_called_once()
         self.assertIn(
             "user_storage->release()", str(var.set_releaser.call_args.args[0])
@@ -98,6 +103,12 @@ class CodeGeneration(unittest.TestCase):
         self.assertIn(
             "user_storage->erase_partition()", str(var.set_eraser.call_args.args[0])
         )
+        # The web server's file API writes on its own task: it is stopped before the erase.
+        self.assertIn("get_server()->end()", str(var.set_quiesce.call_args.args[0]))
+
+    def test_without_a_web_server_there_is_nothing_to_stop(self):
+        var, _ = self.run_to_code(set())
+        var.set_quiesce.assert_not_called()
 
 
 if __name__ == "__main__":

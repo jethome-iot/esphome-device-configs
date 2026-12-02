@@ -1,6 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import ota, switch
 import esphome.config_validation as cv
+from esphome.core import CORE
 from esphome.const import (
     CONF_INITIAL_STATE,
     CONF_RESTORE_MODE,
@@ -67,4 +68,14 @@ async def to_code(config):
             )
         )
     )
+    if "web_server_base" in CORE.loaded_integrations:
+        cg.add(
+            var.set_quiesce(
+                cg.RawExpression(
+                    "[]() { auto *base = esphome::web_server_base::global_web_server_base; "
+                    "if (base != nullptr && base->get_server() != nullptr) "
+                    "base->get_server()->end(); }"
+                )
+            )
+        )
     ota.request_ota_state_listeners()

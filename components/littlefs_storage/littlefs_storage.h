@@ -39,7 +39,7 @@ class LittleFSStorage : public filesystem_storage_abstract::FilesystemStorageAbs
   // Stops serving the volume for the rest of the run and refuses every later wipe: the file API
   // asks is_mounted() before each request. The VFS stays registered, since unregistering frees what
   // an operation already running on the web server's task still holds; writers that flush at
-  // shutdown still reach it, before the erase.
+  // shutdown still reach it. Whoever erases afterwards stops those first.
   void release();
   // Releases the volume, then erases the whole partition for the firmware that boots next. Main
   // loop only, as the last thing before a reboot, so nothing writes the region afterwards.
