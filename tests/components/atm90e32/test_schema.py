@@ -413,6 +413,9 @@ class CurrentTransformer(unittest.TestCase):
         self.assertEqual(f(48995, 3000, 2, 4.8, 100, 2000, auto), (65327, 1))
         self.assertIsNone(f(48995, 3000, 2, 4.8, 100, 6000, auto))
         self.assertEqual(f(48995, 3000, 2, None, None, 1500, 2), (24498, 2))
+        # 3.6 ohm x 200 A / 1000 turns is 0.72 V in double but 0.71999998 V from float inputs,
+        # which the firmware holds: 1X fits there, as it does on the device.
+        self.assertEqual(f(16000, 1000, 0, 3.6, 200, 1000, auto), (16000, 0))
         # 13980.5 rounds away from zero, as the firmware's std::round does.
         self.assertEqual(f(27961, 3000, 2, None, None, 1500, 2), (13981, 2))
 

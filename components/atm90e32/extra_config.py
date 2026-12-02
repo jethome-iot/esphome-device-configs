@@ -6,6 +6,7 @@ The IRQ0 and WarnOut pins and two thresholds (#382), and the calibration and inp
 
 import logging
 import math
+import struct
 
 import esphome.codegen as cg
 from esphome import automation
@@ -134,6 +135,10 @@ PHASE_CALIBRATION_SCHEMA = cv.Schema(
 )
 
 
+def _f32(value: float) -> float:
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
 def current_transformer_gain(
     reference_gain: int,
     reference_turns: float,
@@ -144,6 +149,11 @@ def current_transformer_gain(
     pga: int,
 ) -> tuple[int, int] | None:
     """The gain and PGA code the C++ derives at setup (current_transformer_gain), or None."""
+    # The firmware holds these as float and computes in double; rounding them to float32 first
+    # makes a value on the 720 mV edge or a fractional turns count land on the same code.
+    turns, reference_turns = _f32(turns), _f32(reference_turns)
+    burden = _f32(burden) if burden else burden
+    design_current = _f32(design_current) if design_current else design_current
 
     def gain_at(code: int) -> int:
         # Halves away from zero, as std::round does; Python's round() goes to even.
