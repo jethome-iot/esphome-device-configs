@@ -74,14 +74,13 @@ class MeterSettings : public Component {
   Setting defaults(uint8_t phase) const { return this->defaults_[phase]; }
   /// The phase's transformer as it is in force: the record over the YAML values.
   Setting setting(uint8_t phase) const;
-  /// What the meter runs on the phase now: the setting, unless a write the chip refused left it on
-  /// another. Without a working meter, the setting.
+  /// What the meter runs on the phase now: the setting, unless the chip did not take a record kept
+  /// at boot. Without a working meter, the YAML values.
   Setting active(uint8_t phase) const;
   /// The phase has a record in meter.json.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
-  /// The chip runs the phase's record, or it has none. False while a record waits in meter.json:
-  /// one the chip refused at boot, one kept while the meter failed, or one the file kept after the
-  /// chip did not take it.
+  /// The chip runs the phase's record, or it has none. False only for a record kept at boot that
+  /// the chip did not take, or while the meter failed its setup.
   bool applied(uint8_t phase) const { return phase < PHASES && this->applied_[phase]; }
   /// The most PhiX can shift a phase, in degrees at the line frequency: 255 cycles of 2.048 MHz.
   float max_phase_shift() const { return 255.0f * 360.0f * this->line_frequency_ / 2.048e6f; }
@@ -90,10 +89,9 @@ class MeterSettings : public Component {
   /// meter.json loaded at boot, or there was none; one that did not waits for a person to fix it.
   bool file_loaded() const { return this->file_loaded_; }
 
-  /// How a change or a reset ended; on anything but OK the record, the file and the chip are as
-  /// they were, except a FAILED where the chip did not take the change and the file could not be
-  /// put back: the record and the file then hold the new setting, not applied, and the chip keeps
-  /// what it ran.
+  /// How a change or a reset ended. Anything but OK leaves the record and the file as they were,
+  /// except a FAILED for a file that was not written: the chip then runs the change and the record
+  /// holds it until the next reboot or the next save that succeeds.
   enum class Result : uint8_t {
     OK,
     /// The request's: a phase without a transformer, a field out of range, or a setting the chip
@@ -105,11 +103,12 @@ class MeterSettings : public Component {
     /// was not written.
     FAILED,
   };
-  /// Checks the fields set in @p update and puts them over the phase's record: the file is written,
-  /// then the chip. Without storage the chip alone takes it, until the next reboot. @p error says
-  /// why it did not.
+  /// Checks the fields set in @p update and puts them over the phase's record: the chip is written,
+  /// then, once it took it, the record and the file. Without storage the change lasts until the next
+  /// reboot. @p error says why it did not.
   Result change(uint8_t phase, const PhaseRecord &update, std::string *error = nullptr);
-  /// Drops the phase's record, in the file and then on the chip, which runs the YAML values again.
+  /// Writes the phase's YAML values to the chip and, once it took them, drops the record and writes
+  /// the file.
   Result reset(uint8_t phase, std::string *error = nullptr);
 
  protected:
@@ -119,11 +118,9 @@ class MeterSettings : public Component {
   void load_();
   /// Writes @p next to the meter; on a failure puts back what the meter ran, if anything was written.
   bool write_(uint8_t phase, const Setting &next);
-  /// Writes meter.json with @p record for the phase; false, with the table as it was, when it fails.
-  bool write_file_(uint8_t phase, const PhaseRecord &record);
   // Seam: the tests make a write fail.
   virtual bool save_file_();
-  /// The record put in force: checked against the meter, written to the file, then to the chip.
+  /// The record put in force: checked against the meter, written to the chip, then to the file.
   Result commit_(uint8_t phase, const PhaseRecord &record, std::string *error);
   Setting merge_(uint8_t phase, const PhaseRecord &record) const;
   void publish_(uint8_t phase);

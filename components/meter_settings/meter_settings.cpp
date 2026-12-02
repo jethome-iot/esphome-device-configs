@@ -130,15 +130,6 @@ bool MeterSettings::write_(uint8_t phase, const Setting &next) {
   return false;
 }
 
-bool MeterSettings::write_file_(uint8_t phase, const PhaseRecord &record) {
-  const PhaseRecord old = this->file_.record(phase);
-  this->file_.set_record(phase, record);
-  if (this->save_file_())
-    return true;
-  this->file_.set_record(phase, old);
-  return false;
-}
-
 bool MeterSettings::save_file_() {
   this->keeper_->ensure_config_dir();
   return this->file_.save_to_file(this->keeper_->get_storage(), this->keeper_->get_config_dir());
@@ -167,29 +158,27 @@ MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &r
                     next.turns, next.phase_shift, pga_name(next.pga)),
         error);
   }
-  const PhaseRecord old = this->file_.record(phase);
-  const bool keep = this->can_save() && !(record == old);
-  // The file first, as virtual_inputs does: what the chip runs is never what a reboot would lose.
-  if (keep && !this->write_file_(phase, record))
-    return fail(Result::FAILED, "meter.json was not written; nothing changed", error);
+  // The chip first: a write it does not read back puts the meter back on what it ran, and nothing
+  // else has moved. Only a setting the chip runs reaches the record and the file.
   if (!this->write_(phase, next)) {
-    // The file goes back to what it held. If that fails too, the table follows the file rather
-    // than the chip: what is reported is what the next boot tries, and the record waits there, not
-    // applied, as one the chip refused at boot does.
-    if (keep && !this->write_file_(phase, old)) {
-      this->applied_[phase] = false;
-      ESP_LOGE(TAG, "meter.json keeps phase %c's setting the chip did not take; the next boot tries it again", name);
-    }
     this->publish_(phase);
     return fail(Result::FAILED, str_sprintf("The meter did not take phase %c's setting; the device log says why", name),
                 error);
   }
-  if (!this->can_save()) {
-    this->file_.set_record(phase, record);
-    ESP_LOGW(TAG, "Storage unavailable: phase %c's change lasts until the next reboot only", name);
-  }
+  const bool changed = !(record == this->file_.record(phase));
+  this->file_.set_record(phase, record);
   this->applied_[phase] = true;
   this->publish_(phase);
+  if (!this->can_save()) {
+    ESP_LOGW(TAG, "Storage unavailable: phase %c's change lasts until the next reboot only", name);
+  } else if (changed && !this->save_file_()) {
+    // The chip runs it and the table holds it, so the next save of any phase that succeeds keeps it.
+    ESP_LOGW(TAG,
+             "meter.json was not written: phase %c's change lasts until the next reboot unless a later save "
+             "succeeds",
+             name);
+    return fail(Result::FAILED, "meter.json was not written; the change runs until the next reboot", error);
+  }
   return Result::OK;
 }
 
@@ -228,7 +217,7 @@ MeterSettings::Result MeterSettings::reset(uint8_t phase, std::string *error) {
     return fail(Result::REFUSED,
                 str_sprintf("Phase %c has no current transformer", phase < PHASES ? phase_letter(phase) : '?'), error);
   }
-  // A reset the chip does not take leaves the record and the chip on the setting they had.
+  // The chip takes the YAML values first; only then does the record go.
   const Result result = this->commit_(phase, PhaseRecord{}, error);
   if (result == Result::OK)
     ESP_LOGI(TAG, "Phase %c back to its YAML values", phase_letter(phase));
