@@ -210,4 +210,4 @@ hunk.
   refuses, writing nothing, a chip that failed setup, gains or offsets that
   `enable_gain_calibration` or `enable_offset_calibration` own, a phase on another input than the
   power-on one, and anything the chip cannot run: a transformer no PGA fits, a phase past 255
-  cycles, a gain that leaves `current_peak` no room.
+  cycles, gains that leave `current_peak` or a voltage threshold no room in its register.
