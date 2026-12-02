@@ -73,6 +73,9 @@ class MeterSettings : public Component {
   Setting defaults(uint8_t phase) const { return this->defaults_[phase]; }
   /// The phase's transformer as it is in force: the record over the YAML values.
   Setting setting(uint8_t phase) const;
+  /// What the meter runs on the phase now: the setting, unless a write the chip refused left it on
+  /// another. Without a working meter, the setting.
+  Setting active(uint8_t phase) const;
   /// The phase has a record in meter.json.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
   /// The most PhiX can shift a phase, in degrees at the line frequency: 255 cycles of 2.048 MHz.

@@ -1886,7 +1886,7 @@ static std::string meter_json(meter_settings::MeterSettings *meter) {
         continue;
       JsonObject entry = phases.add<JsonObject>();
       entry["phase"] = std::string(1, meter_settings::phase_letter(phase));
-      write_transformer(entry, meter->setting(phase));
+      write_transformer(entry, meter->active(phase));
       write_transformer(entry["defaults"].to<JsonObject>(), meter->defaults(phase));
       entry["stored"] = meter->stored(phase);
     }
