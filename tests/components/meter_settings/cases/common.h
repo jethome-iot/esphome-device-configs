@@ -64,6 +64,25 @@ class LogCapture {
 
 inline LogCapture &log() { return LogCapture::instance(); }
 
+// The settings with their writes of meter.json in the case's hands.
+class TestMeterSettings : public MeterSettings {
+ public:
+  // Each write of the file takes the next answer: false fails it and leaves the disk alone. Past the
+  // list, writes go through.
+  std::vector<bool> writes;
+
+ protected:
+  bool save_file_() override {
+    if (!this->writes.empty()) {
+      const bool ok = this->writes.front();
+      this->writes.erase(this->writes.begin());
+      if (!ok)
+        return false;
+    }
+    return MeterSettings::save_file_();
+  }
+};
+
 // One device: the meter over the fake chip, as test.yaml configures it, the keeper over a
 // directory, and the settings with their entities. Never freed: the keeper registered itself as the
 // global one the dashboard reads.
@@ -73,7 +92,7 @@ struct Rig {
   ATM90E32Component meter;
   dir_storage::DirStorage storage;
   config_json::ConfigJsonKeeper keeper;
-  MeterSettings settings;
+  TestMeterSettings settings;
   MeterNumber turns_a{&settings, 0, NumberField::TURNS};
   MeterNumber shift_a{&settings, 0, NumberField::PHASE_SHIFT};
   MeterSelect pga_a{&settings, 0};

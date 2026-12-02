@@ -131,11 +131,15 @@ bool MeterSettings::write_(uint8_t phase, const Setting &next) {
 bool MeterSettings::write_file_(uint8_t phase, const PhaseRecord &record) {
   const PhaseRecord old = this->file_.record(phase);
   this->file_.set_record(phase, record);
-  this->keeper_->ensure_config_dir();
-  if (this->file_.save_to_file(this->keeper_->get_storage(), this->keeper_->get_config_dir()))
+  if (this->save_file_())
     return true;
   this->file_.set_record(phase, old);
   return false;
+}
+
+bool MeterSettings::save_file_() {
+  this->keeper_->ensure_config_dir();
+  return this->file_.save_to_file(this->keeper_->get_storage(), this->keeper_->get_config_dir());
 }
 
 static MeterSettings::Result fail(MeterSettings::Result result, std::string why, std::string *error) {
@@ -167,9 +171,13 @@ MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &r
   if (keep && !this->write_file_(phase, record))
     return fail(Result::FAILED, "meter.json was not written; nothing changed", error);
   if (!this->write_(phase, next)) {
-    if (keep && !this->write_file_(phase, old))
-      ESP_LOGE(TAG, "meter.json keeps phase %c's setting the chip did not take", name);
-    this->file_.set_record(phase, old);
+    // The file goes back to what it held. If that fails too, the table follows the file rather
+    // than the chip: what is reported is what the next boot tries, and the record waits there, not
+    // applied, as one the chip refused at boot does.
+    if (keep && !this->write_file_(phase, old)) {
+      this->applied_[phase] = false;
+      ESP_LOGE(TAG, "meter.json keeps phase %c's setting the chip did not take; the next boot tries it again", name);
+    }
     this->publish_(phase);
     return fail(Result::FAILED, str_sprintf("The meter did not take phase %c's setting; the device log says why", name),
                 error);

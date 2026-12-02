@@ -79,7 +79,8 @@ one phase the later wins. A record for a phase without a transformer, one the ch
 and every record while the meter failed its own setup are kept but not applied: the phase runs its
 YAML values, the dashboard shows the record stored and not applied, and every later write of the
 file keeps it, so a chip that refused once can take it at the next boot. A change or a reset on the
-phase settles it.
+phase settles it. If the chip does not take a change and the file cannot be put back either, the
+file keeps the change the same way, and the log says so.
 
 Without the file every phase runs its YAML values. A file that is there but does not load leaves
 every phase at its YAML values too, and is not written over: changes and resets are refused until
