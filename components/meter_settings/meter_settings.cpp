@@ -196,7 +196,13 @@ MeterSettings::Result MeterSettings::change(uint8_t phase, const PhaseRecord &up
   if (update.pga.has_value() && pga_name(*update.pga) == nullptr)
     return fail(Result::REFUSED, "'pga' must be auto, 1x, 2x or 4x", error);
 
+  // A record the chip does not run is not what the user sees: the change goes over the values that
+  // run, and the whole setting replaces the record.
   PhaseRecord record = this->file_.record(phase);
+  if (!this->applied_[phase]) {
+    const Setting running = this->active(phase);
+    record = PhaseRecord{running.turns, running.phase_shift, running.pga};
+  }
   if (update.turns.has_value())
     record.turns = update.turns;
   if (update.phase_shift.has_value())
