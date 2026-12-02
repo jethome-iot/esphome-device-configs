@@ -107,6 +107,14 @@ sensor:
         name: Harmonic Energy L1
       reverse_fundamental_energy:
         name: Returned Fundamental Energy L1
+    phase_b:
+      gain_ct: 48995
+      current_transformer:
+        turns: 3000
+        phase_shift: 0.05
+        pga: AUTO
+        burden: 4.8 ohm
+        pga_design_current: 100 A
 
 binary_sensor:
   - platform: atm90e32
@@ -152,3 +160,7 @@ script:
           gain_ct: 30000
           gain_pga: 2X
           phase_compensation: 0.25
+      - atm90e32.set_current_transformer:
+          id: meter
+          phase: B
+          turns: 2500

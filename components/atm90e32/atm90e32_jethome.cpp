@@ -257,6 +257,19 @@ void ATM90E32Component::dump_jethome_config_() {
     }
     if (cal.current_input.has_value())
       ESP_LOGCONFIG(TAG, "    Current Input: code %u", *cal.current_input);
+    const auto &ct = this->jh_ct_[phase];
+    if (ct.enabled) {
+      ESP_LOGCONFIG(TAG,
+                    "    Current Transformer: %.1f turns, phase shift %.3f deg, PGA %s\n"
+                    "      Reference: gain %u at %.1f turns, %ux; burden %.2f ohm; PGA sized for %.1f A",
+                    ct.turns, ct.phase_shift,
+                    ct.pga == PGA_AUTO ? "auto"
+                                       : (ct.pga == 0   ? "1x"
+                                          : ct.pga == 1 ? "2x"
+                                                        : "4x"),
+                    ct.reference_gain, ct.reference_turns, 1u << ct.reference_pga, ct.burden_ohm,
+                    ct.pga_design_current);
+    }
     if (cal.voltage_input.has_value())
       ESP_LOGCONFIG(TAG, "    Voltage Input: code %u", *cal.voltage_input);
   }
@@ -473,6 +486,90 @@ bool ATM90E32Component::verify_jethome_thresholds_() {
     }
   }
   return ok;
+}
+
+// The ADC takes 720 mV rms at its input (application note 46103, 4.2.4: PGA x R x I / N).
+static constexpr float ADC_INPUT_MAX_VRMS = 0.72f;
+
+bool ATM90E32Component::current_transformer_gain(uint16_t reference_gain, float reference_turns, uint8_t reference_pga,
+                                                 float burden_ohm, float pga_design_current, float turns, uint8_t pga,
+                                                 uint16_t &gain_out, uint8_t &pga_out) {
+  if (!(turns > 0) || !std::isfinite(turns) || !(reference_turns > 0) || reference_gain == 0 || reference_pga > 2)
+    return false;
+  // Igain is proportional to the turns over the PGA: the secondary current falls with the turns,
+  // and a higher PGA does part of the gain in the ADC.
+  auto gain_at = [&](uint8_t code) {
+    return std::round(reference_gain * (turns / reference_turns) * float(1u << reference_pga) / float(1u << code));
+  };
+  auto fits = [](float gain) { return gain >= 1.0f && gain <= 65535.0f; };
+  if (pga != PGA_AUTO) {
+    if (pga > 2 || !fits(gain_at(pga)))
+      return false;
+    gain_out = static_cast<uint16_t>(gain_at(pga));
+    pga_out = pga;
+    return true;
+  }
+  if (!(burden_ohm > 0) || !(pga_design_current > 0))
+    return false;
+  // The highest PGA that keeps the design current within the ADC's range and the gain within 16 bits.
+  for (int code = 2; code >= 0; code--) {
+    const float input_vrms = float(1u << code) * burden_ohm * pga_design_current / turns;
+    if (input_vrms >= ADC_INPUT_MAX_VRMS || !fits(gain_at(code)))
+      continue;
+    gain_out = static_cast<uint16_t>(gain_at(code));
+    pga_out = static_cast<uint8_t>(code);
+    return true;
+  }
+  return false;
+}
+
+// Before upstream's setup writes the gains: each phase with a transformer gets the gain and PGA its
+// turns call for, and its phase shift on top of the phase's own calibration.
+void ATM90E32Component::prepare_jethome_ct_() {
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    auto &ct = this->jh_ct_[phase];
+    if (!ct.enabled)
+      continue;
+    auto &cal = this->jh_cal_[phase];
+    ct.board_phase = cal.phase_degrees.value_or(0.0f);
+    // gain_ct is the reference; the gain the chip runs is derived from it, now and at run time.
+    ct.reference_gain = this->phase_[phase].ct_gain_;
+    uint16_t gain;
+    uint8_t pga;
+    if (!current_transformer_gain(ct.reference_gain, ct.reference_turns, ct.reference_pga, ct.burden_ohm,
+                                  ct.pga_design_current, ct.turns, ct.pga, gain, pga)) {
+      ESP_LOGE(TAG, "Phase %c: no PGA gives a current gain for %.1f turns; gain_ct kept", "ABC"[phase], ct.turns);
+      continue;
+    }
+    this->phase_[phase].ct_gain_ = gain;
+    cal.pga = pga;
+    cal.phase_degrees = ct.board_phase + ct.phase_shift;
+  }
+}
+
+bool ATM90E32Component::apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga) {
+  if (phase > 2 || !this->jh_ct_[phase].enabled) {
+    ESP_LOGW(TAG, "Current transformer for phase %u not written: the phase has no current_transformer", phase);
+    return false;
+  }
+  auto &ct = this->jh_ct_[phase];
+  uint16_t gain;
+  uint8_t code;
+  if (!current_transformer_gain(ct.reference_gain, ct.reference_turns, ct.reference_pga, ct.burden_ohm,
+                                ct.pga_design_current, turns, pga, gain, code)) {
+    ESP_LOGW(TAG, "Phase %c: no PGA gives a current gain for %.1f turns; nothing written", "ABC"[phase], turns);
+    return false;
+  }
+  JetHomeCalibrationUpdate update;
+  update.current_gain = gain;
+  update.pga = code;
+  update.phase_degrees = ct.board_phase + phase_shift;
+  if (!this->apply_phase_calibration(phase, update))
+    return false;
+  ct.turns = turns;
+  ct.phase_shift = phase_shift;
+  ct.pga = pga;
+  return true;
 }
 
 bool ATM90E32Component::apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update) {
