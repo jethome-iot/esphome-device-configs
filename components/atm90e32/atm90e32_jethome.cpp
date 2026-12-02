@@ -728,7 +728,9 @@ bool ATM90E32Component::apply_phase_calibration_(uint8_t phase, const JetHomeCal
   return ok;
 }
 
-bool ATM90E32Component::apply_board_calibration(const BoardCalibration &calibration) {
+bool ATM90E32Component::apply_board_calibration(const BoardCalibration &calibration, bool *written) {
+  if (written != nullptr)
+    *written = false;
   if (this->is_failed()) {
     ESP_LOGW(TAG, "Board calibration not written: the chip failed setup");
     return false;
@@ -843,6 +845,8 @@ bool ATM90E32Component::apply_board_calibration(const BoardCalibration &calibrat
       cal.energy_gain = *b.energy_gain;
   }
 
+  if (written != nullptr)
+    *written = true;
   if (gains)
     this->write_gains_to_registers_();
   for (uint8_t p = 0; p < 3; p++) {

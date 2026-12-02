@@ -127,9 +127,14 @@ void MeterCalibration::apply_() {
     ESP_LOGI(TAG, "%s was taken at %d Hz and the meter runs at %d Hz: the phase delay is kept in cycles", FILE_NAME,
              record.line_freq_hz, this->line_frequency_);
   }
-  this->applied_ = this->meter_->apply_board_calibration(board_calibration(record));
+  this->applied_ = this->meter_->apply_board_calibration(board_calibration(record), &this->written_);
   if (this->applied_) {
     ESP_LOGI(TAG, "Factory calibration of board %s written to the meter", record.board_serial.c_str());
+  } else if (this->written_) {
+    // The chip holds part of it, or all of it under a register that misreads: neither the record
+    // nor the YAML can be said to run.
+    ESP_LOGE(TAG, "The factory calibration of board %s was written but does not read back",
+             record.board_serial.c_str());
   } else {
     ESP_LOGW(TAG, "The meter did not take the factory calibration of board %s; the configured calibration runs",
              record.board_serial.c_str());
@@ -156,7 +161,7 @@ void MeterCalibration::dump_config() {
   ESP_LOGCONFIG(TAG, "  Groups:%s%s%s%s%s", record.ugain.has_value() ? " gains" : "",
                 record.uoffset.has_value() ? " rms-offsets" : "", record.poffset.has_value() ? " power-offsets" : "",
                 record.pqgain.has_value() ? " energy-gain" : "", record.phi_cycles.has_value() ? " phase" : "");
-  ESP_LOGCONFIG(TAG, "  Applied: %s", YESNO(this->applied_));
+  ESP_LOGCONFIG(TAG, "  Applied: %s", this->applied_ ? "YES" : this->written_ ? "written, does not read back" : "NO");
 }
 
 }  // namespace esphome::meter_calibration
