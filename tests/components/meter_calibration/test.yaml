@@ -1,0 +1,69 @@
+# Google Test binary for components/meter_calibration, built through esphome compile by
+# tests/run.py. Nothing declared here is set up: the cases build the measuring board's EEPROM over
+# a fake I2C bus, its jethome_board_info, the meter over the harness's fake ATM90E32AS and the
+# calibration, and boot them in the firmware's priority order. The i2c: and spi: blocks only let
+# the components validate on the host; no device is opened.
+esphome:
+  name: meter-calibration-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/fake_atm90e32.h, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+      - -DUSE_LOG_LISTENERS
+      - -DESPHOME_LOG_MAX_LISTENERS=1
+
+host:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../../components
+    components: [atm90e32, i2c_eeprom, jethome_board_info, meter_calibration]
+  - source: ../../harness/components
+    components: [spi]
+
+i2c:
+  - id: bus
+    device: /dev/i2c-0
+
+i2c_eeprom:
+  - id: eeprom_meter
+    size: 64KB
+    address: 0x56
+
+jethome_board_info:
+  - id: meter_board
+    eeprom_id: eeprom_meter
+    required: false
+
+spi:
+  - id: meter_spi
+
+sensor:
+  - platform: atm90e32
+    id: meter
+    spi_id: meter_spi
+    cs_pin: 15
+    line_frequency: 50Hz
+    phase_a:
+      gain_voltage: 40000
+      gain_ct: 48995
+      current_transformer:
+        turns: 3000
+        reference_pga: 4X
+        burden: 4.8 ohm
+        pga_design_current: 100 A
+
+meter_calibration:
+  meter_id: meter
+  board_info_id: meter_board
+  board_model: JXD-D3-PM3-3

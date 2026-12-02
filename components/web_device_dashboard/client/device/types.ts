@@ -340,6 +340,9 @@ export interface Capabilities {
   /** A `virtual_inputs` is wired in: GET /virtual-inputs and POST /virtual-inputs/save and /delete
    *  answer. Without it all three are `404`. */
   virtual_inputs?: true
+  /** A `meter_settings` is wired in: GET /meter and POST /meter/save and /reset answer. Without it
+   *  all three are `404`. */
+  meter?: true
 }
 
 // --- Time ---
@@ -659,6 +662,73 @@ export interface VirtualInputSaveResult extends Omit<MutationResponse, 'reboot_r
  *  range, `409` for a free one, `503` and `500` as for a save. */
 export interface VirtualInputDeletePayload {
   slot: number
+}
+
+// --- Meter (current transformers) ---
+
+/** A meter phase, as the chip names it. */
+export type MeterPhaseName = 'A' | 'B' | 'C'
+
+/** The PGA of a phase's current input: `auto` takes the highest one the transformer's
+ *  `pga_design_current` fits. */
+export type MeterPga = 'auto' | '1x' | '2x' | '4x'
+
+/** One phase's current transformer. */
+export interface MeterTransformer {
+  /** Turns, fractions included: a calibration measures them. Above 0, at most `turns_max`. */
+  turns: number
+  /** Degrees; the phase's own compensation in the YAML adds to it. */
+  phase_shift: number
+  pga: MeterPga
+}
+
+/** A phase with a current transformer: what is in force, and what the YAML gives it. */
+export interface MeterPhase extends MeterTransformer {
+  phase: MeterPhaseName
+  /** The YAML's values, which a reset goes back to and a field the user never set follows. */
+  defaults: MeterTransformer
+  /** The user set something on the phase: it has a record in `meter.json`. */
+  stored: boolean
+  /** The chip runs that record, or there is none. False while a stored record waits — the chip
+   *  did not take it at boot, or the meter failed its setup — and the values above are then the
+   *  ones that run; a change or a reset settles it. */
+  applied: boolean
+}
+
+/** GET /meter — the phases with a current transformer, phase order. A save and a reset answer the
+ *  same. */
+export interface MeterSettings {
+  phases: MeterPhase[]
+  limits: {
+    /** The most turns a transformer may have. */
+    turns_max: number
+    /** The most the chip can shift a phase, in degrees at the line frequency (2.241 at 50 Hz);
+     *  the phase's own compensation counts against it too. */
+    phase_shift_max: number
+  }
+  /** A save or a reset can be kept: false when the user partition did not mount or `meter.json`
+   *  is there but did not load at boot, and then both are `503`. */
+  can_save: boolean
+}
+
+/** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept (over the
+ *  values shown while `applied` is false). Written to the chip and, once it took it, to `meter.json`.
+ *  Anything but `200` leaves the record and the file as they were, except a `500` for a file that was
+ *  not written: the chip then runs the change until the next reboot, unless a later save writes it.
+ *  `400` for a phase without a transformer, a field out of range or a setting the chip cannot run
+ *  (the error says which); `500` for a meter that failed its setup, a write the chip did not read
+ *  back or that file; `503` when `can_save` is false or the loop task is busy. */
+export interface MeterSavePayload {
+  phase: MeterPhaseName
+  turns?: number
+  phase_shift?: number
+  pga?: MeterPga
+}
+
+/** POST /meter/reset — run a phase's YAML values and, once the chip took them, drop what the user set.
+ *  `400`, `500` and `503` as for a save. */
+export interface MeterResetPayload {
+  phase: MeterPhaseName
 }
 
 // --- Network (live status + saved config) ---

@@ -179,7 +179,9 @@ ATM90E32_PHASE_SCHEMA = cv.Schema(
     }
 )
 # JetHome: the per-phase sensors upstream leaves out (#382).
-ATM90E32_PHASE_SCHEMA = ATM90E32_PHASE_SCHEMA.extend(extra_sensors.PHASE_SCHEMA)
+ATM90E32_PHASE_SCHEMA = ATM90E32_PHASE_SCHEMA.extend(
+    extra_sensors.PHASE_SCHEMA, extra_config.PHASE_CALIBRATION_SCHEMA
+)
 
 
 POSITIVE_VOLTAGE = cv.All(cv.voltage, cv.positive_not_null_float)
@@ -298,8 +300,9 @@ def _validate_thresholds(config: ConfigType) -> ConfigType:
         # A legacy config without current_peak keeps the fixed OITH register value.
         if gain_key == CONF_GAIN_CT and not explicit[CONF_CURRENT_PEAK]:
             continue
+        # JetHome: the gain the chip runs, which a current_transformer derives from gain_ct.
         gains = {
-            config[phase][gain_key]
+            extra_config.effective_gain(config, phase, gain_key)
             for phase in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
             if phase in config
         }
@@ -368,10 +371,14 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(extra_sensors.CHIP_SCHEMA)  # JetHome: whole-meter sensors (#382)
     .extend(extra_config.PIN_SCHEMA)  # JetHome: the IRQ0 and WarnOut pins
+    .extend(
+        extra_config.CHIP_CALIBRATION_SCHEMA
+    )  # JetHome: section 3.9 references (#383)
     .extend(cv.polling_component_schema("60s"))
     .extend(spi.spi_device_schema()),
     _validate_thresholds,
     extra_config.validate_thresholds,  # JetHome: the phase loss level against its register
+    extra_config.validate_calibration,  # JetHome: PhiX range and per-input PGA (#383)
 )
 
 

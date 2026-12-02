@@ -90,6 +90,11 @@ static const Route ROUTES[] = {
     {"virtual-inputs/save", RouteId::VIRTUAL_INPUTS_SAVE, false, true},
     {"virtual-inputs/delete", RouteId::VIRTUAL_INPUTS_DELETE, false, true},
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+    {"meter", RouteId::METER, true, false},
+    {"meter/save", RouteId::METER_SAVE, false, true},
+    {"meter/reset", RouteId::METER_RESET, false, true},
+#endif
 };
 // clang-format on
 
@@ -250,6 +255,17 @@ void WebDeviceDashboard::handleRequest(AsyncWebServerRequest *request) {
         break;
       case RouteId::VIRTUAL_INPUTS_DELETE:
         this->handle_virtual_inputs_delete_(request);
+        break;
+#endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+      case RouteId::METER:
+        this->handle_meter_(request);
+        break;
+      case RouteId::METER_SAVE:
+        this->handle_meter_save_(request);
+        break;
+      case RouteId::METER_RESET:
+        this->handle_meter_reset_(request);
         break;
 #endif
     }
@@ -570,23 +586,6 @@ void WebDeviceDashboard::handle_network_(AsyncWebServerRequest *request) {
   request->send(200, "application/json", body.c_str());
 }
 
-#ifdef USE_WEB_AUTH
-// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
-void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
-  auto *auth = web_auth::global_web_auth;
-  if (auth == nullptr) {
-    this->send_error_(request, 503, "Web auth not available");
-    return;
-  }
-  const web_auth::WebAuth::Status status = auth->status();
-  auto body = json::build_json([&status](JsonObject root) {
-    root["username"] = status.username;
-    root["password_length"] = status.password_length;
-    root["is_default"] = status.is_default;
-  });
-  request->send(200, "application/json", body.c_str());
-}
-
 // The media type on its own: parameters dropped, surrounding space gone, case ignored. The
 // one type, not anything that merely contains it.
 static bool says_json(const optional<std::string> &content_type) {
@@ -607,6 +606,23 @@ bool WebDeviceDashboard::require_json_(AsyncWebServerRequest *request) {
     return true;
   this->send_error_(request, 415, "Expected Content-Type: application/json");
   return false;
+}
+
+#ifdef USE_WEB_AUTH
+// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
+void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
+  auto *auth = web_auth::global_web_auth;
+  if (auth == nullptr) {
+    this->send_error_(request, 503, "Web auth not available");
+    return;
+  }
+  const web_auth::WebAuth::Status status = auth->status();
+  auto body = json::build_json([&status](JsonObject root) {
+    root["username"] = status.username;
+    root["password_length"] = status.password_length;
+    root["is_default"] = status.is_default;
+  });
+  request->send(200, "application/json", body.c_str());
 }
 
 // POST {"username", "password"}. The new pair is checked here and applied from the loop task,
@@ -725,6 +741,10 @@ void WebDeviceDashboard::handle_capabilities_(AsyncWebServerRequest *request) {
 #ifdef USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
     if (this->virtual_inputs_ != nullptr)
       root["virtual_inputs"] = true;
+#endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+    if (this->meter_settings_ != nullptr)
+      root["meter"] = true;
 #endif
   });
   request->send(200, "application/json", body.c_str());
@@ -1849,6 +1869,173 @@ bool WebDeviceDashboard::read_virtual_slot_(AsyncWebServerRequest *request, Json
   return true;
 }
 #endif  // USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
+
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+static void write_transformer(JsonObject out, const meter_settings::MeterSettings::Setting &setting) {
+  out["turns"] = setting.turns;
+  out["phase_shift"] = setting.phase_shift;
+  out["pga"] = meter_settings::pga_name(setting.pga);
+}
+
+// What GET answers, and a save or a reset after it. Loop task: the settings are its.
+static std::string meter_json(meter_settings::MeterSettings *meter) {
+  return json::build_json([meter](JsonObject root) {
+    JsonArray phases = root["phases"].to<JsonArray>();
+    for (uint8_t phase = 0; phase < meter_settings::PHASES; phase++) {
+      if (!meter->has_phase(phase))
+        continue;
+      JsonObject entry = phases.add<JsonObject>();
+      entry["phase"] = std::string(1, meter_settings::phase_letter(phase));
+      write_transformer(entry, meter->active(phase));
+      write_transformer(entry["defaults"].to<JsonObject>(), meter->defaults(phase));
+      entry["stored"] = meter->stored(phase);
+      entry["applied"] = meter->applied(phase);
+    }
+    JsonObject limits = root["limits"].to<JsonObject>();
+    limits["turns_max"] = static_cast<uint32_t>(meter_settings::MAX_TURNS);
+    limits["phase_shift_max"] = meter->max_phase_shift();
+    root["can_save"] = meter->can_save() && meter->file_loaded();
+  });
+}
+
+// A setting the chip cannot run is the request's fault; a meter that failed or a write that did not
+// take is the device's.
+static int meter_status(meter_settings::MeterSettings::Result result) {
+  using Result = meter_settings::MeterSettings::Result;
+  switch (result) {
+    case Result::OK:
+      return 200;
+    case Result::REFUSED:
+      return 400;
+    case Result::UNAVAILABLE:
+      return 503;
+    case Result::FAILED:
+    default:
+      return 500;
+  }
+}
+
+// GET /api/device/meter: every phase of the meter with a current transformer, as in force and as
+// the YAML has it.
+void WebDeviceDashboard::handle_meter_(AsyncWebServerRequest *request) {
+  auto *meter = this->meter_settings_;
+  if (meter == nullptr) {
+    this->send_error_(request, 404, "No meter settings");
+    return;
+  }
+  std::string body;
+  if (!this->run_on_loop_([&]() {
+        body = meter_json(meter);
+        return true;
+      })) {
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  request->send(200, "application/json", body.c_str());
+}
+
+bool WebDeviceDashboard::read_meter_request_(AsyncWebServerRequest *request, JsonDocument &doc, uint8_t &phase) {
+  if (this->meter_settings_ == nullptr) {
+    this->send_error_(request, 404, "No meter settings");
+    return false;
+  }
+  if (!this->read_json_body_(request, doc))
+    return false;
+  // A change that could not be kept is refused up front, as a virtual input's is.
+  if (!this->meter_settings_->can_save()) {
+    this->send_error_(request, 503, "Meter settings storage unavailable");
+    return false;
+  }
+  // Left for a person to fix: a write would replace the calibration it holds.
+  if (!this->meter_settings_->file_loaded()) {
+    this->send_error_(request, 503, "meter.json did not load; fix it and reboot");
+    return false;
+  }
+  if (!meter_settings::parse_phase(doc["phase"].as<const char *>(), phase)) {
+    this->send_error_(request, 400, "'phase' must be A, B or C");
+    return false;
+  }
+  return true;
+}
+
+// POST /api/device/meter/save: {"phase": "A", "turns": 2500, "phase_shift": 0.1, "pga": "4x"}, any of
+// the three. Written to the chip, and kept only once the chip took it; the answer is GET's.
+void WebDeviceDashboard::handle_meter_save_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  uint8_t phase;
+  if (!this->read_meter_request_(request, doc, phase))
+    return;
+  // isUnbound(), not isNull(): an explicit null is a key the caller wrote, and a bad one.
+  meter_settings::PhaseRecord update;
+  if (!doc["turns"].isUnbound()) {
+    if (!doc["turns"].is<float>()) {
+      this->send_error_(request, 400,
+                        str_sprintf("'turns' must be above 0 and at most %.0f", meter_settings::MAX_TURNS).c_str());
+      return;
+    }
+    update.turns = doc["turns"].as<float>();
+  }
+  if (!doc["phase_shift"].isUnbound()) {
+    if (!doc["phase_shift"].is<float>()) {
+      this->send_error_(request, 400, "'phase_shift' must be a number of degrees");
+      return;
+    }
+    update.phase_shift = doc["phase_shift"].as<float>();
+  }
+  if (!doc["pga"].isUnbound()) {
+    uint8_t pga;
+    if (!meter_settings::parse_pga(doc["pga"].as<const char *>(), pga)) {
+      this->send_error_(request, 400, "'pga' must be auto, 1x, 2x or 4x");
+      return;
+    }
+    update.pga = pga;
+  }
+  auto *meter = this->meter_settings_;
+  std::string why;
+  std::string body;
+  int code = 0;
+  const bool saved = this->run_on_loop_([&]() {
+    code = meter_status(meter->change(phase, update, &why));
+    if (code != 200)
+      return false;
+    body = meter_json(meter);
+    return true;
+  });
+  if (!saved) {
+    // No code means the loop task never took the job: nothing was changed.
+    this->send_error_(request, code == 0 ? 503 : code, code == 0 ? "Device busy" : why.c_str());
+    return;
+  }
+  ESP_LOGI(TAG, "Saved meter phase %c over the API", meter_settings::phase_letter(phase));
+  request->send(200, "application/json", body.c_str());
+}
+
+// POST /api/device/meter/reset: {"phase": "A"}. The phase's record goes, and its YAML values are
+// written to the chip; the answer is GET's.
+void WebDeviceDashboard::handle_meter_reset_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  uint8_t phase;
+  if (!this->read_meter_request_(request, doc, phase))
+    return;
+  auto *meter = this->meter_settings_;
+  std::string why;
+  std::string body;
+  int code = 0;
+  const bool reset = this->run_on_loop_([&]() {
+    code = meter_status(meter->reset(phase, &why));
+    if (code != 200)
+      return false;
+    body = meter_json(meter);
+    return true;
+  });
+  if (!reset) {
+    this->send_error_(request, code == 0 ? 503 : code, code == 0 ? "Device busy" : why.c_str());
+    return;
+  }
+  ESP_LOGI(TAG, "Reset meter phase %c over the API", meter_settings::phase_letter(phase));
+  request->send(200, "application/json", body.c_str());
+}
+#endif  // USE_WEB_DEVICE_DASHBOARD_METER
 
 #ifdef USE_CONFIG_JSON
 // @p extra adds what one kind of entity has besides, given the entry and the entity.

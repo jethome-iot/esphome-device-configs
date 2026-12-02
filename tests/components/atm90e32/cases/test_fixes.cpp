@@ -61,5 +61,16 @@ TEST(Setup, ThreeCurrentPhasesCountEveryPhase) {
   EXPECT_EQ(access.chip.reg(ATM90E32_REGISTER_MMODE0), 0x1087);
 }
 
+// IPeakX, p. 71: peak = register * Igain / (1000 * 2^13), with the Igain in the chip. After a
+// gain calibration that is not the YAML's gain_ct.
+TEST(PeakCurrent, ScalesByTheCurrentGainInEffect) {
+  Access access;
+  access.component.set_ct_gain(0, 27961);    // YAML
+  access.set_applied_gains(0, 7305, 48995);  // what a calibration restored and wrote
+  access.chip.set(ATM90E32_REGISTER_IPEAKA, 1000);
+
+  EXPECT_NEAR(access.peak_current(0), 1000.0f * 48995.0f / 8192000.0f, 1e-4);
+}
+
 }  // namespace
 }  // namespace esphome::atm90e32::testing
