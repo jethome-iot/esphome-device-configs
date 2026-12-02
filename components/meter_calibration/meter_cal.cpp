@@ -294,6 +294,16 @@ const char *const BODY_KEYS[] = {
     "pqgain",   "phi_cycles", "plconst", "err_pf1_pct", "err_pf05l_pct", "err_worst_pct",
 };
 
+// The key is in the object. A JSON key may hold a NUL, so the length counts too.
+bool present(JsonObjectConst object, const char *key) {
+  const size_t len = std::strlen(key);
+  for (JsonPairConst pair : object) {
+    if (pair.key().size() == len && std::strcmp(pair.key().c_str(), key) == 0)
+      return true;
+  }
+  return false;
+}
+
 template<size_t N> bool unknown_key(JsonObjectConst object, const char *const (&known)[N], std::string &reason) {
   for (JsonPairConst pair : object) {
     const char *key = pair.key().c_str();
@@ -363,7 +373,8 @@ Outcome check_schema(JsonObjectConst root, MeterCal &cal, std::string &reason) {
     reason += " in atm90e32as";
     return Outcome::CORRUPT;
   }
-  auto has = [&body](const char *key) { return !body[key].isNull(); };
+  // Present, whatever its value: a null is a key of the wrong type, not a group left out.
+  auto has = [&body](const char *key) { return present(body, key); };
   if (!has("pga_gain"))
     return bad(reason, "pga_gain", "is missing");
   if (!read_ints(body["pga_gain"], 1, 4, cal.pga_gain) ||
@@ -468,8 +479,10 @@ Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string 
   }
   if (!root["chip"].is<const char *>())
     return corrupt(reason, "'chip' is missing or not a string");
-  if (std::strcmp(root["chip"].as<const char *>(), CHIP) != 0) {
-    reason = std::string("chip '") + root["chip"].as<const char *>() + "'";
+  // Compared with its JSON length: "atm90e32as\u0000x" is another chip.
+  const JsonString chip = root["chip"].as<JsonString>();
+  if (chip.size() != std::strlen(CHIP) || std::strcmp(chip.c_str(), CHIP) != 0) {
+    reason = std::string("chip '") + chip.c_str() + "'";
     return Outcome::UNSUPPORTED;
   }
   // Step 10.
