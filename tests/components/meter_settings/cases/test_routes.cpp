@@ -210,6 +210,17 @@ TEST_F(Routes, AFileThatIsNotWrittenIs500WithTheChipOnTheChange) {
   EXPECT_FALSE(list.json["phases"][1]["stored"].as<bool>());
 }
 
+TEST_F(Routes, WithoutMeterSettingsTheRoutesAreNotFound) {
+  this->rig->boot();
+  this->dashboard->set_meter_settings(nullptr);
+  EXPECT_TRUE(this->get("/api/device/capabilities").json["meter"].isNull());
+  for (Reply reply :
+       {this->get(), this->post(SAVE, R"({"phase":"A","turns":2000})"), this->post(RESET, R"({"phase":"A"})")}) {
+    EXPECT_EQ(reply.code, 404);
+    EXPECT_EQ(reply.error(), "No meter settings");
+  }
+}
+
 TEST_F(Routes, ASettingThatCannotBePutBackIsLogged) {
   this->rig->boot();
   // Neither the new gain nor the old one reads back.
