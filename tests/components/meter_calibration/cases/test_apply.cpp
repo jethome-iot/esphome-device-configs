@@ -10,6 +10,15 @@ using namespace atm90e32;
 
 uint8_t pga_of(const Rig &rig, uint8_t phase) { return (rig.reg(ATM90E32_REGISTER_MMODE1) >> (2 * phase)) & 0x3; }
 
+// The firmware's order, which Rig::boot() follows: the meter configures the chip, the EEPROM and
+// its board info come up, and the calibration goes over the meter's YAML values.
+TEST(Order, TheMeterTheEepromTheBoardInfoThenTheCalibration) {
+  Rig rig({});
+  EXPECT_GT(rig.meter.get_setup_priority(), rig.eeprom.get_setup_priority());
+  EXPECT_GT(rig.eeprom.get_setup_priority(), rig.board.get_setup_priority());
+  EXPECT_GT(rig.board.get_setup_priority(), rig.calibration.get_setup_priority());
+}
+
 // The bench's PM380: a blank EEPROM is the board as it ships until the station has run.
 TEST(NoRecord, ABlankEepromLeavesTheYamlCalibrationAndLogsOneNote) {
   auto rig = boot_image("no_record_blank");
