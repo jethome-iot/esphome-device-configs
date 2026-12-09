@@ -219,10 +219,16 @@ TEST(BoardInfo, TheRecordSerialIsTakenAsItIs) {
   RecordBuf record = signed_record(0xAB);
   put_field(record.data(), REC_OFF_DEVICE_SERIAL, 32, "DSN-2026-000043");
   seal_record(record);
-  Board board(v4_image(record));
+  std::vector<uint8_t> image = v4_image(record);
+  // A full-length USID with nothing in common with the serial, so a comparison of the two would
+  // have something to compare and complain.
+  put_field(image.data(), HDR_OFF_USID, 32, "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
+  reseal_header(image);
+  Board board(image);
   board.boot();
 
   EXPECT_TRUE(board.info.has_device_identity());
+  EXPECT_EQ(board.info.get_usid(), "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
   EXPECT_EQ(board.info.get_device_serial(), "DSN-2026-000043");
   EXPECT_TRUE(board.log().errors.empty());
   EXPECT_TRUE(board.log().warnings.empty());
