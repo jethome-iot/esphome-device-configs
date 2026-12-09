@@ -1,5 +1,4 @@
-// The field helpers: bounded-string extraction, MAC formatting, and the USID/serial
-// cross-check that ties a record serial to the header's USID.
+// The field helpers: bounded-string extraction and MAC formatting.
 
 #include <gtest/gtest.h>
 
@@ -16,9 +15,6 @@ namespace {
 const char *field_at(const std::array<uint8_t, 256> &raw, size_t off) {
   return reinterpret_cast<const char *>(raw.data() + off);
 }
-
-// USID v2: {model:6}{hwrev:2}{pfrev:2}{yymm:4}{site:2}{serial:10}{checksum:4}.
-std::string usid_with_serial(const std::string &serial_field) { return "JXD6E10100260101" + serial_field + "ABCD"; }
 
 TEST(JeefsFields, FieldToStringStopsAtTheTerminator) {
   EXPECT_EQ(field_to_string(field_at(V4_HEADER_MINIMAL, HDR_OFF_BOARDNAME), 32), "JetHub-D2");
@@ -79,55 +75,6 @@ TEST(JeefsFields, FormatMacProducesFixedWidthOutput) {
   const std::array<uint8_t, 6> mac{0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
   EXPECT_EQ(format_mac(mac.data()).size(), 17u);
   EXPECT_EQ(format_mac_plain(mac.data()).size(), 12u);
-}
-
-TEST(JeefsFields, UsidEncodesASerialThatNeedsZeroPadding) {
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("0000012345"), "12345"));
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("0000000001"), "1"));
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("0000000000"), "0"));
-}
-
-TEST(JeefsFields, UsidEncodesASerialThatIsAlreadyTenDigits) {
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("1234567890"), "1234567890"));
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("2026000042"), "DSN-2026-000042"));
-}
-
-// Only the digits count, so an alphanumeric serial collapses to its digit run.
-TEST(JeefsFields, UsidEncodesTheDigitsOfAnAlphanumericSerial) {
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("0006100001"), "JXD6E1ETH00001"));
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000000001"), "JXD6E1ETH00001"));
-}
-
-TEST(JeefsFields, UsidKeepsTheLastTenOfALongerDigitRun) {
-  EXPECT_TRUE(usid_encodes_serial(usid_with_serial("5678901234"), "12345678901234"));
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("1234567890"), "12345678901234"));
-}
-
-TEST(JeefsFields, UsidRejectsASerialWithNoDigits) {
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000000000"), "ABCDEF"));
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000000000"), ""));
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000000000"), "-.-"));
-}
-
-// USID v2 is exactly 30 characters, and the length guard is load-bearing: without it the
-// std::string::compare(16, 10, ...) below throws out_of_range on a shorter USID.
-TEST(JeefsFields, UsidRejectsAnythingButThirtyCharacters) {
-  const std::string good = usid_with_serial("0000012345");
-  ASSERT_EQ(good.size(), USID_V2_LENGTH);
-  EXPECT_FALSE(usid_encodes_serial("", "12345"));
-  EXPECT_FALSE(usid_encodes_serial(good.substr(0, 29), "12345"));
-  EXPECT_FALSE(usid_encodes_serial(good + "X", "12345"));
-  EXPECT_FALSE(usid_encodes_serial(field_to_string(field_at(V4_HEADER_MINIMAL, HDR_OFF_USID), 32), "12345"));
-}
-
-TEST(JeefsFields, UsidRejectsAGenuineMismatch) {
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000012345"), "12346"));
-  EXPECT_FALSE(usid_encodes_serial(usid_with_serial("0000012345"), "123450"));
-}
-
-// The serial lives at offset 16, so the same digits anywhere else do not satisfy the check.
-TEST(JeefsFields, UsidReadsTheSerialAtItsOwnOffset) {
-  EXPECT_FALSE(usid_encodes_serial("0000012345JXD6E101002601010101", "12345"));
 }
 
 }  // namespace

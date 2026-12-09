@@ -50,14 +50,6 @@ void JetHomeBoardInfo::setup() {
     if (!record_serial.empty()) {
       this->device_serial_ = record_serial;
     }
-
-    this->serial_checked_ = this->usid_.size() == USID_V2_LENGTH && !this->device_serial_.empty();
-    if (this->serial_checked_) {
-      this->serial_match_ = usid_encodes_serial(this->usid_, this->device_serial_);
-      if (!this->serial_match_) {
-        ESP_LOGW(TAG, "%s serial '%s' disagrees with the USID", DEVICE_ID_NAME, this->device_serial_.c_str());
-      }
-    }
   }
 }
 
@@ -245,9 +237,6 @@ void JetHomeBoardInfo::dump_config() {
   if (this->devid_valid_) {
     ESP_LOGCONFIG(TAG, "  Device model: %s", this->device_model_.c_str());
     ESP_LOGCONFIG(TAG, "  HW revision: %s", this->hw_revision_.c_str());
-    if (this->serial_checked_) {
-      ESP_LOGCONFIG(TAG, "  Serial vs USID: %s", this->serial_match_ ? "MATCH" : "MISMATCH");
-    }
   } else {
     ESP_LOGCONFIG(TAG, "  Device identity: ABSENT");
   }

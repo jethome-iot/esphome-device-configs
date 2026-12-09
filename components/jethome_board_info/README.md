@@ -31,8 +31,7 @@ Everything is read once at boot, after the EEPROM is up, CRC-checked and listed 
 what the manufacturer put there, so `protect_eeprom` has `i2c_eeprom` refuse every `put` on it;
 turning it off gives the writes back, and what becomes of that data is then your call. A header
 that fails its checks marks the component failed and leaves every field empty; a `device.id` that
-fails its checks is treated as absent. The USID carries the last ten digits of the device serial,
-so a `device.id` serial is cross-checked against it.
+fails its checks is treated as absent.
 
 ## From lambdas
 
@@ -46,7 +45,5 @@ so a `device.id` serial is cross-checked against it.
   `get_header_version()`
 - `get_signature_version()`, `get_signature()`: the version byte (`0` never signed) and the 64
   signature bytes that cover the device: the record's when there is one, else the header's
-- `has_serial_check()`, `serial_matches_usid()`: whether the record's serial agrees with the
-  header's USID
 - `find_file(name, offset, size, crc32)`, `read_file(name, buffer, size, &read)`: other files
   in the chain, CRC-checked

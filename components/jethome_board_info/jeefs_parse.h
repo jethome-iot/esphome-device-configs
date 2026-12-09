@@ -1,7 +1,6 @@
 #pragma once
 // Byte-level JEEFS parsing, deliberately free of ESPHome, mbedtls, eFuse and I2C so the
 // host tests in tests/components/jethome_board_info/ can include this header on its own.
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -23,11 +22,6 @@ static const size_t DEVICE_ID_CRC_DATA_SIZE = 252;
 // The chain starts right after the board header. device.id is written first, but nothing here
 // relies on that — the walker follows the links.
 static const uint16_t FILE_HEADER_ADDR = BOARD_DATA_SIZE;
-
-// USID v2: {model:6}{hwrev:2}{pfrev:2}{yymm:4}{site:2}{serial:10}{checksum:4}.
-static const size_t USID_V2_LENGTH = 30;
-static const size_t USID_SERIAL_OFFSET = 16;
-static const size_t USID_SERIAL_LENGTH = 10;
 
 static const char BOARD_MAGIC[] = "JETHOME";
 static const char DEVID_MAGIC[] = "JHDEVID";
@@ -272,28 +266,6 @@ inline std::string format_mac_plain(const uint8_t *mac) {
   char buf[13];
   snprintf(buf, sizeof(buf), "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   return std::string(buf);
-}
-
-// The USID carries the serial's last 10 digits, so a record serial that disagrees with it is
-// not the one production wrote.
-inline bool usid_encodes_serial(const std::string &usid, const std::string &device_serial) {
-  if (usid.size() != USID_V2_LENGTH) {
-    return false;
-  }
-  std::string digits;
-  for (char c : device_serial) {
-    if (isdigit(static_cast<unsigned char>(c)) != 0) {
-      digits.push_back(c);
-    }
-  }
-  if (digits.empty()) {
-    return false;
-  }
-  if (digits.size() > USID_SERIAL_LENGTH) {
-    digits.erase(0, digits.size() - USID_SERIAL_LENGTH);
-  }
-  digits.insert(0, USID_SERIAL_LENGTH - digits.size(), '0');
-  return usid.compare(USID_SERIAL_OFFSET, USID_SERIAL_LENGTH, digits) == 0;
 }
 
 }  // namespace esphome::jethome_board_info

@@ -129,8 +129,7 @@ inline void seal_record(RecordBuf &buf) {
   put_u32(buf.data(), REC_OFF_CRC32, compute_crc32(buf.data(), DEVICE_ID_CRC_DATA_SIZE));
 }
 
-// Field values mirror the upstream v4_header_minimal vector, except the USID, which upstream
-// leaves 16 chars and the serial cross-check needs at v2's 30.
+// Field values mirror the upstream v4_header_minimal vector.
 inline HeaderBuf make_header(uint8_t version = HEADER_VERSION_V4) {
   HeaderBuf buf{};
   memcpy(buf.data() + HDR_OFF_MAGIC, BOARD_MAGIC, sizeof(BOARD_MAGIC));
@@ -140,7 +139,7 @@ inline HeaderBuf make_header(uint8_t version = HEADER_VERSION_V4) {
   put_field(buf.data(), HDR_OFF_BOARDNAME, 32, "JetHub-D2");
   put_field(buf.data(), HDR_OFF_BOARDVERSION, 32, "2.1");
   put_field(buf.data(), HDR_OFF_BOARD_SERIAL, 32, "BS-2026-00001");
-  put_field(buf.data(), HDR_OFF_USID, 32, "JXD6E101002601012026000042ABCD");
+  put_field(buf.data(), HDR_OFF_USID, 32, "0123456789ABCDEF");
   put_field(buf.data(), HDR_OFF_CPUID, 32, "F0:57:8D:10:20:30");
   const uint8_t mac[6] = {0xF0, 0x57, 0x8D, 0x10, 0x20, 0x30};
   memcpy(buf.data() + HDR_OFF_MAC, mac, sizeof(mac));
