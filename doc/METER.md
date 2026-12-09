@@ -10,8 +10,11 @@ schedules or Modbus: the metering board uses the connector pins those would need
 ## Boards
 
 CPU board JXD-CPU-E1ETH 1.4 with the metering board JXD-D3-PM3-3 rev 1.2, which selects the chip
-on GPIO15. The firmware is built by CI but not published to the update server yet, so its
-**Check for updates** finds nothing until it is.
+on GPIO15.
+
+The firmware is preliminary and is not published to the update server, so **Check for updates**
+finds nothing. Install it from a GitHub release: `jxd-pm380-e1eth-<version>-factory.bin` over
+USB, or `jxd-pm380-e1eth-<version>-ota.bin` as a firmware upload from the web dashboard.
 
 ## What it measures
 
