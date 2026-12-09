@@ -16,7 +16,7 @@ firmwares:
     device: jxd-r6-e1eth
     upload: true
 
-  # Built by CI, not published to fw.jethome.com yet.
+  # Preliminary: ships as GitHub release assets only, not to fw.jethome.com.
   - config: devices/JXD/jxd-pm380-e1eth.yaml
     device: jxd-pm380-e1eth
     upload: false
