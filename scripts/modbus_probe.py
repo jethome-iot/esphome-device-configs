@@ -286,7 +286,9 @@ class ModbusTCP(Modbus):
     def request(self, function: int, payload: bytes) -> bytes:
         if self.out_of_step or self._closed_by_peer():
             # Frame boundaries are lost, or the device has closed the connection; only a new
-            # connection serves again.
+            # connection serves again. The flag stays set until one is open, so a failed attempt
+            # is tried again instead of using the closed socket.
+            self.out_of_step = True
             self.sock.close()
             try:
                 self.sock = socket.create_connection(
