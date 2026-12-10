@@ -15,23 +15,25 @@ TEST_F(Editor, EveryRuleRouteGoesOverToTheLoopTask) {
   struct Call {
     const char *what;
     std::function<Reply()> run;
+    int jobs;
   };
-  // Save and delete last: each leaves the list a rule different from the one before it.
+  // Save and delete last: each leaves the list a rule different from the one before it. The
+  // export takes the ids in one job and the rules, a few at a time, in the next.
   // clang-format off
   const std::vector<Call> calls = {
-      {"list", [&] { return this->get("list"); }},
-      {"get", [&] { return this->get(one); }},
-      {"export", [&] { return this->get("export"); }},
-      {"run", [&] { return this->post("run?id=" + std::to_string(id)); }},
-      {"save", [&] { return this->post("save", FAN); }},
-      {"delete", [&] { return this->post(gone); }},
+      {"list", [&] { return this->get("list"); }, 1},
+      {"get", [&] { return this->get(one); }, 1},
+      {"export", [&] { return this->get("export"); }, 2},
+      {"run", [&] { return this->post("run?id=" + std::to_string(id)); }, 1},
+      {"save", [&] { return this->post("save", FAN); }, 1},
+      {"delete", [&] { return this->post(gone); }, 1},
   };
   // clang-format on
   for (const Call &call : calls) {
     this->engine->jobs = 0;
     Reply reply = call.run();
     EXPECT_EQ(reply.code, 200) << call.what << ": " << reply.body;
-    EXPECT_EQ(this->engine->jobs, 1) << call.what << " read the rule list on the server task";
+    EXPECT_EQ(this->engine->jobs, call.jobs) << call.what << " read the rule list on the server task";
   }
 }
 

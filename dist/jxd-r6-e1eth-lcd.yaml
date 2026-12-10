@@ -993,6 +993,7 @@ external_components:
     components:
       - web_automation_editor
       - web_origin_guard
+      - chunk_writer
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
