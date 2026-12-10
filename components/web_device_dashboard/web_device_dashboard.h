@@ -295,6 +295,11 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   size_t body_total_{0};
   size_t body_received_{0};
   bool body_too_large_{false};
+#ifdef USE_MQTT_SUBSCRIPTIONS
+  // The subscriptions answer leaves through this a chunk at a time; one request at a time, so
+  // one buffer serves.
+  char chunk_[512];
+#endif
 };
 
 }  // namespace esphome::web_device_dashboard

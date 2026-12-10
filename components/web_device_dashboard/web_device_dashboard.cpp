@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include "dashboard_index.h"
 #include "esphome/components/json/json_util.h"
@@ -767,24 +768,91 @@ void WebDeviceDashboard::handle_mqtt_set_(AsyncWebServerRequest *request) {
 #ifdef USE_MQTT_SUBSCRIPTIONS
 // GET /api/device/mqtt/subscriptions: every slot as saved, with what runs. Built on the loop
 // task, which reads the file and owns the slots.
+namespace {
+
+// ArduinoJson's writer that sends a buffer at a time, as web_schedule_editor's: the answer is
+// never a block of its own size. On the host the stand-in's stream takes the chunks.
+class ChunkWriter {
+ public:
+  ChunkWriter(AsyncWebServerRequest *request, char *buffer, size_t size)
+      : request_(request), buffer_(buffer), size_(size) {
+#ifdef USE_ESP32
+    httpd_resp_set_type(*request, "application/json");
+#else
+    this->stream_ = request->beginResponseStream("application/json");
+#endif
+  }
+  size_t write(uint8_t c) { return this->write(&c, 1); }
+  size_t write(const uint8_t *data, size_t length) {
+    for (size_t done = 0; done < length;) {
+      const size_t n = std::min(length - done, this->size_ - this->used_);
+      memcpy(this->buffer_ + this->used_, data + done, n);
+      this->used_ += n;
+      done += n;
+      if (this->used_ == this->size_)
+        this->flush_();
+    }
+    return length;
+  }
+  void finish() {
+    this->flush_();
+#ifdef USE_ESP32
+    // Ends the body even after a chunk failed: the client sees it cut short, not hanging.
+    httpd_resp_send_chunk(*this->request_, nullptr, 0);
+#else
+    this->request_->send(this->stream_);
+#endif
+  }
+
+ protected:
+  void flush_() {
+#ifdef USE_ESP32
+    if (this->used_ > 0 && !this->failed_)
+      this->failed_ = httpd_resp_send_chunk(*this->request_, this->buffer_, this->used_) != ESP_OK;
+#else
+    this->stream_->print(std::string(this->buffer_, this->used_));
+#endif
+    this->used_ = 0;
+  }
+  AsyncWebServerRequest *request_;
+  char *buffer_;
+  size_t size_;
+  size_t used_{0};
+#ifdef USE_ESP32
+  bool failed_{false};
+#else
+  AsyncResponseStream *stream_;
+#endif
+};
+
+}  // namespace
+
 void WebDeviceDashboard::handle_mqtt_subscriptions_get_(AsyncWebServerRequest *request) {
   auto *subs = mqtt_subscriptions::global_mqtt_subscriptions;
   if (subs == nullptr) {
     this->send_error_(request, 503, "MQTT subscriptions not available");
     return;
   }
-  std::string json;
+  // Built on the loop task, which owns the slots, and sent from here a chunk at a time: with 16
+  // slots the answer reaches some 44 KB, and as one string it would need one block of twice that.
+  mqtt_subscriptions::Document document;
   const bool read = this->run_on_loop_([&]() {
-    JsonDocument doc;
-    subs->write_api_json(doc.to<JsonObject>());
-    serializeJson(doc, json);
+    subs->write_api_json(document.doc.to<JsonObject>());
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  request->send(200, "application/json", json.c_str());
+  // A failed allocation drops members silently; what is left would still serialize.
+  if (document.doc.overflowed()) {
+    ESP_LOGW(TAG, "The subscriptions answer did not fit the heap");
+    this->send_error_(request, 503, "Device is low on memory; try again");
+    return;
+  }
+  ChunkWriter writer(request, this->chunk_, sizeof(this->chunk_));
+  serializeJson(document.doc, writer);
+  writer.finish();
 }
 
 // POST /api/device/mqtt/subscriptions: saves or clears one slot. Read, judge and write are one
