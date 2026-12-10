@@ -1,8 +1,10 @@
 #include "web_automation_editor.h"
 #include <ArduinoJson.h>
 #include <cstdint>
+#include <vector>
 #include "esphome/components/automations/entity_lookup.h"
 #include "esphome/components/automations/enums.h"
+#include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #ifdef USE_CLIMATE_HUB
@@ -14,6 +16,10 @@ namespace esphome::web_automation_editor {
 static const char *const TAG = "web_automation_editor";
 // The same ceiling the engine puts on a rule file.
 static const size_t MAX_BODY_BYTES = 16384;
+static const char *const LOW_MEMORY = R"({"success":false,"error":"Device is low on memory; try again"})";
+// How much of the export one loop job serializes before the server sends it: a few rules at a
+// time, so a job is short and the document holding them small, whatever the number of rules.
+static const size_t EXPORT_BATCH_BYTES = 4096;
 
 // clang-format off
 static const Route ROUTES[] = {
@@ -61,13 +67,19 @@ static const char *const SCHEMA = R"({
   "cron_presets": ["daily", "hourly", "every_n_minutes", "weekly", "monthly", "custom"]
 })";
 
-static std::string config_json(const automations::AutomationConfig &config) {
-  JsonDocument doc;
-  JsonObject obj = doc.to<JsonObject>();
-  config.serialize(obj);
-  std::string json;
-  serializeJson(doc, json);
-  return json;
+// web_server_idf knows a handful of codes and turns every other one into a 500; send_error_
+// sends these, and httpd keeps the pointer, hence literals.
+static const char *status_line(int code) {
+  switch (code) {
+    case 400:
+      return "400 Bad Request";
+    case 404:
+      return "404 Not Found";
+    case 409:
+      return "409 Conflict";
+    default:
+      return "500 Internal Server Error";
+  }
 }
 
 void WebAutomationEditor::setup() {
@@ -205,9 +217,8 @@ bool WebAutomationEditor::check_method_(AsyncWebServerRequest *request, const Ro
 }
 
 void WebAutomationEditor::handle_list_(AsyncWebServerRequest *request) {
-  std::string json;
+  JsonDocument doc;
   const bool read = this->storage_->run_on_loop([&]() {
-    JsonDocument doc;
     JsonArray rows = doc["automations"].to<JsonArray>();
     const uint64_t now = this->storage_->uptime_ms();
     for (const auto &config : this->storage_->configs().get_all_configs()) {
@@ -234,14 +245,13 @@ void WebAutomationEditor::handle_list_(AsyncWebServerRequest *request) {
         row["last_run_s"] = nullptr;
       }
     }
-    serializeJson(doc, json);
     return true;
   });
   if (!read) {
     this->send_busy_(request);
     return;
   }
-  request->send(200, "application/json", json.c_str());
+  this->send_doc_(request, doc);
 }
 
 // On the loop task, where the rule list lives: find_ and the handlers' reads of it run inside
@@ -258,7 +268,7 @@ void WebAutomationEditor::handle_get_(AsyncWebServerRequest *request) {
   uint32_t id;
   if (!this->read_id_(request, id))
     return;
-  std::string json;
+  JsonDocument doc;
   bool missing = false;
   const bool read = this->storage_->run_on_loop([&]() {
     const automations::AutomationConfig *config = this->find_(id);
@@ -266,7 +276,8 @@ void WebAutomationEditor::handle_get_(AsyncWebServerRequest *request) {
       missing = true;
       return false;
     }
-    json = config_json(*config);
+    JsonObject obj = doc.to<JsonObject>();
+    config->serialize(obj);
     return true;
   });
   if (!read) {
@@ -277,7 +288,7 @@ void WebAutomationEditor::handle_get_(AsyncWebServerRequest *request) {
     }
     return;
   }
-  request->send(200, "application/json", json.c_str());
+  this->send_doc_(request, doc);
 }
 
 void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
@@ -422,30 +433,57 @@ void WebAutomationEditor::handle_run_(AsyncWebServerRequest *request) {
   this->send_success_(request, "Automation started");
 }
 
-// Every rule in its stored form, one document at a time: the peak is one rule plus the
-// response, not every rule twice.
+// Every rule in its stored form, a few at a time: each loop job serializes rules into a small
+// document until it holds EXPORT_BATCH_BYTES of text, and the server sends that before asking for
+// more. The rule ids are taken first, so a rule deleted meanwhile is left out rather than the
+// walk losing its place. Once the first chunk is out the status is sent: a job the loop does not
+// take, or a batch the heap cannot hold, ends the answer short, which no client reads as JSON.
 void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
-  std::string json;
-  const bool read = this->storage_->run_on_loop([&]() {
-    json = R"({"version":1,"automations":[)";
-    bool first = true;
-    for (const auto &config : this->storage_->configs().get_all_configs()) {
-      // A whole rule each time round, and the job holds the loop task: the longest of these
-      // routes, and the one the watchdog would reach first without this.
-      App.feed_wdt();
-      if (!first)
-        json += ',';
-      first = false;
-      json += config_json(config);
-    }
-    json += "]}";
+  std::vector<uint32_t> ids;
+  const bool listed = this->storage_->run_on_loop([&]() {
+    const auto &configs = this->storage_->configs().get_all_configs();
+    ids.reserve(configs.size());
+    for (const auto &config : configs)
+      ids.push_back(config.id);
     return true;
   });
-  if (!read) {
+  if (!listed) {
     this->send_busy_(request);
     return;
   }
-  request->send(200, "application/json", json.c_str());
+  chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
+  writer.write(R"({"version":1,"automations":[)");
+  bool first = true;
+  JsonDocument doc;
+  for (size_t next = 0; next < ids.size();) {
+    doc.clear();
+    JsonArray batch = doc.to<JsonArray>();
+    const bool read = this->storage_->run_on_loop([&]() {
+      while (next < ids.size()) {
+        const automations::AutomationConfig *config = this->find_(ids[next++]);
+        if (config == nullptr)
+          continue;
+        JsonObject obj = batch.add<JsonObject>();
+        config->serialize(obj);
+        if (measureJson(doc) >= EXPORT_BATCH_BYTES)
+          break;
+      }
+      return true;
+    });
+    if (!read || doc.overflowed()) {
+      ESP_LOGW(TAG, "Export cut short: %s", read ? "a batch did not fit the heap" : "the loop task was busy");
+      writer.finish();
+      return;
+    }
+    for (JsonVariant rule : batch) {
+      if (!first)
+        writer.write(",");
+      first = false;
+      serializeJson(rule, writer);
+    }
+  }
+  writer.write("]}");
+  writer.finish();
 }
 
 void WebAutomationEditor::handle_entities_(AsyncWebServerRequest *request) {
@@ -518,9 +556,22 @@ void WebAutomationEditor::send_error_(AsyncWebServerRequest *request, const std:
   JsonDocument doc;
   doc["success"] = false;
   doc["error"] = message;
-  std::string json;
-  serializeJson(doc, json);
-  request->send(code, "application/json", json.c_str());
+  chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_), status_line(code));
+  serializeJson(doc, writer);
+  writer.finish();
+}
+
+// 200 with `doc`, a chunk at a time. A failed allocation drops members silently and what is left
+// would still serialize: that answer is a 503, as for a read the loop task never took.
+void WebAutomationEditor::send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc) {
+  if (doc.overflowed()) {
+    ESP_LOGW(TAG, "An answer did not fit the heap");
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return;
+  }
+  chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
+  serializeJson(doc, writer);
+  writer.finish();
 }
 
 // By hand, like the other statuses send() does not know: it would go out as a 500, which

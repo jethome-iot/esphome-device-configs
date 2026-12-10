@@ -71,9 +71,13 @@ class TestEngine : public automations::AutomationStorage {
   bool loop_busy{false};
   // The clock a run's start is stamped on, moved by the test.
   uint64_t uptime{0};
+  // Called with the job's number before it runs: what the loop task did between two jobs.
+  std::function<void(int)> before_job;
 
   bool run_on_loop(std::function<bool()> &&job) override {
     this->jobs++;
+    if (this->before_job)
+      this->before_job(this->jobs);
     if (this->loop_busy)
       return false;
     return automations::AutomationStorage::run_on_loop(std::move(job));
