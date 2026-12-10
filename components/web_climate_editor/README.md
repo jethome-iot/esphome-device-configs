@@ -59,7 +59,9 @@ Every route that touches the thermostats runs its whole read or write on the loo
 owns them, and answers `503 Service Unavailable` when the loop does not get to it within five
 seconds. Nothing was read or written then, and the call can simply be made again. `schema` and
 `ping` answer from build-time data and never wait for the loop. `gains` opens the sets file on the
-loop task and reads it as the answer goes out, a set at a time.
+loop task and reads it as the answer goes out, a set at a time. `list` and `status` go out 512
+bytes at a time, so neither needs a block of memory its own size; one whose answer did not fit
+the free memory is `503` too, `Device is low on memory; try again`.
 
 | Method | Path | |
 |---|---|---|

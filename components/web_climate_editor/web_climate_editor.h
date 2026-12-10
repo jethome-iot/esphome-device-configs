@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ArduinoJson.h>
 #include <cstdint>
 #include <string>
 #include "esphome/components/climate_hub/climate_hub.h"
@@ -106,6 +107,8 @@ class WebClimateEditor : public AsyncWebHandler, public Component {
   /// Answers what a job decided: `json` when it ran and succeeded, the error it set when it
   /// ran and refused, 503 when the loop task never took it.
   void answer_(AsyncWebServerRequest *request, bool ran, int code, const std::string &error, const std::string &json);
+  void answer_doc_(AsyncWebServerRequest *request, bool ran, int code, const std::string &error,
+                   const JsonDocument &doc);
   void send_json_(AsyncWebServerRequest *request, int code, const std::string &json);
   void send_error_(AsyncWebServerRequest *request, const std::string &message, int code = 400);
   // For the statuses AsyncWebServerRequest::send() does not know and would turn into a 500.
@@ -123,6 +126,8 @@ class WebClimateEditor : public AsyncWebHandler, public Component {
   size_t body_total_{0};
   size_t body_received_{0};
   bool body_too_large_{false};
+  // What a list or status answer goes out through, a chunk at a time: one request at a time, as the body.
+  char out_[512];
 };
 
 }  // namespace esphome::web_climate_editor

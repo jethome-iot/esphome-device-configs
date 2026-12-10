@@ -1,0 +1,111 @@
+#include "common.h"
+#include <atomic>
+#include <cstdio>
+#include <string>
+
+// list and status grow with the thermostats and with what their names and entity ids escape to:
+// they leave in chunks, and nothing on the way takes a block the size of the answer, which a
+// std::string of it did (#399). The host's pool holds three thermostats, so the answers here are
+// a few KB, not the 15-27 KB eight thermostats reach; what is checked is that no block grows
+// with them.
+
+#if defined(__SANITIZE_ADDRESS__)
+// The host toolchain has no sanitizer/allocator_interface.h.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*)(const volatile void *, size_t),
+                                                         void (*)(const volatile void *));
+
+namespace esphome::web_climate_editor::testing {
+
+namespace {
+
+std::atomic<bool> probing{false};
+std::atomic<size_t> largest_block{0};
+void on_malloc(const volatile void * /*ptr*/, size_t size) {
+  if (!probing.load(std::memory_order_relaxed) || AsyncResponseStream::recording_for_test > 0)
+    return;
+  size_t seen = largest_block.load(std::memory_order_relaxed);
+  while (size > seen && !largest_block.compare_exchange_weak(seen, size)) {
+  }
+}
+void on_free(const volatile void * /*ptr*/) {}
+
+// 120 characters, the most an entity id may have, all NUL but the last: each leaves as \u0000.
+std::string nul_id(char last) { return std::string(119, '\0') + last; }
+
+std::string escaped(const std::string &text) {
+  std::string out;
+  for (char c : text)
+    out += c == '\0' ? std::string("\\u0000") : std::string(1, c);
+  return out;
+}
+
+// A thermostat whose name is 48 characters, the most a name may have, 47 of them two bytes long,
+// and whose sensor and relays are named by such ids: none of them is on the device, so it waits.
+std::string wide_thermostat(char n) {
+  std::string name;
+  for (int i = 0; i < 47; i++)
+    name += "ж";
+  name += n;
+  return R"({"name":")" + name + R"(","kind":"pid","sensor_id":")" + escaped(nul_id(n)) + R"(","heat":{"relay_id":")" +
+         escaped(nul_id(static_cast<char>(n + 10))) + R"("},"cool":{"relay_id":")" +
+         escaped(nul_id(static_cast<char>(n + 20))) + R"("},"mode":"heat","setpoint":22})";
+}
+
+}  // namespace
+
+class LargeAnswers : public Editor {
+ protected:
+  // Through the server as call() does, without the copy and the parse it makes afterwards.
+  void fetch(AsyncWebServerRequest &request) {
+    static const bool hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
+    ASSERT_TRUE(hooked);
+    request.set_header("Host", HOST);
+    largest_block.store(0);
+    probing.store(true);
+    const bool claimed = this->base.get_server()->dispatch(request);
+    probing.store(false);
+    ASSERT_TRUE(claimed);
+  }
+
+  void make_thermostats() {
+    for (char n : {'a', 'b', 'c'}) {
+      Reply reply = this->post("save", wide_thermostat(n));
+      ASSERT_EQ(reply.code, 200) << n << ": " << reply.body;
+    }
+  }
+
+  // In chunks no larger than the editor's buffer.
+  static void expect_chunked(const AsyncWebServerRequest &request) {
+    ASSERT_EQ(request.response_code, 200);
+    EXPECT_LE(request.response_largest_print, 512u);
+    EXPECT_GT(request.response_prints, request.response_body.size() / 512u);
+    JsonDocument answer;
+    ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
+    EXPECT_EQ(answer["controllers"].size(), 3u);
+  }
+};
+
+TEST_F(LargeAnswers, ListLeavesInChunksWithNoBlockOfItsSize) {
+  this->make_thermostats();
+  AsyncWebServerRequest request(HTTP_GET, "/climate-editor/api/list");
+  this->fetch(request);
+  std::printf("GET list, 3 wide thermostats: %zu bytes in %zu chunks; largest block %zu\n",
+              request.response_body.size(), request.response_prints, largest_block.load());
+  expect_chunked(request);
+  // Past the 4 KB a document's pool takes: a string of it would have been the largest block.
+  ASSERT_GT(request.response_body.size(), 8192u);
+  EXPECT_LT(largest_block.load(), request.response_body.size() / 2);
+}
+
+// A few KB here, under the document's pool, so only the chunks tell it from a string.
+TEST_F(LargeAnswers, StatusLeavesInChunks) {
+  this->make_thermostats();
+  AsyncWebServerRequest request(HTTP_GET, "/climate-editor/api/status");
+  this->fetch(request);
+  std::printf("GET status, 3 wide thermostats: %zu bytes in %zu chunks; largest block %zu\n",
+              request.response_body.size(), request.response_prints, largest_block.load());
+  expect_chunked(request);
+}
+
+}  // namespace esphome::web_climate_editor::testing
+#endif

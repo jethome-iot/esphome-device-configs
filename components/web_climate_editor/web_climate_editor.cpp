@@ -10,6 +10,7 @@
 #include <memory>
 #include <new>
 #include <vector>
+#include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/components/climate_hub/entity_lookup.h"
 #include "esphome/components/climate_hub/enums.h"
 #include "esphome/components/climate_hub/param_table.h"
@@ -32,6 +33,7 @@ using climate_hub::Result;
 
 static const char *const TAG = "web_climate_editor";
 static const char *const NOT_FOUND = "Thermostat not found";
+static const char *const LOW_MEMORY = "Device is low on memory; try again";
 // The hub's own words for the same refusal.
 static const char *const STORAGE_UNAVAILABLE = "Thermostat storage is not available";
 
@@ -526,9 +528,8 @@ bool WebClimateEditor::read_set_name_(AsyncWebServerRequest *request, bool requi
 // --- Reads: each one a single job on the loop task, which owns the documents and the claims ---
 
 void WebClimateEditor::handle_list_(AsyncWebServerRequest *request) {
-  std::string json;
+  JsonDocument doc;
   const bool ran = this->hub_->run_on_loop([&]() {
-    JsonDocument doc;
     doc["success"] = true;
     doc["count"] = this->hub_->store().size();
     doc["max_controllers"] = this->hub_->max_controllers();
@@ -557,10 +558,9 @@ void WebClimateEditor::handle_list_(AsyncWebServerRequest *request) {
     JsonArray versions = doc["home_assistant"].to<JsonArray>();
     if (!this->hub_->is_failed())
       add_home_assistant_versions(versions);
-    serializeJson(doc, json);
     return true;
   });
-  this->answer_(request, ran, 200, "", json);
+  this->answer_doc_(request, ran, 200, "", doc);
 }
 
 void WebClimateEditor::handle_get_(AsyncWebServerRequest *request) {
@@ -590,7 +590,7 @@ void WebClimateEditor::handle_status_(AsyncWebServerRequest *request) {
   std::string only;
   if (request->hasParam("id") && !this->read_id_(request, only))
     return;
-  std::string json;
+  JsonDocument doc;
   std::string error;
   int code = 200;
   const bool ran = this->hub_->run_on_loop([&]() {
@@ -600,7 +600,6 @@ void WebClimateEditor::handle_status_(AsyncWebServerRequest *request) {
       return true;
     }
     const uint64_t now = this->hub_->now_ms();
-    JsonDocument doc;
     doc["success"] = true;
     JsonArray rows = doc["controllers"].to<JsonArray>();
     for (const auto &config : this->hub_->store().all()) {
@@ -653,10 +652,9 @@ void WebClimateEditor::handle_status_(AsyncWebServerRequest *request) {
       if (const climate_hub::AutotuneRun *run = this->hub_->autotune(config->id))
         set_autotune(row["autotune"].to<JsonObject>(), *run, now);
     }
-    serializeJson(doc, json);
     return true;
   });
-  this->answer_(request, ran, code, error, json);
+  this->answer_doc_(request, ran, code, error, doc);
 }
 
 // A job too: which relay a running thermostat holds is the loop task's to know.
@@ -1242,6 +1240,22 @@ void WebClimateEditor::answer_(AsyncWebServerRequest *request, bool ran, int cod
     this->send_error_(request, error, code);
   } else {
     this->send_json_(request, 200, json);
+  }
+}
+
+// The same, for an answer that grows with the thermostats: `doc` goes out a chunk at a time, so
+// it never needs a block of its own size, and one a failed allocation cut short is a 503.
+void WebClimateEditor::answer_doc_(AsyncWebServerRequest *request, bool ran, int code, const std::string &error,
+                                   const JsonDocument &doc) {
+  if (!ran || !error.empty()) {
+    this->answer_(request, ran, code, error, "");
+  } else if (doc.overflowed()) {
+    ESP_LOGW(TAG, "An answer did not fit the heap");
+    this->send_error_(request, LOW_MEMORY, 503);
+  } else {
+    chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
+    serializeJson(doc, writer);
+    writer.finish();
   }
 }
 
