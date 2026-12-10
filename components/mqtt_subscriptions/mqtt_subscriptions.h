@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -54,11 +55,14 @@ class MqttSubscriptions : public Component {
 #endif
 
   // --- Device API, loop task ---
-  enum class Result : uint8_t { OK, INVALID, STORAGE, NEWER_FILE };
-  // 200, 400, 503, 503.
+  enum class Result : uint8_t { OK, INVALID, STORAGE, NEWER_FILE, LOW_MEMORY };
+  // 200, 400, 503, 503, 503.
   static int http_status(Result result);
-  // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file.
+  // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file again only
+  // when it changed since the last look.
   void write_api_json(JsonObject root);
+  // Room in internal RAM for the GET's answer now; the dashboard answers 503 without it.
+  bool room_to_answer() const;
   // POST /mqtt/subscriptions: saves or clears one slot. `message` is the answer either way.
   Result post(JsonObjectConst body, std::string *message, bool *reboot_required);
 
@@ -117,8 +121,19 @@ class MqttSubscriptions : public Component {
   virtual Seen stat_file_() const;
   // The file's `size` bytes; false when they could not all be read now.
   virtual bool read_bytes_(const std::string &path, size_t size, std::string &out) const;
+  // Internal RAM as heap_caps reports it, and whether PSRAM takes the JSON documents. Virtual
+  // so the tests can run short of it; the host has no limit.
+  struct Heap {
+    size_t free{SIZE_MAX};
+    size_t largest{SIZE_MAX};
+    bool psram{false};
+  };
+  virtual Heap heap_() const;
+  // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device.
+  bool room_to_read_(size_t size) const;
   // Reads and parses the file; a broken one is renamed to .bad when `rename_bad`. One that
-  // could not be read now (FAILED) is left alone, and so is what was last seen of it.
+  // could not be read now (FAILED: the filesystem, or too little memory to read it) is left
+  // alone, and so is what was last seen of it.
   SlotFile read_file_(bool rename_bad);
   bool write_file_(const std::vector<SlotConfig> &slots);
   // The slots the next boot would run from what was read; a FAILED read changes nothing.
@@ -162,6 +177,8 @@ class MqttSubscriptions : public Component {
   bool newer_file_{false};   // this boot found newer firmware's file and runs nothing
   std::string boot_notice_;  // a file renamed to .bad this boot, until a save
   Seen seen_;
+  SlotFile::Status file_status_{SlotFile::Status::MISSING};  // what the last look found
+  bool short_of_memory_{false};                              // the last read was put off for it
   uint32_t check_interval_ms_{30000};
 
   // Of the running slots, each once, in slot order. The client's entries point at these, so

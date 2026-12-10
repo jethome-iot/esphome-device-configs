@@ -833,8 +833,13 @@ void WebDeviceDashboard::handle_mqtt_subscriptions_get_(AsyncWebServerRequest *r
     this->send_error_(request, 503, "MQTT subscriptions not available");
     return;
   }
+  // Refused, not started, when it would leave the rest of the device too little internal RAM.
+  if (!subs->room_to_answer()) {
+    this->send_error_(request, 503, "Device is low on memory; try again");
+    return;
+  }
   // Built on the loop task, which owns the slots, and sent from here a chunk at a time: with 16
-  // slots the answer reaches some 44 KB, and as one string it would need one block of twice that.
+  // slots the answer reaches some 41 KB, and as one string it would need one block of twice that.
   mqtt_subscriptions::Document document;
   const bool read = this->run_on_loop_([&]() {
     subs->write_api_json(document.doc.to<JsonObject>());

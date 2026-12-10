@@ -442,6 +442,86 @@ TEST_F(ComponentTest, AnUnreadableFileThatCannotBeMovedStaysAndRunsNothing) {
   EXPECT_EQ(this->get()["file_error"], "unreadable");
 }
 
+// A GET looks at the file as the periodic check does: it reads it again only once it changed.
+// Reading and parsing it at every GET is what ran a board out of memory under a stalled broker.
+TEST_F(ComponentTest, AGetReadsTheFileOnlyOnceItChanged) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  const size_t at_boot = s.reads;
+  this->get();
+  this->get();
+  EXPECT_EQ(s.reads, at_boot);
+  SlotConfig moved = outdoor();
+  moved.topic = "zigbee2mqtt/outdoor/longer";
+  this->plant({moved});
+  EXPECT_TRUE(this->get()["slots"][0]["pending"].as<bool>());
+  EXPECT_EQ(s.reads, at_boot + 1);
+}
+
+// Too little internal RAM to read the file: the read is put off as after a short read, the
+// slots stay as last read, and the next look with room reads it.
+TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  SlotConfig moved = outdoor();
+  moved.topic = "zigbee2mqtt/outdoor/longer";
+  this->plant({moved});
+  s.heap.free = 16 * 1024;  // the floor alone: nothing left for the read
+  const size_t before = s.reads;
+  JsonDocument doc = this->get();
+  EXPECT_EQ(s.reads, before);
+  EXPECT_EQ(doc["file_error"], "unavailable");
+  EXPECT_FALSE(doc["slots"][0]["pending"].as<bool>());
+  EXPECT_EQ(LogCapture::instance().count("not read now: too little memory"), 1u);
+
+  s.heap = {};
+  doc = this->get();
+  EXPECT_TRUE(doc["file_error"].isNull());
+  EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
+}
+
+// The largest free block counts as well as the total: the text is read into one block.
+TEST_F(ComponentTest, AReadNeedsOneBlockAsLargeAsTheFile) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  SlotConfig moved = outdoor();
+  moved.topic = "zigbee2mqtt/outdoor/longer";
+  this->plant({moved});
+  struct stat st;
+  ASSERT_EQ(stat(this->file().c_str(), &st), 0);
+  s.heap.largest = static_cast<size_t>(st.st_size);  // one byte short of the text and its NUL
+  EXPECT_EQ(this->get()["file_error"], "unavailable");
+  s.heap.largest = static_cast<size_t>(st.st_size) + 1;
+  EXPECT_TRUE(this->get()["file_error"].isNull());
+}
+
+// A save reads the file first; with too little memory for that it says so, not "storage".
+TEST_F(ComponentTest, ASaveShortOfMemoryAsksToTryAgain) {
+  TestSubscriptions &s = this->boot();
+  ASSERT_EQ(this->post(R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})").result, Result::OK);
+  s.heap.free = 16 * 1024;
+  const Answer answer = this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})");
+  EXPECT_EQ(answer.result, Result::LOW_MEMORY);
+  EXPECT_EQ(answer.message, "Device is low on memory; try again");
+  EXPECT_EQ(MqttSubscriptions::http_status(answer.result), 503);
+}
+
+// Room for an answer: 16 KiB left over beyond its own 8 KiB, and its document where PSRAM does
+// not take it (1 KiB a slot, 4 slots here).
+TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {
+  TestSubscriptions &s = this->boot();
+  s.heap.psram = true;
+  s.heap.free = 24 * 1024;
+  EXPECT_TRUE(s.room_to_answer());
+  s.heap.free = 24 * 1024 - 1;
+  EXPECT_FALSE(s.room_to_answer());
+  s.heap.psram = false;
+  s.heap.free = 28 * 1024;
+  EXPECT_TRUE(s.room_to_answer());
+  s.heap.free = 28 * 1024 - 1;
+  EXPECT_FALSE(s.room_to_answer());
+}
+
 // A read that fails now is not a broken file: nothing is set aside or overwritten.
 TEST_F(ComponentTest, AFileThatCannotBeReadAtBootIsLeftAsItIs) {
   this->plant({outdoor()});
