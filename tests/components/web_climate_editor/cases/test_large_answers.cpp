@@ -9,6 +9,38 @@
 // a few KB, not the 15-27 KB eight thermostats reach; what is checked is that no block grows
 // with them.
 
+namespace esphome::web_climate_editor::testing {
+
+// A heap that refuses everything, as one does when list or status do not fit.
+class RefusingAllocator : public ArduinoJson::Allocator {
+ public:
+  void *allocate(size_t /*size*/) override { return nullptr; }
+  void deallocate(void * /*ptr*/) override {}
+  void *reallocate(void * /*ptr*/, size_t /*size*/) override { return nullptr; }
+};
+
+class AnsweringEditor : public WebClimateEditor {
+ public:
+  using WebClimateEditor::WebClimateEditor;
+  using WebClimateEditor::answer_doc_;
+};
+
+// A document the heap cut short is not sent: the answer is the 503 envelope, whole, as a literal,
+// since the heap that just refused is not asked for the string and the document an error would take.
+TEST_F(Editor, AnAnswerTheHeapCutShortIsALiteral503) {
+  RefusingAllocator refusing;
+  JsonDocument doc(&refusing);
+  doc["success"] = true;
+  ASSERT_TRUE(doc.overflowed());
+  AnsweringEditor editor(&this->base, &hub());
+  AsyncWebServerRequest request(HTTP_GET, "/climate-editor/api/list");
+  editor.answer_doc_(&request, true, 200, "", doc);
+  EXPECT_EQ(request.response_code, 503);
+  EXPECT_EQ(request.response_body, R"({"success":false,"error":"Device is low on memory; try again"})");
+}
+
+}  // namespace esphome::web_climate_editor::testing
+
 #if defined(__SANITIZE_ADDRESS__)
 // The host toolchain has no sanitizer/allocator_interface.h.
 extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*)(const volatile void *, size_t),

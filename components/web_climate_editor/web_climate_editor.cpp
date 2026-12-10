@@ -33,7 +33,8 @@ using climate_hub::Result;
 
 static const char *const TAG = "web_climate_editor";
 static const char *const NOT_FOUND = "Thermostat not found";
-static const char *const LOW_MEMORY = "Device is low on memory; try again";
+// Whole, as a literal: it answers a heap that just refused, so it must not ask it for anything.
+static const char *const LOW_MEMORY = R"({"success":false,"error":"Device is low on memory; try again"})";
 // The hub's own words for the same refusal.
 static const char *const STORAGE_UNAVAILABLE = "Thermostat storage is not available";
 
@@ -1251,7 +1252,7 @@ void WebClimateEditor::answer_doc_(AsyncWebServerRequest *request, bool ran, int
     this->answer_(request, ran, code, error, "");
   } else if (doc.overflowed()) {
     ESP_LOGW(TAG, "An answer did not fit the heap");
-    this->send_error_(request, LOW_MEMORY, 503);
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
   } else {
     chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
     serializeJson(doc, writer);
