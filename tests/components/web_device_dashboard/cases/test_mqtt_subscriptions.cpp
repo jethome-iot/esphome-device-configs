@@ -1,5 +1,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +9,11 @@
 #include "esphome/components/mqtt/mqtt_client.h"
 #include "esphome/components/mqtt_config/mqtt_config.h"
 #include "esphome/components/mqtt_subscriptions/mqtt_subscriptions.h"
+#if defined(__SANITIZE_ADDRESS__)
+// ASan's runtime exports it; the host toolchain does not ship the header that declares it.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void *, size_t),
+                                                         void (*free_hook)(const volatile void *));
+#endif
 
 namespace esphome::web_device_dashboard::testing {
 
@@ -185,8 +191,8 @@ TEST_F(SlotsDashboard, TheReadIsBusyWhenTheLoopDoesNotTakeIt) {
 }
 
 // The devices' 16 slots, every field at the most it can take, escaped at twice its bytes ('"'
-// is the worst a rule lets through), each with the longest text and error a running slot shows:
-// the read still answers whole.
+// is the worst a saved field lets through), each with the longest text and error a running slot
+// shows: the read still answers whole.
 TEST_F(SlotsDashboard, SixteenSlotsAtTheirLargestReadWhole) {
   const auto quotes = [](size_t n) { return std::string(n, '"'); };
   const auto escaped = [](size_t n) {
@@ -234,6 +240,93 @@ TEST_F(SlotsDashboard, SixteenSlotsAtTheirLargestReadWhole) {
   // Far from the 4 KiB a POST may carry, and nothing a read caps.
   EXPECT_LT(reply.body.size(), 32u * 1024u);
 }
+
+#if defined(__SANITIZE_ADDRESS__)
+namespace {
+
+// The largest block allocated while `probing`, from ASan's allocator hook; what the request
+// stand-in takes to keep the body it was handed is not the handler's and is skipped.
+std::atomic<bool> probing{false};
+std::atomic<size_t> largest_block{0};
+void on_malloc(const volatile void * /*ptr*/, size_t size) {
+  if (!probing.load(std::memory_order_relaxed) || AsyncResponseStream::recording_for_test > 0)
+    return;
+  size_t seen = largest_block.load(std::memory_order_relaxed);
+  while (size > seen && !largest_block.compare_exchange_weak(seen, size)) {
+  }
+}
+void on_free(const volatile void * /*ptr*/) {}
+
+}  // namespace
+
+// What a publisher on the slots' topics can make of the answer: a text slot's 255-byte value
+// all NULs, each written \u0000, next to names, topics and paths of '"'. Some 41 KB leave in
+// chunks; the largest block the read takes is the slot file's own, never one the answer's size.
+TEST_F(SlotsDashboard, AHostileAnswerLeavesInChunksWithNoBlockOfItsSize) {
+  static const bool hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
+  ASSERT_TRUE(hooked);
+  const auto quotes = [](size_t n) { return std::string(n, '"'); };
+  const auto escaped = [](size_t n) {
+    std::string out;
+    for (size_t i = 0; i < n; i++)
+      out += "\\\"";
+    return out;
+  };
+  std::string file = R"({"version":1,"slots":[)";
+  for (int i = 0; i < 16; i++) {
+    const std::string code = {static_cast<char>('a' + i / 10), static_cast<char>('0' + i % 10)};
+    if (i > 0)
+      file += ",";
+    file += R"({"slot":)" + std::to_string(i + 1) + R"(,"enabled":true,"kind":"text_sensor","name":")" + escaped(30) +
+            code + R"(","topic":")" + escaped(126) + code + R"(","json_path":")" + escaped(64) + R"("})";
+  }
+  file += "]}";
+  this->plant(file);
+  TestSlots &s = this->boot(nullptr, 16);
+  s.online(this->client.get());
+  std::string nuls;
+  for (int i = 0; i < 255; i++)
+    nuls += "\\u0000";
+  const std::string value = R"({")" + escaped(64) + R"(":")" + nuls + R"("})";
+  const std::string without_key = R"({"x":")" + escaped(100) + R"("})";
+  for (int i = 0; i < 16; i++) {
+    const std::string code = {static_cast<char>('a' + i / 10), static_cast<char>('0' + i % 10)};
+    ASSERT_TRUE(s.active(i)) << i;
+    this->client->deliver_for_test(quotes(126) + code, value);
+    this->client->deliver_for_test(quotes(126) + code, without_key);
+  }
+
+  // Through the server as call() does, without the copy and the parse it makes afterwards.
+  AsyncWebServerRequest request(HTTP_GET, SLOTS, "", "application/json");
+  request.set_header("Host", HOST);
+  largest_block.store(0);
+  probing.store(true);
+  const bool claimed = this->base.get_server()->dispatch(request, 512);
+  probing.store(false);
+
+  ASSERT_TRUE(claimed);
+  ASSERT_EQ(request.response_code, 200);
+  std::printf("GET /mqtt/subscriptions, hostile: %zu bytes in %zu chunks; largest block %zu, slot file %zu\n",
+              request.response_body.size(), request.response_prints, largest_block.load(), file.size());
+  // Past 30 720 bytes: built whole, the answer's string would grow into a 61 441-byte block.
+  EXPECT_GT(request.response_body.size(), 30720u);
+  EXPECT_LE(request.response_largest_print, 512u);
+  EXPECT_GT(request.response_prints, request.response_body.size() / 512u);
+  // Reading the slot file takes one block of its size (FILE_MAX at most); nothing else comes near.
+  EXPECT_LE(largest_block.load(), file.size() + 1);
+  EXPECT_LT(largest_block.load(), request.response_body.size() / 2);
+
+  JsonDocument answer;
+  ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
+  ASSERT_EQ(answer["slots"].size(), 16u);
+  for (int i = 0; i < 16; i++) {
+    SCOPED_TRACE(i);
+    JsonObject slot = answer["slots"][i];
+    EXPECT_EQ(slot["status"]["value"].as<std::string>(), std::string(255, '\0'));
+    EXPECT_EQ(slot["status"]["error"].as<std::string>(), "key '" + quotes(64) + "' not found");
+  }
+}
+#endif
 
 // --- methods and names ---
 
