@@ -67,8 +67,10 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
   one past `max_slots` or listed twice, a field of the wrong type) is dropped with a line in the
   log, and the next save leaves it out of the file.
 - A file that is not valid is renamed to `subscriptions.json.bad` at boot, and the slots start
-  empty. One that could not be read just now is left as it is: no slot runs, a save is refused,
-  and the next look tries again.
+  empty. One that could not be read just now (the storage, or too little memory left to read it)
+  is left as it is: no slot runs, a save is refused, and the next look tries again.
+- A read of the slots looks at the file and reads it again only when its size or time changed. It
+  is refused with a `503` when the device has too little internal memory left to answer.
 - A file written by newer firmware is left as it is: no slot runs and saves are refused.
 - A factory reset formats the storage, so the slots go with it.
 
