@@ -42,7 +42,9 @@ function normalizeStored(cfg: AutomationConfig): AutomationConfig {
   const triggers = cfg.triggers.map((t) =>
     t.source === 'cron' && typeof t.cron === 'string' ? { ...t, cron: normalizeCron(t.cron) } : t
   )
-  return { ...cfg, triggers, ...(cfg.condition ? { condition: normalizeStoredCondition(cfg.condition) } : {}) }
+  // A null condition is stored as none: the device writes no `condition` then.
+  const { condition, ...rest } = cfg
+  return { ...rest, triggers, ...(condition ? { condition: normalizeStoredCondition(condition) } : {}) }
 }
 
 // --- Seed data ---------------------------------------------------------------
@@ -283,7 +285,8 @@ function validRule(cfg: unknown): cfg is AutomationSaveInput {
     Array.isArray(c.actions) &&
     c.actions.every(validAction) &&
     (c.else_actions === undefined || (Array.isArray(c.else_actions) && c.else_actions.every(validAction))) &&
-    (c.condition === undefined || validCondition(c.condition))
+    // The device reads a null condition as none, so buildError gives its own refusal for it.
+    (c.condition === undefined || c.condition === null || validCondition(c.condition))
   )
 }
 
