@@ -58,6 +58,11 @@ paths:
       tags: [read]
       operationId: listAutomations
       summary: Every rule, summarized.
+      description: >-
+        The rules are read a few at a time and sent as they are read: once the
+        first part is out, a loop task that stops taking the reads or a part
+        that does not fit the free memory ends the body short of valid JSON,
+        which a client treats as a failed read.
       responses:
         "200":
           description: The rules.

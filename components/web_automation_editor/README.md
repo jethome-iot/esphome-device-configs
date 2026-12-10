@@ -52,16 +52,16 @@ it, `curl` among them, are unaffected.
 Routes match on the exact URL path under `<url_prefix>/api/`, and each answers the one method
 below: anything else is `405` with an `Allow` header.
 
-Every route that touches the rules, and `entities` for the thermostats, runs its whole read or
-write on the loop task, which owns them, and answers `503 Service Unavailable` when the loop
-does not get to it within five seconds. Nothing was read or written then, and the call can
-simply be made again. A read whose answer did not fit the free memory is `503` too, `Device is
+Every route that touches the rules, and `entities` for the thermostats, reads and writes them on
+the loop task, which owns them, and answers `503 Service Unavailable` when the loop does not get to
+it within five seconds. Nothing was read or written then, and the call can
+simply be made again. A `get` whose answer did not fit the free memory is `503` too, `Device is
 low on memory; try again`.
 
 Answers go out 512 bytes at a time, so none needs a block of memory its own size, however many
-rules there are. `export` reads the rules a few at a time: once its first part is out, a loop task
-that stops taking the reads, or a part that does not fit the free memory, ends the file short of
-valid JSON, and the call can be made again.
+rules there are. `list` and `export` read the rules a few at a time, so neither holds all of them in
+memory at once either: once the first part is out, a loop task that stops taking the reads, or a part
+that does not fit the free memory, ends the answer short of valid JSON, and the call can be made again.
 
 | Method | Path | |
 |---|---|---|

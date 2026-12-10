@@ -17,11 +17,11 @@ TEST_F(Editor, EveryRuleRouteGoesOverToTheLoopTask) {
     std::function<Reply()> run;
     int jobs;
   };
-  // Save and delete last: each leaves the list a rule different from the one before it. The
-  // export takes the ids in one job and the rules, a few at a time, in the next.
+  // Save and delete last: each leaves the list a rule different from the one before it. The list
+  // and the export take the ids in one job and the rules, a few at a time, in the next.
   // clang-format off
   const std::vector<Call> calls = {
-      {"list", [&] { return this->get("list"); }, 1},
+      {"list", [&] { return this->get("list"); }, 2},
       {"get", [&] { return this->get(one); }, 1},
       {"export", [&] { return this->get("export"); }, 2},
       {"run", [&] { return this->post("run?id=" + std::to_string(id)); }, 1},

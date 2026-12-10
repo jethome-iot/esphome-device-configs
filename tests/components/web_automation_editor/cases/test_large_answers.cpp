@@ -243,6 +243,28 @@ class SaveFootprint : public LargeAnswers {
   }
 };
 
+// The bench's set: 28 rules named by 1 000 bytes. Built whole, the list's document held every row at
+// once, which left a device too little heap to take in packets (#402's bench). Read a few rules at a
+// time, neither answer holds much more than a batch.
+TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
+  for (int n = 0; n < 28; n++) {
+    const std::string head = "Bench rule " + std::to_string(100 + n) + " ";
+    const std::string rule =
+        R"({"name":")" + head + std::string(1000 - head.size(), 'x') +
+        R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+    ASSERT_GT(this->create(rule.c_str()), 0u) << n;
+  }
+  for (const char *route : {"list", "export"}) {
+    AsyncWebServerRequest request(HTTP_GET, std::string("/automation-editor/api/") + route);
+    this->fetch(request);
+    ASSERT_EQ(request.response_code, 200);
+    std::printf("GET %s, 28 rules named by 1000 bytes: %zu bytes; peak alive %zu\n", route,
+                request.response_body.size(), peak_live);
+    EXPECT_GT(request.response_body.size(), 28000u);
+    EXPECT_LT(peak_live, 16384u) << route;
+  }
+}
+
 TEST_F(SaveFootprint, ALongNameIsHeldAFewTimesAtMost) {
   const std::string body = R"({"name":")" + std::string(15800, 'n') +
                            R"(","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
