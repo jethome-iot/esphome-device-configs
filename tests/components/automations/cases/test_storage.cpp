@@ -257,8 +257,13 @@ TEST_F(Storage, ARuleReadingASwitchThatIsNotThereKeepsItsFile) {
   EXPECT_EQ(config("Gate")->build_error, "Condition: switch not found");
   EXPECT_EQ(read("gate.json"), GATE);
   EXPECT_TRUE(log().has(log().warnings, "Not writing 'Gate'"));
+  // The build error names the switch as well: only a line the dump alone prints counts.
+  log().clear();
   engine->dump_config();
-  EXPECT_TRUE(log().has(log().lines, "Condition: switch 0x"));
+  char line[64];
+  std::snprintf(line, sizeof(line), "Condition: switch 0x%08X is false",
+                static_cast<unsigned>(fnv1_hash("no_such_relay")));
+  EXPECT_TRUE(log().has(log().lines, line));
 }
 
 // Through the switch's own callback: the state is already the new one when the rule reads it.
