@@ -173,5 +173,26 @@ TEST_F(LargeAnswers, GetOfALargeRuleLeavesInChunksWithNoBlockOfItsSize) {
   EXPECT_EQ(answer["actions"].size(), 270u);
 }
 
+// A name another rule owns is echoed in part: whole, the reason for a 16 KB name was put together
+// in a block of 32 KB and serialized into another.
+TEST_F(LargeAnswers, ARefusalEchoesALongNameInPart) {
+  const std::string name(16000, 'n');
+  const std::string body =
+      R"({"name":")" + name +
+      R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  ASSERT_GT(this->create(body.c_str()), 0u);
+  AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
+  this->fetch(request);
+  ASSERT_EQ(request.response_code, 400);
+  std::printf("POST save, a 16000-byte name taken: %zu bytes; largest block %zu\n", request.response_body.size(),
+              largest_block.load());
+  JsonDocument answer;
+  ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
+  EXPECT_EQ(answer["error"].as<std::string>(),
+            "An automation named \"" + std::string(64, 'n') + "\u2026\" already exists");
+  // The body is 16 KB and its name a block of that size; nothing twice that.
+  EXPECT_LT(largest_block.load(), 30721u);
+}
+
 }  // namespace esphome::web_automation_editor::testing
 #endif

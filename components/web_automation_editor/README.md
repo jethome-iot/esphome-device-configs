@@ -83,7 +83,9 @@ name another rule already owns — names collide by the file name they spell bef
 fit, so `Porch light` and `porch-LIGHT` are one, and so are `Свет` and `СВЕТ` — is refused with the
 reason, and so is a name with a control character in it. So is a rule that names something the
 device does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
-and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. The
+and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. A reason
+quotes a name, a thermostat id or a preset key up to its first 64 bytes, and ends it with `…` when
+it was longer. The
 engine's other refusals (a rule limit reached, a
 file the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.
