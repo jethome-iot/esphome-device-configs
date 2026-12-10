@@ -19,14 +19,43 @@ namespace {
 
 std::atomic<bool> probing{false};
 std::atomic<size_t> largest_block{0};
-void on_malloc(const volatile void * /*ptr*/, size_t size) {
+// What is alive at once of what the request took: a fixed table of its blocks, since the hooks
+// cannot allocate. The device's heap is a few regions of 30-110 KB, so the sum counts as much as
+// the largest.
+constexpr size_t SLOTS = 1 << 16;
+const volatile void *const TOMB = reinterpret_cast<const volatile void *>(1);
+const volatile void *slot_ptr[SLOTS];
+size_t slot_size[SLOTS];
+size_t live{0};
+size_t peak_live{0};
+size_t slot_of(const volatile void *ptr) { return (reinterpret_cast<uintptr_t>(ptr) >> 4) & (SLOTS - 1); }
+void on_malloc(const volatile void *ptr, size_t size) {
   if (!probing.load(std::memory_order_relaxed) || AsyncResponseStream::recording_for_test > 0)
     return;
   size_t seen = largest_block.load(std::memory_order_relaxed);
   while (size > seen && !largest_block.compare_exchange_weak(seen, size)) {
   }
+  for (size_t i = slot_of(ptr);; i = (i + 1) & (SLOTS - 1)) {
+    if (slot_ptr[i] == nullptr || slot_ptr[i] == TOMB) {
+      slot_ptr[i] = ptr;
+      slot_size[i] = size;
+      break;
+    }
+  }
+  live += size;
+  peak_live = std::max(peak_live, live);
 }
-void on_free(const volatile void * /*ptr*/) {}
+void on_free(const volatile void *ptr) {
+  if (ptr == nullptr)
+    return;
+  for (size_t i = slot_of(ptr); slot_ptr[i] != nullptr; i = (i + 1) & (SLOTS - 1)) {
+    if (slot_ptr[i] == ptr) {
+      slot_ptr[i] = TOMB;
+      live -= slot_size[i];
+      return;
+    }
+  }
+}
 
 // A rule of about 600 bytes: a name and actions that are all different, so no two rules share
 // their text.
@@ -55,6 +84,10 @@ class LargeAnswers : public Editor {
     ASSERT_TRUE(hooked);
     request.set_header("Host", HOST);
     largest_block.store(0);
+    for (size_t i = 0; i < SLOTS; i++)
+      slot_ptr[i] = nullptr;
+    live = 0;
+    peak_live = 0;
     probing.store(true);
     const bool claimed = this->base.get_server()->dispatch(request);
     probing.store(false);
@@ -192,6 +225,46 @@ TEST_F(LargeAnswers, ARefusalEchoesALongNameInPart) {
             "An automation named \"" + std::string(64, 'n') + "\u2026\" already exists");
   // The body is 16 KB and its name a block of that size; nothing twice that.
   EXPECT_LT(largest_block.load(), 30721u);
+}
+
+// A save holds the rule a few times over at most: the body until it is parsed, the parsed config,
+// its name key, its document as the file is written. Before, it held the config four times and
+// each name key as four strings, with the body, the parse and a buffer of the file alongside: a
+// rule named by 15 800 bytes kept 160 KB alive on the host and aborted the board (#402's bench).
+// The figures are the host's, where the stand-in copies the body once more; the device's structures
+// are smaller.
+class SaveFootprint : public LargeAnswers {
+ protected:
+  size_t save(const std::string &body, int expect) {
+    AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
+    this->fetch(request);
+    EXPECT_EQ(request.response_code, expect) << request.response_body;
+    return peak_live;
+  }
+};
+
+TEST_F(SaveFootprint, ALongNameIsHeldAFewTimesAtMost) {
+  const std::string body = R"({"name":")" + std::string(15800, 'n') +
+                           R"(","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  const size_t created = this->save(body, 200);
+  const size_t taken = this->save(body, 400);
+  std::printf("POST save, a 15800-byte name: peak alive %zu new (was 158 324), %zu taken (was 111 863)\n", created,
+              taken);
+  EXPECT_LT(created, 5 * body.size());
+  EXPECT_LT(taken, 4 * body.size());
+}
+
+TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
+  std::string body = R"({"name":"Many steps","triggers":[{"source":"startup"}],"actions":[)";
+  for (int i = 0; i < 270; i++)
+    body += std::string(i > 0 ? "," : "") + R"({"source":"delay","delay_ms":1000})";
+  body += "]}";
+  const size_t created = this->save(body, 200);
+  const size_t taken = this->save(body, 400);
+  std::printf("POST save, 270 actions (%zu B): peak alive %zu new (was 146 037), %zu taken (was 63 180)\n", body.size(),
+              created, taken);
+  EXPECT_LT(created, 11 * body.size());
+  EXPECT_LT(taken, 6 * body.size());
 }
 
 }  // namespace esphome::web_automation_editor::testing

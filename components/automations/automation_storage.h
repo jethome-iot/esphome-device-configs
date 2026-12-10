@@ -47,6 +47,10 @@ class AutomationStorage : public Component {
   /// built, an entity or a thermostat it names missing, is refused, and `error` says why.
   uint32_t add_automation(const AutomationConfig &config, std::string *error = nullptr);
   bool update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error = nullptr);
+  /// The same for a config the caller is done with: moved through to the storage, never copied, so
+  /// a rule of 16 KiB is held once on the way.
+  uint32_t add_automation(AutomationConfig &&config, std::string *error = nullptr);
+  bool update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error = nullptr);
   bool remove_automation(uint32_t id);
   /// False when no rule carries that id. `persisted` reports whether the change also reached
   /// flash: it can fail on its own, leaving the rule live but back as it was after a reboot.
@@ -124,8 +128,9 @@ class AutomationStorage : public Component {
   void dispatch_sensor_(sensor::Sensor *entity, float value);
 
  protected:
-  uint32_t add_automation_(const AutomationConfig &config, std::string *error);
-  bool update_automation_(uint32_t id, const AutomationConfig &new_config, std::string *error);
+  // Both take the config out of what they are given once its checks pass.
+  uint32_t add_automation_(AutomationConfig &config, std::string *error);
+  bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error);
   bool remove_automation_(uint32_t id);
   bool set_enable_automation_(uint32_t id, bool enable, bool *persisted);
   void reset_all_();

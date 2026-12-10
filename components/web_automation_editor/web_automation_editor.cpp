@@ -1,6 +1,7 @@
 #include "web_automation_editor.h"
 #include <ArduinoJson.h>
 #include <cstdint>
+#include <utility>
 #include <vector>
 #include "esphome/components/automations/entity_lookup.h"
 #include "esphome/components/automations/enums.h"
@@ -302,17 +303,23 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     this->send_error_(request, "Empty request body");
     return;
   }
-  JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, this->body_);
-  if (error) {
-    this->send_error_(request, std::string("JSON parse error: ") + error.c_str());
-    return;
-  }
   automations::AutomationConfig config;
-  if (!config.deserialize(doc.as<JsonObject>())) {
-    this->send_error_(request, "Failed to parse automation config");
-    return;
+  {
+    JsonDocument doc;
+    const DeserializationError error = deserializeJson(doc, this->body_);
+    // Parsed: the body and then the document give their room back before the rule is checked and
+    // written, which holds it once more as its file.
+    this->reset_body_();
+    if (error) {
+      this->send_error_(request, std::string("JSON parse error: ") + error.c_str());
+      return;
+    }
+    if (!config.deserialize(doc.as<JsonObject>())) {
+      this->send_error_(request, "Failed to parse automation config");
+      return;
+    }
   }
+  const uint32_t id = config.id;
   // The checks and the write go over to the loop task together: split, the answer would
   // describe a list that had already moved on. The mutators marshal themselves, and run
   // straight through from in here.
@@ -327,19 +334,19 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       reason = "An automation named " + automations::quoted(config.name) + " already exists";
       return false;
     }
-    if (config.id > 0) {
-      if (this->find_(config.id) == nullptr) {
+    if (id > 0) {
+      if (this->find_(id) == nullptr) {
         code = 404;
         reason = "Automation not found";
         return false;
       }
-      if (!this->storage_->update_automation(config.id, config, &missing)) {
+      if (!this->storage_->update_automation(id, std::move(config), &missing)) {
         reason = missing.empty() ? "Failed to update automation" : missing;
         return false;
       }
       return true;
     }
-    assigned = this->storage_->add_automation(config, &missing);
+    assigned = this->storage_->add_automation(std::move(config), &missing);
     if (assigned == 0) {
       reason = missing.empty() ? "Failed to create automation" : missing;
       return false;
@@ -356,7 +363,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     }
     return;
   }
-  if (config.id > 0) {
+  if (id > 0) {
     this->send_success_(request, "Automation updated");
     return;
   }
