@@ -14,7 +14,6 @@ already pulls in, so `.venv/bin/python scripts/modbus_probe.py` works as is.
 from __future__ import annotations
 
 import argparse
-import select
 import socket
 import sys
 import time
@@ -277,11 +276,15 @@ class ModbusTCP(Modbus):
     def _closed_by_peer(self) -> bool:
         # The device drops a client idle past its timeout, which can fall between two requests:
         # a request sent then would only read the end of the stream.
+        self.sock.setblocking(False)
         try:
-            readable, _, _ = select.select([self.sock], [], [], 0)
-            return bool(readable) and self.sock.recv(1, socket.MSG_PEEK) == b""
+            return self.sock.recv(1, socket.MSG_PEEK) == b""
+        except BlockingIOError:
+            return False
         except OSError:
             return True
+        finally:
+            self.sock.settimeout(self.timeout)
 
     def request(self, function: int, payload: bytes) -> bytes:
         if self.out_of_step or self._closed_by_peer():
