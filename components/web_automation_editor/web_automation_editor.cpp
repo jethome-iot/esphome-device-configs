@@ -1,6 +1,7 @@
 #include "web_automation_editor.h"
 #include <ArduinoJson.h>
 #include <cstdint>
+#include <functional>
 #include <utility>
 #include <vector>
 #include "esphome/components/automations/entity_lookup.h"
@@ -19,9 +20,10 @@ static const char *const TAG = "web_automation_editor";
 // The same ceiling the engine puts on a rule file.
 static const size_t MAX_BODY_BYTES = 16384;
 static const char *const LOW_MEMORY = R"({"success":false,"error":"Device is low on memory; try again"})";
-// How much of the export one loop job serializes before the server sends it: a few rules at a
-// time, so a job is short and the document holding them small, whatever the number of rules.
-static const size_t EXPORT_BATCH_BYTES = 4096;
+// How much of a list or an export one loop job serializes before the server sends it: a few rules
+// at a time, so a job is short and the document holding them small, whatever the rules and their
+// names add up to.
+static const size_t BATCH_BYTES = 4096;
 
 // clang-format off
 static const Route ROUTES[] = {
@@ -219,41 +221,29 @@ bool WebAutomationEditor::check_method_(AsyncWebServerRequest *request, const Ro
 }
 
 void WebAutomationEditor::handle_list_(AsyncWebServerRequest *request) {
-  JsonDocument doc;
-  const bool read = this->storage_->run_on_loop([&]() {
-    JsonArray rows = doc["automations"].to<JsonArray>();
-    const uint64_t now = this->storage_->uptime_ms();
-    for (const auto &config : this->storage_->configs().get_all_configs()) {
-      // The job holds the loop task, so the loop is not feeding the watchdog while this runs --
-      // the same reason the engine's own walks of the rule set feed it.
-      App.feed_wdt();
-      JsonObject row = rows.add<JsonObject>();
-      row["id"] = config.id;
-      row["name"] = config.name;
-      row["enabled"] = config.enabled;
-      row["trigger_count"] = config.triggers.size();
-      row["action_count"] = config.actions.size();
-      row["else_action_count"] = config.else_actions.size();
-      row["mode"] = automations::EnumUtils::automation_mode_to_string(config.mode);
-      row["built"] = config.build_error.empty();
-      row["build_error"] = config.build_error;
-      row["running"] = this->storage_->is_running(config.id);
-      if (config.last_run_ms.has_value()) {
-        // A stamp ahead of the clock reads as just now. Seconds in 32 bits last 136 years, and
-        // ArduinoJson may not carry 64-bit integers.
-        const uint64_t since = now > *config.last_run_ms ? now - *config.last_run_ms : 0;
-        row["last_run_s"] = static_cast<uint32_t>(since / 1000);
-      } else {
-        row["last_run_s"] = nullptr;
-      }
-    }
-    return true;
-  });
-  if (!read) {
-    this->send_busy_(request);
-    return;
-  }
-  this->send_doc_(request, doc);
+  this->send_rules_(request, R"({"automations":[)",
+                    [this](const automations::AutomationConfig &config, JsonArray rows) {
+                      JsonObject row = rows.add<JsonObject>();
+                      row["id"] = config.id;
+                      row["name"] = config.name;
+                      row["enabled"] = config.enabled;
+                      row["trigger_count"] = config.triggers.size();
+                      row["action_count"] = config.actions.size();
+                      row["else_action_count"] = config.else_actions.size();
+                      row["mode"] = automations::EnumUtils::automation_mode_to_string(config.mode);
+                      row["built"] = config.build_error.empty();
+                      row["build_error"] = config.build_error;
+                      row["running"] = this->storage_->is_running(config.id);
+                      if (config.last_run_ms.has_value()) {
+                        // A stamp ahead of the clock reads as just now. Seconds in 32 bits last 136 years, and
+                        // ArduinoJson may not carry 64-bit integers.
+                        const uint64_t now = this->storage_->uptime_ms();
+                        const uint64_t since = now > *config.last_run_ms ? now - *config.last_run_ms : 0;
+                        row["last_run_s"] = static_cast<uint32_t>(since / 1000);
+                      } else {
+                        row["last_run_s"] = nullptr;
+                      }
+                    });
 }
 
 // On the loop task, where the rule list lives: find_ and the handlers' reads of it run inside
@@ -441,12 +431,25 @@ void WebAutomationEditor::handle_run_(AsyncWebServerRequest *request) {
   this->send_success_(request, "Automation started");
 }
 
-// Every rule in its stored form, a few at a time: each loop job serializes rules into a small
-// document until it holds EXPORT_BATCH_BYTES of text, and the server sends that before asking for
-// more. The rule ids are taken first, so a rule deleted meanwhile is left out rather than the
-// walk losing its place. Once the first chunk is out the status is sent: a job the loop does not
-// take, or a batch the heap cannot hold, ends the answer short, which no client reads as JSON.
+// Every rule in its stored form, as the list's rows are sent.
 void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
+  this->send_rules_(request, R"({"version":1,"automations":[)",
+                    [](const automations::AutomationConfig &config, JsonArray rules) {
+                      JsonObject rule = rules.add<JsonObject>();
+                      config.serialize(rule);
+                    });
+}
+
+// `head`, then what `add` makes of each rule, then the closing brackets, a few rules at a time: each
+// loop job serializes rules into a small document until it holds BATCH_BYTES of text, and the
+// server sends that before asking for more. Neither the answer nor all the rules in one document
+// need room at once. The rule ids are taken first, so a rule deleted meanwhile is left out rather
+// than the walk losing its place. Once the first chunk is out the status is sent: a job the loop
+// does not take, or a batch the heap cannot hold, ends the answer short, which no client reads as
+// JSON.
+void WebAutomationEditor::send_rules_(
+    AsyncWebServerRequest *request, const char *head,
+    const std::function<void(const automations::AutomationConfig &, JsonArray)> &add) {
   std::vector<uint32_t> ids;
   const bool listed = this->storage_->run_on_loop([&]() {
     const auto &configs = this->storage_->configs().get_all_configs();
@@ -460,7 +463,7 @@ void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
     return;
   }
   chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
-  writer.write(R"({"version":1,"automations":[)");
+  writer.write(head);
   bool first = true;
   JsonDocument doc;
   for (size_t next = 0; next < ids.size();) {
@@ -471,23 +474,22 @@ void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
         const automations::AutomationConfig *config = this->find_(ids[next++]);
         if (config == nullptr)
           continue;
-        JsonObject obj = batch.add<JsonObject>();
-        config->serialize(obj);
-        if (measureJson(doc) >= EXPORT_BATCH_BYTES)
+        add(*config, batch);
+        if (measureJson(doc) >= BATCH_BYTES)
           break;
       }
       return true;
     });
     if (!read || doc.overflowed()) {
-      ESP_LOGW(TAG, "Export cut short: %s", read ? "a batch did not fit the heap" : "the loop task was busy");
+      ESP_LOGW(TAG, "Answer cut short: %s", read ? "a batch did not fit the heap" : "the loop task was busy");
       writer.finish();
       return;
     }
-    for (JsonVariant rule : batch) {
+    for (JsonVariant item : batch) {
       if (!first)
         writer.write(",");
       first = false;
-      serializeJson(rule, writer);
+      serializeJson(item, writer);
     }
   }
   writer.write("]}");

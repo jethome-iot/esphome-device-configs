@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include "esphome/components/automations/automation_storage.h"
 #include "esphome/components/web_origin_guard/web_origin_guard.h"
@@ -61,6 +62,9 @@ class WebAutomationEditor : public AsyncWebHandler, public Component {
   void handle_delete_(AsyncWebServerRequest *request);
   void handle_run_(AsyncWebServerRequest *request);
   void handle_export_(AsyncWebServerRequest *request);
+  // list and export: the rules a few at a time, sent as they are read.
+  void send_rules_(AsyncWebServerRequest *request, const char *head,
+                   const std::function<void(const automations::AutomationConfig &, JsonArray)> &add);
   void handle_entities_(AsyncWebServerRequest *request);
   void handle_schema_(AsyncWebServerRequest *request);
   void send_error_(AsyncWebServerRequest *request, const std::string &message, int code = 400);
