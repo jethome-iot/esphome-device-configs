@@ -4,6 +4,7 @@
 #include <vector>
 #include "esphome/components/automations/entity_lookup.h"
 #include "esphome/components/automations/enums.h"
+#include "esphome/components/automations/quoted.h"
 #include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -323,7 +324,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
   const bool wrote = this->storage_->run_on_loop([&]() {
     // The engine refuses a taken name too; this is here to answer with the reason.
     if (this->storage_->is_name_taken(config.name, config.id)) {
-      reason = "An automation named \"" + config.name + "\" already exists";
+      reason = "An automation named " + automations::quoted(config.name) + " already exists";
       return false;
     }
     if (config.id > 0) {

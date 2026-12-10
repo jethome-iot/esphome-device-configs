@@ -847,7 +847,10 @@ std::string AutomationStorage::name_key_(const std::string &name) const {
     }
   }
 
+  // Room for all of it up front: grown a character at a time, a long name would take a block
+  // twice its size on the loop task.
   std::string cleaned;
+  cleaned.reserve(result.size());
   bool prev_underscore = false;
   for (char c : result) {
     if (c == '_') {
