@@ -574,7 +574,11 @@ bool AutomationStorage::run_on_loop_(std::function<bool()> &&job) {
 }
 
 uint32_t AutomationStorage::add_automation(const AutomationConfig &config, std::string *error) {
-  auto copy = std::make_shared<AutomationConfig>(config);
+  return this->add_automation(AutomationConfig(config), error);
+}
+
+uint32_t AutomationStorage::add_automation(AutomationConfig &&config, std::string *error) {
+  auto copy = std::make_shared<AutomationConfig>(std::move(config));
   auto assigned = std::make_shared<uint32_t>(0);
   // Shared, like the copy: a job the caller gave up on never runs, but outlives this call.
   auto why = std::make_shared<std::string>();
@@ -588,7 +592,11 @@ uint32_t AutomationStorage::add_automation(const AutomationConfig &config, std::
 }
 
 bool AutomationStorage::update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error) {
-  auto copy = std::make_shared<AutomationConfig>(new_config);
+  return this->update_automation(id, AutomationConfig(new_config), error);
+}
+
+bool AutomationStorage::update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error) {
+  auto copy = std::make_shared<AutomationConfig>(std::move(new_config));
   auto why = std::make_shared<std::string>();
   const bool ok =
       this->run_on_loop_([this, id, copy, why]() { return this->update_automation_(id, *copy, why.get()); });
@@ -627,7 +635,7 @@ RunResult AutomationStorage::run_automation(uint32_t id) {
   return *result;
 }
 
-uint32_t AutomationStorage::add_automation_(const AutomationConfig &config, std::string *error) {
+uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::string *error) {
   if (this->config_storage_.size() >= MAX_AUTOMATIONS) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
              static_cast<unsigned>(MAX_AUTOMATIONS));
@@ -649,14 +657,15 @@ uint32_t AutomationStorage::add_automation_(const AutomationConfig &config, std:
     return 0;
   }
 
-  AutomationConfig cfg = config;
+  // The job's own config: taken over, not copied.
+  AutomationConfig cfg = std::move(config);
   cfg.id = this->allocate_id_();
   cfg.file = this->filename_for_(cfg.name, cfg.id);
   cfg.build_error.clear();
   cfg.last_run_ms.reset();
   // A file nothing loaded is one the loader refused, and it is kept for its author.
   if (file_exists(this->get_folder_path_() + "/" + cfg.file)) {
-    ESP_LOGE(TAG, "Refusing to add '%s': a file the loader refused has that name", config.name.c_str());
+    ESP_LOGE(TAG, "Refusing to add '%s': a file the loader refused has that name", cfg.name.c_str());
     return 0;
   }
 
@@ -667,17 +676,18 @@ uint32_t AutomationStorage::add_automation_(const AutomationConfig &config, std:
   }
   this->subscribe_(*automation);
 
-  this->config_storage_.add_config(cfg);
+  this->config_storage_.add_config(std::move(cfg));
   this->automations_.push_back(std::move(automation));
+  const AutomationConfig &added = this->config_storage_.get_all_configs().back();
 
-  if (!this->save_automation_to_file_(cfg))
-    ESP_LOGW(TAG, "Automation '%s' (id=%u) created but not saved", cfg.name.c_str(), static_cast<unsigned>(cfg.id));
-  ESP_LOGD(TAG, "Added automation '%s' id=%u", cfg.name.c_str(), static_cast<unsigned>(cfg.id));
+  if (!this->save_automation_to_file_(added))
+    ESP_LOGW(TAG, "Automation '%s' (id=%u) created but not saved", added.name.c_str(), static_cast<unsigned>(added.id));
+  ESP_LOGD(TAG, "Added automation '%s' id=%u", added.name.c_str(), static_cast<unsigned>(added.id));
   this->start_watching_(*this->automations_.back());
-  return cfg.id;
+  return added.id;
 }
 
-bool AutomationStorage::update_automation_(uint32_t id, const AutomationConfig &new_config, std::string *error) {
+bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error) {
   int found = this->find_automation_index_by_id_(id);
   if (found < 0) {
     ESP_LOGW(TAG, "Automation id=%u not found", static_cast<unsigned>(id));
@@ -697,7 +707,8 @@ bool AutomationStorage::update_automation_(uint32_t id, const AutomationConfig &
     return false;
   }
 
-  AutomationConfig cfg = new_config;
+  // The job's own config: taken over, not copied.
+  AutomationConfig cfg = std::move(new_config);
   cfg.id = id;
   const AutomationConfig &current = this->config_storage_.get_all_configs()[index];
   const std::string old_file = current.file;
@@ -728,15 +739,16 @@ bool AutomationStorage::update_automation_(uint32_t id, const AutomationConfig &
   this->subscribe_(*automation);
 
   this->automations_[index] = std::move(automation);
-  this->config_storage_.update_config(static_cast<uint8_t>(index), &cfg);
+  this->config_storage_.update_config(static_cast<uint8_t>(index), std::move(cfg));
+  const AutomationConfig &updated = this->config_storage_.get_all_configs()[index];
 
   // Write the new file before dropping the old one.
-  if (!this->save_automation_to_file_(cfg)) {
-    ESP_LOGW(TAG, "Automation '%s' id=%u updated but not saved", cfg.name.c_str(), static_cast<unsigned>(id));
+  if (!this->save_automation_to_file_(updated)) {
+    ESP_LOGW(TAG, "Automation '%s' id=%u updated but not saved", updated.name.c_str(), static_cast<unsigned>(id));
   } else if (renaming) {
     this->delete_file_(old_file);
   }
-  ESP_LOGD(TAG, "Updated automation '%s' id=%u", cfg.name.c_str(), static_cast<unsigned>(id));
+  ESP_LOGD(TAG, "Updated automation '%s' id=%u", updated.name.c_str(), static_cast<unsigned>(id));
   this->start_watching_(*this->automations_[index]);
   return true;
 }
@@ -832,43 +844,39 @@ void AutomationStorage::reset_all_() {
 
 // --- Files ---
 
+// Built in the folded copy itself, character by character: a long name is held twice here, the
+// name and its key, never the four strings a fold, a filter, a collapse and a trim would each take.
 std::string AutomationStorage::name_key_(const std::string &name) const {
-  std::string result;
-  result.reserve(name.length());
-  for (char c : case_fold::fold_case(name)) {
-    auto byte = static_cast<unsigned char>(c);
+  std::string key = case_fold::fold_case(name);
+  size_t length = 0;
+  bool after_underscore = false;
+  for (const char c : key) {
+    const auto byte = static_cast<unsigned char>(c);
+    char kept;
     // Non-ASCII passes through: dropped, every Cyrillic name would map to the same file.
     if (byte >= 0x80) {
-      result += c;
+      kept = c;
     } else if (std::isalnum(byte) != 0) {
-      result += static_cast<char>(std::tolower(byte));
+      kept = static_cast<char>(std::tolower(byte));
     } else if (c == ' ' || c == '-' || c == '_') {
-      result += '_';
-    }
-  }
-
-  // Room for all of it up front: grown a character at a time, a long name would take a block
-  // twice its size on the loop task.
-  std::string cleaned;
-  cleaned.reserve(result.size());
-  bool prev_underscore = false;
-  for (char c : result) {
-    if (c == '_') {
-      if (!prev_underscore) {
-        cleaned += c;
-        prev_underscore = true;
-      }
+      kept = '_';
     } else {
-      cleaned += c;
-      prev_underscore = false;
+      continue;
     }
+    // A run of separators is one.
+    if (kept == '_' && after_underscore)
+      continue;
+    after_underscore = kept == '_';
+    key[length++] = kept;
   }
+  key.resize(length);
 
-  size_t start = cleaned.find_first_not_of('_');
-  size_t end = cleaned.find_last_not_of('_');
+  const size_t start = key.find_first_not_of('_');
   if (start == std::string::npos)
     return "automation";
-  return cleaned.substr(start, end - start + 1);
+  key.erase(key.find_last_not_of('_') + 1);
+  key.erase(0, start);
+  return key;
 }
 
 std::string AutomationStorage::get_folder_path_() const {
@@ -990,8 +998,8 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath) 
     return false;
   }
   config.file = filepath.substr(filepath.rfind('/') + 1);
-  this->config_storage_.add_config(config);
   ESP_LOGD(TAG, "Loaded automation '%s' from %s", config.name.c_str(), filepath.c_str());
+  this->config_storage_.add_config(std::move(config));
   return true;
 }
 
@@ -1061,6 +1069,15 @@ bool AutomationStorage::fits_a_file_(const AutomationConfig &config) const {
   return measureJson(doc) <= MAX_FILE_BYTES;
 }
 
+namespace {
+// ArduinoJson's writer onto a stdio stream; a short write shows in the count returned.
+struct FileWriter {
+  FILE *file;
+  size_t write(uint8_t c) { return fputc(c, this->file) == EOF ? 0 : 1; }
+  size_t write(const uint8_t *data, size_t length) { return fwrite(data, 1, length, this->file); }
+};
+}  // namespace
+
 bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config) {
   const std::string filepath = this->get_folder_path_() + "/" + config.file;
 
@@ -1079,9 +1096,6 @@ bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config)
              static_cast<unsigned>(json_size));
     return false;
   }
-  std::unique_ptr<char[]> json_buffer(new char[json_size + 1]);
-  serializeJson(doc, json_buffer.get(), json_size + 1);
-
   // Written beside the target and renamed over it: a write that fails or loses power leaves
   // the old file whole. The close is where a full filesystem shows up.
   const std::string tmp = filepath + ".tmp";
@@ -1090,7 +1104,10 @@ bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config)
     ESP_LOGE(TAG, "Failed to open '%s' for writing", tmp.c_str());
     return false;
   }
-  const size_t written = fwrite(json_buffer.get(), 1, json_size, file);
+  // Straight into the file through its stdio buffer: a buffer of the rule's own size would be one
+  // more block of up to 16 KiB while the rule and its document are held.
+  FileWriter writer{file};
+  const size_t written = serializeJson(doc, writer);
   const bool closed = fclose(file) == 0;
   if (written != json_size || !closed || rename(tmp.c_str(), filepath.c_str()) != 0) {
     ESP_LOGE(TAG, "Failed to write '%s'", filepath.c_str());

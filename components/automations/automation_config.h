@@ -148,9 +148,10 @@ class AutomationConfigStorage {
   std::vector<AutomationConfig> configs_;
 
  public:
-  void add_config(const AutomationConfig &config);
+  // By value: a caller done with its config moves it in, and a rule is not held twice.
+  void add_config(AutomationConfig config);
   AutomationConfig *get_config(uint8_t index);
-  void update_config(uint8_t index, AutomationConfig *);
+  void update_config(uint8_t index, AutomationConfig config);
   bool remove_config(uint8_t index);
   const std::vector<AutomationConfig> &get_all_configs() const { return configs_; }
   void sort_by_id();
