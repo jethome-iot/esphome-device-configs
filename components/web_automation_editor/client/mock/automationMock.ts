@@ -39,9 +39,11 @@ function normalizeStoredCondition(c: AutomationCondition): AutomationCondition {
 }
 
 function normalizeStored(cfg: AutomationConfig): AutomationConfig {
-  const triggers = cfg.triggers.map((t) =>
-    t.source === 'cron' && typeof t.cron === 'string' ? { ...t, cron: normalizeCron(t.cron) } : t
-  )
+  const triggers = cfg.triggers.map((t) => {
+    if (t.source === 'cron' && typeof t.cron === 'string') return { ...t, cron: normalizeCron(t.cron) }
+    // The device writes a condition trigger as its source alone, whatever else came with it.
+    return t.source === 'condition' ? { source: 'condition' } : t
+  })
   // A null condition is stored as none: the device writes no `condition` then.
   const { condition, ...rest } = cfg
   return { ...rest, triggers, ...(condition ? { condition: normalizeStoredCondition(condition) } : {}) }
