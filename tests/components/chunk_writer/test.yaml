@@ -1,0 +1,33 @@
+# Google Test binary for components/chunk_writer, built through esphome compile by tests/run.py.
+# The harness main.cpp replaces the generated one, so nothing declared here is ever set up: the
+# blocks exist to get the header compiled. The cases write through it into a request of the
+# web_server_base stand-in and read what the stand-in's stream was handed, piece by piece.
+esphome:
+  name: chunk-writer-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+
+host:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../../components
+    components: [chunk_writer]
+  - source: ../../harness/components
+    components: [chunk_writer_host, web_server_base]
+
+web_server_base: {}
+
+chunk_writer_host:
