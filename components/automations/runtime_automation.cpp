@@ -560,7 +560,8 @@ bool RuntimeAutomation::start_(bool has_state, bool state, bool forced) {
       case AutomationMode::SINGLE:
         // The edge is ignored, its state is not: a follow still to play lands where the trigger
         // is now. A climate step waits for the loop pass, so a second edge in one pass is common.
-        if (has_state) {
+        // A refused run now is no edge: it leaves the run under way as it was.
+        if (has_state && !forced) {
           for (const auto &run : this->runs_) {
             run->has_state = true;
             run->state = state;

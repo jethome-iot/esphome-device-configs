@@ -804,6 +804,23 @@ TEST_F(Runtime, RunNowInSingleModeIsRefusedWhileARunIsUnderWay) {
   EXPECT_EQ(engine.delays.size(), 1u);
 }
 
+// A refused run now leaves the run under way as it was: a disabled rule hears no change of its
+// condition, so the result a second run now reads must not reach the follow still to play.
+TEST_F(Runtime, ARefusedRunNowLeavesTheRunUnderWayAlone) {
+  auto rule = build_rule(engine, R"({"name":"Held","mode":"single","triggers":[{"source":"condition"}],
+      "condition":{"type":"input","object_id":"in_1"},
+      "actions":[{"source":"delay","delay_ms":500},{"source":"switch","type":"follow","object_id":"relay_2"}]})");
+  ASSERT_NE(rule, nullptr);
+  rule->set_enabled(false);
+  e.in1.publish_state(true);
+  EXPECT_TRUE(rule->run_now());
+  e.in1.publish_state(false);
+  EXPECT_FALSE(rule->run_now());
+  ASSERT_EQ(engine.delays.size(), 1u);
+  ASSERT_TRUE(engine.fire_next());
+  EXPECT_TRUE(e.relay2.state);
+}
+
 TEST_F(Runtime, RunNowInRestartModeStartsOver) {
   auto rule = build_rule(engine, delayed("restart").c_str());
   ASSERT_NE(rule, nullptr);
