@@ -110,7 +110,7 @@ class LargeAnswers : public Editor {
   static void expect_chunked(const AsyncWebServerRequest &request) {
     ASSERT_EQ(request.response_code, 200);
     EXPECT_LE(request.response_largest_print, 512u);
-    EXPECT_GT(request.response_prints, request.response_body.size() / 512u);
+    EXPECT_GE(request.response_prints, (request.response_body.size() + 511) / 512u);
     JsonDocument answer;
     ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
     EXPECT_EQ(answer["controllers"].size(), 3u);

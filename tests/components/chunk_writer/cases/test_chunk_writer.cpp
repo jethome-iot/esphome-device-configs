@@ -35,7 +35,8 @@ TEST(ChunkWriter, TakesWhatSerializeJsonWrites) {
   writer.finish();
   EXPECT_EQ(request.response_body, whole);
   EXPECT_LE(request.response_largest_print, sizeof(buffer));
-  EXPECT_GT(request.response_prints, whole.size() / sizeof(buffer));
+  // A whole number of buffers comes in that many pieces, a part of one in one more.
+  EXPECT_GE(request.response_prints, (whole.size() + sizeof(buffer) - 1) / sizeof(buffer));
 }
 
 // Text around a serialized document goes out the same way, in the order written.

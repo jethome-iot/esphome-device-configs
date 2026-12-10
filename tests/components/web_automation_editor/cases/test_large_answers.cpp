@@ -108,7 +108,7 @@ class LargeAnswers : public Editor {
   static void expect_chunked(const AsyncWebServerRequest &request, size_t past) {
     EXPECT_GT(request.response_body.size(), past);
     EXPECT_LE(request.response_largest_print, 512u);
-    EXPECT_GT(request.response_prints, request.response_body.size() / 512u);
+    EXPECT_GE(request.response_prints, (request.response_body.size() + 511) / 512u);
     EXPECT_LT(largest_block.load(), 15360u);
   }
 };
