@@ -14,6 +14,7 @@ already pulls in, so `.venv/bin/python scripts/modbus_probe.py` works as is.
 from __future__ import annotations
 
 import argparse
+import select
 import socket
 import sys
 import time
@@ -273,9 +274,19 @@ class ModbusTCP(Modbus):
             raise ModbusError(f"connection lost reading {what}: {err}") from None
         return data
 
+    def _closed_by_peer(self) -> bool:
+        # The device drops a client idle past its timeout, which can fall between two requests:
+        # a request sent then would only read the end of the stream.
+        try:
+            readable, _, _ = select.select([self.sock], [], [], 0)
+            return bool(readable) and self.sock.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
     def request(self, function: int, payload: bytes) -> bytes:
-        if self.out_of_step:
-            # Frame boundaries are lost; only a new connection finds them again.
+        if self.out_of_step or self._closed_by_peer():
+            # Frame boundaries are lost, or the device has closed the connection; only a new
+            # connection serves again.
             self.sock.close()
             try:
                 self.sock = socket.create_connection(
@@ -454,12 +465,17 @@ def tcp_target(text: str) -> tuple[str, int]:
         host, _, rest = text[1:].partition("]")
         if rest and not rest.startswith(":"):
             raise ValueError(f"expected [address]:port, got {text!r}")
-        return host, int(rest[1:]) if rest else 502
-    if text.count(":") == 1:
-        host, _, port = text.partition(":")
-        return host, int(port)
-    # No colon, or more than one: an address without a port, IPv6 if colons.
-    return text, 502
+        port = int(rest[1:]) if rest else 502
+    elif text.count(":") == 1:
+        host, _, port_text = text.partition(":")
+        port = int(port_text)
+    else:
+        # No colon, or more than one: an address without a port, IPv6 if colons.
+        host, port = text, 502
+    # The resolver may take a port past 65535 modulo 65536 and connect somewhere else.
+    if not 1 <= port <= 65535:
+        raise ValueError(f"port {port} is outside 1-65535")
+    return host, port
 
 
 def auto_int(value: str) -> int:

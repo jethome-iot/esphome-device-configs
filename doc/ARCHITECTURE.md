@@ -322,7 +322,10 @@ so are its listener and the one that turns away a client past the limit.
   exception the hub changes has to change in `mbap.cpp` too. Its fallback-AP filter finds the
   access point's subnet through ESP-IDF's default netif key `WIFI_AP_DEF`, and reads an IPv6
   link-local peer off lwIP's `in6_addr` (`un.u8_addr`). On an ESP-IDF bump, check both: without
-  the key every client is refused while the access point is up.
+  the key every client is refused while the access point is up. Its socket tests run the host's
+  main-loop wait themselves through `esphome::internal::wakeable_delay()` and clear
+  `esphome::internal::g_read_fds` to make the next pass see what a device does; both are internals
+  of `esphome/core/wake.h`, so on an ESPHome bump the tests may need them renamed or replaced.
 - `components/firmware_rollback`, behind the dashboard's `/api/device/system/rollback` and the
   display's Rollback row, reads otadata the way the bootloader does: the other slot is a target
   only when its entry is one `bootloader_common_ota_select_valid` would boot, so an entry marked
