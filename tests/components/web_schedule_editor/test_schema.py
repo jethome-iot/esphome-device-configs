@@ -125,7 +125,9 @@ class Wiring(unittest.TestCase):
 
     def test_it_needs_the_server_and_the_engine(self):
         self.assertEqual(editor.DEPENDENCIES, ["web_server_base", "schedules"])
-        self.assertEqual(editor.AUTO_LOAD, ["web_origin_guard", "loop_job"])
+        self.assertEqual(
+            editor.AUTO_LOAD, ["web_origin_guard", "loop_job", "chunk_writer"]
+        )
 
     def test_an_unknown_option_is_refused(self):
         with self.assertRaisesRegex(cv.Invalid, "extra keys not allowed"):
