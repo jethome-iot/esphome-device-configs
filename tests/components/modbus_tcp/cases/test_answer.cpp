@@ -134,8 +134,8 @@ TEST_F(Server, AnswersAnotherUnitAsAGatewayWithNoTarget) {
 
 namespace esphome::modbus_tcp::testing {
 
-// A refused write answers its exception, and the read after it is not made.
-TEST_F(Server, SkipsTheReadOfARefusedReadWrite) {
+// A refused write answers its exception; RefusedWrite.SkipsTheRead shows the read is not made.
+TEST_F(Server, AnswersTheExceptionOfARefusedReadWrite) {
   EXPECT_EQ(this->request({0x17, 0x00, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x2A}),
             (Bytes{0x97, 0x02}));
 }
@@ -199,6 +199,35 @@ TEST(ShortRead, AnswersDeviceFailure) {
   ASSERT_EQ(answer_pdu(device, read_write, out), 2u);
   EXPECT_EQ(out[0], 0x97);
   EXPECT_EQ(out[1], 0x04);
+}
+
+// A device that refuses every write and counts the calls it gets.
+class RefusingDevice : public modbus::ModbusServerDevice {
+ public:
+  modbus::ResponseStatus on_read_registers(uint16_t, uint16_t count, modbus::RegisterValues &registers) override {
+    this->reads++;
+    for (uint16_t i = 0; i < count; i++)
+      registers.push_back(0);
+    return {};
+  }
+  modbus::ResponseStatus on_write_registers(uint16_t, const modbus::RegisterValues &) override {
+    this->writes++;
+    return modbus::ExceptionCode::ILLEGAL_DATA_ADDRESS;
+  }
+  unsigned reads{0};
+  unsigned writes{0};
+};
+
+// FC 0x17 writes first (Modbus 6.17); once the write is refused, the read is not made.
+TEST(RefusedWrite, SkipsTheRead) {
+  RefusingDevice device;
+  std::array<uint8_t, modbus::MAX_PDU_SIZE> out{};
+  const Bytes read_write = {0x17, 0x00, 0x20, 0x00, 0x01, 0x00, 0x20, 0x00, 0x01, 0x02, 0x00, 0x2A};
+  ASSERT_EQ(answer_pdu(device, read_write, out), 2u);
+  EXPECT_EQ(out[0], 0x97);
+  EXPECT_EQ(out[1], 0x02);
+  EXPECT_EQ(device.writes, 1u);
+  EXPECT_EQ(device.reads, 0u);
 }
 
 }  // namespace esphome::modbus_tcp::testing

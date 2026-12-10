@@ -5,7 +5,9 @@
 #include "esphome/core/wake.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -17,6 +19,7 @@ namespace esphome::modbus_tcp::testing {
 class TestableServer : public ModbusTcpServer {
  public:
   void set_retry_interval(uint32_t ms) { this->retry_interval_ms_ = ms; }
+  bool listening() const { return this->listener_ != nullptr; }
 };
 
 /// A port nothing listens on now, as the kernel hands one out: a port picked by hand can be the
@@ -50,6 +53,20 @@ class Sockets : public Server {
     this->tcp.on_shutdown();
   }
 
+  /// Switches the component on and waits for it to listen. Another program can take the port
+  /// free_port() handed out before the component binds it; a fresh one is tried then.
+  bool listen() {
+    this->tcp.set_enabled(true);
+    for (int i = 0; i < 5; i++) {
+      this->pump();
+      if (this->tcp.listening())
+        return true;
+      this->port = free_port();
+      this->tcp.set_port(this->port);
+    }
+    return false;
+  }
+
   void pump(int passes = 1) {
     for (int i = 0; i < passes; i++) {
       esphome::internal::wakeable_delay(2);
@@ -57,19 +74,36 @@ class Sockets : public Server {
     }
   }
 
-  /// A connected client, or -1 with errno set when nothing listens.
+  /// A connected client, or -1 with errno set when nothing listens. The connect is bounded: one
+  /// past a full accept queue fails with ETIMEDOUT instead of waiting on a server only this thread
+  /// can pump.
   int connect_to(uint16_t port) {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int flags = ::fcntl(fd, F_GETFL);
+    ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int err = 0;
     if (::connect(fd, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) != 0) {
-      const int err = errno;
+      err = errno;
+      if (err == EINPROGRESS) {
+        struct pollfd poll_fd{fd, POLLOUT, 0};
+        socklen_t length = sizeof(err);
+        if (::poll(&poll_fd, 1, 2000) != 1) {
+          err = ETIMEDOUT;
+        } else if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &length) != 0) {
+          err = errno;
+        }
+      }
+    }
+    if (err != 0) {
       ::close(fd);
       errno = err;
       return -1;
     }
+    ::fcntl(fd, F_SETFL, flags);
     this->fds_.push_back(fd);
     return fd;
   }
@@ -94,14 +128,19 @@ class Sockets : public Server {
     return out;
   }
 
-  /// Whether the server closes the connection within @p passes.
+  /// Whether the server closes the connection within @p passes: an end of stream or a reset. Any
+  /// other error, a bad descriptor among them, is not a close.
   bool closed(int fd, int passes = 500) {
     uint8_t buffer[64];
     for (int i = 0; i < passes; i++) {
       this->pump();
       const ssize_t got = ::recv(fd, buffer, sizeof(buffer), MSG_DONTWAIT);
-      if (got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK))
+      if (got == 0 || (got < 0 && errno == ECONNRESET))
         return true;
+      if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        ADD_FAILURE() << "recv failed: errno " << errno;
+        return false;
+      }
     }
     return false;
   }
@@ -125,24 +164,23 @@ TEST_F(Sockets, ListensOnlyOnceSwitchedOn) {
   this->pump(3);
   EXPECT_EQ(this->connect(), -1);
   EXPECT_EQ(errno, ECONNREFUSED);
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   EXPECT_NE(this->connect(), -1);
 }
 
 TEST_F(Sockets, AnswersARequest) {
   this->relays = {true, false, false, false, false, true};
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   send_all(fd, read_relays(7));
   EXPECT_EQ(this->receive(fd, 10), relays_answer(7, 0b100001));
 }
 
 TEST_F(Sockets, JoinsARequestSplitAcrossWrites) {
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   const Bytes request = read_relays(1);
   send_all(fd, Bytes(request.begin(), request.begin() + 5));
   this->pump(5);
@@ -153,9 +191,9 @@ TEST_F(Sockets, JoinsARequestSplitAcrossWrites) {
 // More than the component answers in one pass, and more than its 260-byte buffer takes in one
 // read, so requests are cut across reads: the rest wait in the socket and come in order.
 TEST_F(Sockets, AnswersPipelinedRequestsInOrder) {
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   Bytes burst;
   Bytes expected;
   for (uint16_t t = 1; t <= 40; t++) {
@@ -170,12 +208,14 @@ TEST_F(Sockets, AnswersPipelinedRequestsInOrder) {
 
 TEST_F(Sockets, RefusesAClientPastTheLimit) {
   this->tcp.set_max_clients(2);
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int first = this->connect();
+  ASSERT_NE(first, -1);
   const int second = this->connect();
+  ASSERT_NE(second, -1);
   this->pump(3);
   const int third = this->connect();
+  ASSERT_NE(third, -1);
   EXPECT_TRUE(this->closed(third));
   EXPECT_EQ(this->tcp.client_count(), 2u);
   send_all(second, read_relays(2));
@@ -187,11 +227,12 @@ TEST_F(Sockets, RefusesAClientPastTheLimit) {
 // A burst of connections is taken a few per pass, so it cannot hold the loop, and none is lost.
 TEST_F(Sockets, TakesABurstOfConnectionsAFewPerPass) {
   this->tcp.set_max_clients(8);
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   int fds[8];
-  for (int &fd : fds)
+  for (int &fd : fds) {
     fd = this->connect();
+    ASSERT_NE(fd, -1);
+  }
   this->pump();
   EXPECT_EQ(this->tcp.client_count(), 4u);
   // On the device ready() says nothing new until the listener has been drained; the host's select()
@@ -209,34 +250,37 @@ TEST_F(Sockets, TakesABurstOfConnectionsAFewPerPass) {
 // The one slot is taken by a client that leaves and comes back before the next pass.
 TEST_F(Sockets, GivesADepartedClientsSlotBack) {
   this->tcp.set_max_clients(1);
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int before = this->connect();
+  ASSERT_NE(before, -1);
   send_all(before, read_relays(1));
   ASSERT_EQ(this->receive(before, 10), relays_answer(1, 0));
   ::shutdown(before, SHUT_RDWR);
   const int after = this->connect();
+  ASSERT_NE(after, -1);
   send_all(after, read_relays(2));
   EXPECT_EQ(this->receive(after, 10), relays_answer(2, 0));
 }
 
 TEST_F(Sockets, DropsAnIdleClient) {
   this->tcp.set_idle_timeout(100);
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
-  this->pump();
+  ASSERT_NE(fd, -1);
+  // Read before the pass that accepts the client and starts its clock, so the interval measured
+  // here holds the whole timeout.
   const uint32_t start = millis();
+  this->pump();
   ASSERT_TRUE(this->closed(fd, 1000));
-  EXPECT_GE(millis() - start, 90u);
+  EXPECT_GE(millis() - start, 100u);
   EXPECT_EQ(this->tcp.client_count(), 0u);
 }
 
 // A client that has connected and not sent anything yet stays for the idle timeout.
 TEST_F(Sockets, KeepsANewClientThatHasNotSentYet) {
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   this->pump(20);
   EXPECT_EQ(this->tcp.client_count(), 1u);
   send_all(fd, read_relays(3));
@@ -244,9 +288,9 @@ TEST_F(Sockets, KeepsANewClientThatHasNotSentYet) {
 }
 
 TEST_F(Sockets, ClosesOnAHeaderThatIsNotModbus) {
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   Bytes request = read_relays(1);
   request[3] = 1;  // protocol id 1
   send_all(fd, request);
@@ -254,9 +298,9 @@ TEST_F(Sockets, ClosesOnAHeaderThatIsNotModbus) {
 }
 
 TEST_F(Sockets, StopsAndDropsItsClientsWhenSwitchedOff) {
-  this->tcp.set_enabled(true);
-  this->pump();
+  ASSERT_TRUE(this->listen());
   const int fd = this->connect();
+  ASSERT_NE(fd, -1);
   this->pump();
   this->tcp.set_enabled(false);
   EXPECT_TRUE(this->closed(fd));
@@ -264,13 +308,13 @@ TEST_F(Sockets, StopsAndDropsItsClientsWhenSwitchedOff) {
 }
 
 TEST_F(Sockets, MovesToANewPort) {
-  this->tcp.set_enabled(true);
-  this->pump();
-  const uint16_t moved = free_port();
-  this->tcp.set_port(moved);
-  this->pump();
-  EXPECT_EQ(this->connect(), -1);
-  const int fd = this->connect_to(moved);
+  ASSERT_TRUE(this->listen());
+  const uint16_t old = this->port;
+  this->port = free_port();
+  this->tcp.set_port(this->port);
+  ASSERT_TRUE(this->listen());
+  EXPECT_EQ(this->connect_to(old), -1);
+  const int fd = this->connect();
   ASSERT_NE(fd, -1);
   send_all(fd, read_relays(4));
   EXPECT_EQ(this->receive(fd, 10), relays_answer(4, 0));
@@ -278,13 +322,18 @@ TEST_F(Sockets, MovesToANewPort) {
 
 // Another server holds the port: the component listens once it is free again.
 TEST_F(Sockets, TriesAgainWhileThePortIsTaken) {
+  // The holder takes a port the kernel hands out and the component is set to it: a port picked
+  // first can be gone by the time the holder binds it.
   const int holder = ::socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_port = htons(this->port);
   address.sin_addr.s_addr = htonl(INADDR_ANY);
+  socklen_t length = sizeof(address);
   ASSERT_EQ(::bind(holder, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)), 0);
   ASSERT_EQ(::listen(holder, 1), 0);
+  ASSERT_EQ(::getsockname(holder, reinterpret_cast<struct sockaddr *>(&address), &length), 0);
+  this->port = ntohs(address.sin_port);
+  this->tcp.set_port(this->port);
   this->tcp.set_retry_interval(50);
   this->tcp.set_enabled(true);
   this->pump(3);

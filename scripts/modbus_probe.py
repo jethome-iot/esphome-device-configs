@@ -231,6 +231,8 @@ class ModbusTCP(Modbus):
         self.address = f"{host}:{port}"
         self.host, self.port, self.timeout = host, port, timeout
         self.transaction = 0
+        # When the request in progress gives up waiting for its answer.
+        self.deadline = 0.0
         self.sock = socket.create_connection((host, port), timeout=timeout)
         # The next request needs a new connection: a reply was cut off midway, by a timeout or a
         # header that is not Modbus, so the rest of its frame is in the stream; or the device
@@ -247,6 +249,12 @@ class ModbusTCP(Modbus):
         data = b""
         try:
             while len(data) < count:
+                # One timeout for the whole request: bytes in pieces, or late answers it skips,
+                # do not extend it.
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                self.sock.settimeout(remaining)
                 chunk = self.sock.recv(count - len(data))
                 if not chunk:
                     self.out_of_step = True
@@ -295,6 +303,7 @@ class ModbusTCP(Modbus):
             self.out_of_step = True
             raise ModbusError(f"connection lost sending the request: {err}") from None
 
+        self.deadline = time.monotonic() + self.timeout
         while True:
             head = self._read(7, "MBAP header")
             # Inside a frame from here until its PDU is read: leaving early loses its end.
@@ -411,9 +420,17 @@ def toggle(bus: Modbus, index: int) -> int:
     before = bus.read_coils(address, 1)[0]
     print(f"relay {index + 1} @ 0x{address:04X}: {int(before)} (initial)")
 
-    bus.write_coil(address, not before)
-    time.sleep(0.2)
-    after = bus.read_coils(address, 1)[0]
+    try:
+        bus.write_coil(address, not before)
+        time.sleep(0.2)
+        after = bus.read_coils(address, 1)[0]
+    except ModbusError:
+        # The write may have taken even though its answer was wrong or lost: put it back first.
+        try:
+            bus.write_coil(address, before)
+        except ModbusError as err:
+            print(f"FAIL: relay {index + 1} not restored: {err}", file=sys.stderr)
+        raise
     print(f"relay {index + 1} @ 0x{address:04X}: {int(after)} (after write)")
 
     bus.write_coil(address, before)
@@ -489,6 +506,8 @@ def main() -> int:
 
     if (args.port is None) == (args.tcp is None):
         parser.error("give one of --port and --tcp")
+    if not 0 < args.timeout < 3600:
+        parser.error("--timeout must be over 0 and under 3600 seconds")
     bus: Modbus
     if args.tcp is not None:
         try:

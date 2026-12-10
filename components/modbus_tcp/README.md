@@ -26,7 +26,7 @@ modbus_tcp:
 | `port` | `502` | the TCP port |
 | `unit_id` | `1` | the unit it answers as, 1–247 |
 | `max_clients` | `2` | clients at a time, 1–8; one more is accepted and closed at once |
-| `idle_timeout` | `60s` | a client that sends nothing this long is disconnected |
+| `idle_timeout` | `60s` | a client that completes no request this long, since its last one or since it connected, is disconnected |
 | `serve_wifi_ap` | `false` | answer clients of the WiFi fallback access point (ESP32): those on its subnet, whichever of the device's addresses they connect to, and, with IPv6 on, IPv6 link-local clients while it is up |
 
 Each client counts towards the sockets ESPHome reserves (`CONFIG_LWIP_MAX_SOCKETS`), as do the

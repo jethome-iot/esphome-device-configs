@@ -20,11 +20,13 @@ effect at once.
 
 Modbus has no password: whoever reaches the port moves the relays. Keep the device on a network
 you trust and do not forward the port to it from the internet. Connections through the device's
-fallback WiFi access point are refused.
+fallback WiFi access point are refused. While that access point is up, this goes by the client's
+address: a client on the access point's subnet is refused over Ethernet as well, and with IPv6 on,
+so is any client with a link-local address.
 
 - Requests to unit ID 0 and 255 reach the device as well as its own; any other unit answers
   exception `0x0B`.
-- Two clients at a time; a third is refused. A client that sends nothing for 60 s is disconnected.
+- Two clients at a time; a third is refused. A client that completes no request for 60 s is disconnected.
 
 ## Connector
 
