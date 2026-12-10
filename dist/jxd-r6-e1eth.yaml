@@ -199,6 +199,30 @@ esphome:
           id(esphome_ota_allowed).turn_off();
         }
         #endif
+    - lambda: |-
+        const uint32_t bit = 1u << 1;
+        bool stale = false;
+        for (const auto &doc : id(climates)->store().all()) {
+          const auto *runtime = id(climates)->runtime(doc->id);
+          if (runtime != nullptr && runtime->fault() == climate_hub::HubFault::SENSOR_STALE) {
+            stale = true;
+            break;
+          }
+        }
+        if (stale)
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+    - lambda: |-
+        const uint32_t bit = 1u << 0;
+        if (id(temps)->status_has_warning())
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+        if (id(temps)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
   name: ${name}
   name_add_mac_suffix: true
   friendly_name: ${friendly_name}
@@ -299,6 +323,29 @@ switch:
         output: true
 preferences:
   flash_write_interval: 5s
+globals:
+  - id: sensor_fault_bits
+    type: uint32_t
+    initial_value: '0'
+  - id: reboot_reason_bits
+    type: uint32_t
+    initial_value: '0'
+  - id: relays
+    type: std::vector<switch_::Switch *>
+  - id: inputs
+    type: std::vector<binary_sensor::BinarySensor *>
+  - id: modbus_bus_applied
+    type: bool
+    initial_value: 'false'
+  - id: network_mode_applied
+    type: bool
+    initial_value: 'false'
+  - id: ap_was_active
+    type: bool
+    initial_value: 'false'
+  - id: stored_timezone
+    type: esphome::time::ParsedTimezone
+    restore_value: true
 external_components:
   - source:
       type: git
@@ -467,27 +514,27 @@ web_server:
   port: 80
   version: 3
   sorting_groups:
-    - id: group_relays
-      name: Relays
-      sorting_weight: 10
-    - id: group_inputs
-      name: Inputs
-      sorting_weight: 20
-    - id: group_temperature
-      name: Temperature
-      sorting_weight: 30
-    - id: group_climate
-      name: Climate
-      sorting_weight: 35
-    - id: group_modbus
-      name: Modbus
-      sorting_weight: 40
     - id: group_network
       name: Network
       sorting_weight: 50
     - id: group_system
       name: System
       sorting_weight: 60
+    - id: group_relays
+      name: Relays
+      sorting_weight: 10
+    - id: group_inputs
+      name: Inputs
+      sorting_weight: 20
+    - id: group_climate
+      name: Climate
+      sorting_weight: 35
+    - id: group_modbus
+      name: Modbus
+      sorting_weight: 40
+    - id: group_temperature
+      name: Temperature
+      sorting_weight: 30
   auth:
     type: digest
     username: admin
@@ -646,7 +693,7 @@ binary_sensor:
   - platform: template
     id: reboot_required
     internal: true
-    lambda: return id(temps)->reboot_required();
+    lambda: return id(reboot_reason_bits) != 0;
 status_indicator:
   id: red_led
   pin:
@@ -683,14 +730,8 @@ status_indicator:
           time: 1min
           condition:
             lambda: |-
-              if (id(temps)->status_has_warning() || id(pcb_temp)->status_has_warning())
-                return true;
-              for (const auto &doc : id(climates)->store().all()) {
-                const auto *runtime = id(climates)->runtime(doc->id);
-                if (runtime != nullptr && runtime->fault() == climate_hub::HubFault::SENSOR_STALE)
-                  return true;
-              }
-              return false;
+              // The features' sensors through their bits in the CPU package's flags.
+              return id(sensor_fault_bits) != 0 || id(pcb_temp)->status_has_warning();
       count: 3
       on_time: 250ms
       off_time: 350ms
@@ -762,23 +803,6 @@ one_wire:
     id: one_wire_bus
     address: 24
     active_pullup: true
-globals:
-  - id: relays
-    type: std::vector<switch_::Switch *>
-  - id: inputs
-    type: std::vector<binary_sensor::BinarySensor *>
-  - id: modbus_bus_applied
-    type: bool
-    initial_value: 'false'
-  - id: network_mode_applied
-    type: bool
-    initial_value: 'false'
-  - id: ap_was_active
-    type: bool
-    initial_value: 'false'
-  - id: stored_timezone
-    type: esphome::time::ParsedTimezone
-    restore_value: true
 web_automation_editor: null
 automations:
   id: automations_engine
@@ -1204,6 +1228,10 @@ dallas_scan:
   web_server:
     sorting_group_id: group_temperature
     sorting_weight: 1
+web_device_dashboard:
+  dallas_scan_id: temps
+  board_info_id: board_info
+  storage_id: user_storage
 uart:
   - id: jxm_uart1
     tx_pin: GPIO33
@@ -1223,10 +1251,6 @@ virtual_inputs:
     sorting_weight: 7
 web_auth:
   id: web_auth_credentials
-web_device_dashboard:
-  board_info_id: board_info
-  storage_id: user_storage
-  dallas_scan_id: temps
 web_file_browser:
   storage_id: user_storage
 dashboard_import:

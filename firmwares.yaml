@@ -15,3 +15,8 @@ firmwares:
   - config: devices/JXD/jxd-r6-e1eth.yaml
     device: jxd-r6-e1eth
     upload: true
+
+  # Preliminary: ships as GitHub release assets only, not to fw.jethome.com.
+  - config: devices/JXD/jxd-pm380-e1eth.yaml
+    device: jxd-pm380-e1eth
+    upload: false
