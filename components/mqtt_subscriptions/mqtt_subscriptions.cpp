@@ -9,12 +9,26 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#ifdef USE_ESP32
+#include <esp_heap_caps.h>
+#endif
 
 namespace esphome::mqtt_subscriptions {
 
 static const char *const TAG = "mqtt_subscriptions";
 static const char *const FILE_NAME = "subscriptions.json";
 static const char *const RENAMED_NOTICE = "unreadable: renamed to subscriptions.json.bad";
+static const char *const LOW_MEMORY = "Device is low on memory; try again";
+
+// Internal RAM a read or an answer leaves to the rest of the device. With a broker that stops
+// reading, the free heap swings by some 15-20 KiB below its level (#378), and lwIP, the MQTT
+// client and the web server allocate in those moments too.
+static constexpr size_t HEAP_FLOOR = 16 * 1024;
+// What an answer takes from internal RAM besides its document: a slot's value text at a time
+// and the TCP send buffer the chunks queue in (TCP_SND_BUF, 5760 bytes).
+static constexpr size_t ANSWER_INTERNAL = 8 * 1024;
+// The answer's document where PSRAM does not take it, a slot's stored strings at their longest.
+static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1024;
 
 MqttSubscriptions *global_mqtt_subscriptions = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -347,19 +361,53 @@ bool MqttSubscriptions::read_bytes_(const std::string &path, size_t size, std::s
   return read == size;
 }
 
+MqttSubscriptions::Heap MqttSubscriptions::heap_() const {
+  Heap heap;
+#ifdef USE_ESP32
+  heap.free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  heap.largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  // json::SpiRamAllocator takes PSRAM first and falls back to internal RAM.
+  heap.psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0;
+#endif
+  return heap;
+}
+
+bool MqttSubscriptions::room_to_read_(size_t size) const {
+  const Heap heap = this->heap_();
+  // The text in one block, the slot vectors read_file_ and parse_file hold at once, the slots'
+  // strings (no more than the text) and, without PSRAM, the parsed document (about twice it).
+  const size_t vectors = 2 * this->max_slots_ * sizeof(SlotConfig);
+  const size_t need = (size + 1) + vectors + size + (heap.psram ? 0 : 2 * size);
+  return heap.largest >= size + 1 && heap.free >= need + HEAP_FLOOR;
+}
+
+bool MqttSubscriptions::room_to_answer() const {
+  const Heap heap = this->heap_();
+  const size_t need = ANSWER_INTERNAL + (heap.psram ? 0 : this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT);
+  return heap.free >= need + HEAP_FLOOR;
+}
+
 SlotFile MqttSubscriptions::read_file_(bool rename_bad) {
   const std::string path = this->file_path_();
   const Seen seen = this->stat_file_();
   SlotFile out;
-  out.slots.assign(this->max_slots_, SlotConfig{});
   out.status = SlotFile::Status::FAILED;
+  this->file_status_ = SlotFile::Status::FAILED;
+  this->short_of_memory_ = false;
   if (seen.failed) {
     ESP_LOGW(TAG, "%s could not be looked at", path.c_str());
     return out;
   }
+  // Put off rather than run out: a later look tries again, as after a short read.
+  if (seen.exists && seen.size <= static_cast<int64_t>(FILE_MAX) && !this->room_to_read_(seen.size)) {
+    ESP_LOGW(TAG, "%s not read now: too little memory", path.c_str());
+    this->short_of_memory_ = true;
+    return out;
+  }
+  out.slots.assign(this->max_slots_, SlotConfig{});
   if (!seen.exists) {
     this->seen_ = seen;
-    out.status = SlotFile::Status::MISSING;
+    out.status = this->file_status_ = SlotFile::Status::MISSING;
     return out;
   }
   if (seen.size > static_cast<int64_t>(FILE_MAX)) {
@@ -373,6 +421,7 @@ SlotFile MqttSubscriptions::read_file_(bool rename_bad) {
     return out;
   }
   this->seen_ = seen;
+  this->file_status_ = out.status;
   if (out.status == SlotFile::Status::UNREADABLE && rename_bad) {
     // Its bytes are kept for whoever wants them; the slots start empty.
     const std::string bad = path + ".bad";
@@ -380,6 +429,7 @@ SlotFile MqttSubscriptions::read_file_(bool rename_bad) {
       this->boot_notice_ = RENAMED_NOTICE;
       ESP_LOGW(TAG, "%s could not be read; renamed to %s", path.c_str(), bad.c_str());
       this->seen_ = this->stat_file_();
+      this->file_status_ = SlotFile::Status::MISSING;  // set aside: there is none to judge now
     } else {
       ESP_LOGE(TAG, "%s could not be read, nor renamed", path.c_str());
     }
@@ -441,7 +491,13 @@ void MqttSubscriptions::take_saved_(const SlotFile &file) {
 void MqttSubscriptions::check_file_() {
   if (this->storage_ == nullptr || !this->storage_->is_mounted())
     return;
-  if (const Seen now = this->stat_file_(); now.failed || now == this->seen_)
+  const Seen now = this->stat_file_();
+  if (now.failed) {
+    this->file_status_ = SlotFile::Status::FAILED;
+    return;
+  }
+  // A file put off for want of memory is read once there is room, changed or not.
+  if (now == this->seen_ && this->file_status_ != SlotFile::Status::FAILED)
     return;
   ESP_LOGD(TAG, "The subscriptions file changed; reading it again");
   this->take_saved_(this->read_file_(false));
@@ -480,6 +536,7 @@ int MqttSubscriptions::http_status(Result result) {
       return 400;
     case Result::STORAGE:
     case Result::NEWER_FILE:
+    case Result::LOW_MEMORY:
     default:
       return 503;
   }
@@ -488,9 +545,10 @@ int MqttSubscriptions::http_status(Result result) {
 void MqttSubscriptions::write_api_json(JsonObject root) {
   const char *file_error = "unavailable";
   if (this->storage_ != nullptr && this->storage_->is_mounted()) {
-    const SlotFile file = this->read_file_(false);
-    this->take_saved_(file);
-    file_error = this->file_error_(file.status);
+    // A look as the periodic one, not a read: reading and parsing the file at every GET is
+    // what ran a board out of memory under a broker that stops reading.
+    this->check_file_();
+    file_error = this->file_error_(this->file_status_);
   }
   root["max_slots"] = this->max_slots_;
   root["reboot_required"] = this->pending_any_.load();
@@ -578,6 +636,8 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
     return answer(Result::STORAGE, "Storage unavailable");
   // Read, change one slot, write: a restore or a hand edit since the last look is kept.
   const SlotFile file = this->read_file_(true);
+  if (file.status == SlotFile::Status::FAILED && this->short_of_memory_)
+    return answer(Result::LOW_MEMORY, LOW_MEMORY);
   if (file.status == SlotFile::Status::FAILED)
     return answer(Result::STORAGE, "Storage unavailable");
   this->take_saved_(file);

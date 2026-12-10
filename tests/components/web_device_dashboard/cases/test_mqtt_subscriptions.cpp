@@ -52,12 +52,18 @@ class SlotsMqttConfig : public mqtt_config::MqttConfig {
 
 class TestSlots : public MqttSubscriptions {
  public:
+  // Internal RAM as the device would report it; the host's default has no limit.
+  using MqttSubscriptions::Heap;
+  Heap heap{};
   void forget_schedule() { this->cancel_interval("mqtt-subs-check"); }
   // Connected, with every subscription out.
   void online(mqtt::MQTTClientComponent *client) {
     client->connect_for_test();
     client->settle_subscriptions_for_test();
   }
+
+ protected:
+  Heap heap_() const override { return this->heap; }
 };
 
 // The dashboard on a firmware with mqtt_subscriptions: the client, mqtt_config and two slots
@@ -261,7 +267,8 @@ void on_free(const volatile void * /*ptr*/) {}
 
 // What a publisher on the slots' topics can make of the answer: a text slot's 255-byte value
 // all NULs, each written \u0000, next to names, topics and paths of '"'. Some 41 KB leave in
-// chunks; the largest block the read takes is the slot file's own, never one the answer's size.
+// chunks, and the read takes no block near the answer's size, nor the slot file's: the file,
+// unchanged since boot, is looked at and not read again.
 TEST_F(SlotsDashboard, AHostileAnswerLeavesInChunksWithNoBlockOfItsSize) {
   static const bool hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
   ASSERT_TRUE(hooked);
@@ -312,9 +319,7 @@ TEST_F(SlotsDashboard, AHostileAnswerLeavesInChunksWithNoBlockOfItsSize) {
   EXPECT_GT(request.response_body.size(), 30720u);
   EXPECT_LE(request.response_largest_print, 512u);
   EXPECT_GT(request.response_prints, request.response_body.size() / 512u);
-  // Reading the slot file takes one block of its size (FILE_MAX at most); nothing else comes near.
-  EXPECT_LE(largest_block.load(), file.size() + 1);
-  EXPECT_LT(largest_block.load(), request.response_body.size() / 2);
+  EXPECT_LT(largest_block.load(), file.size());
 
   JsonDocument answer;
   ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
@@ -327,6 +332,18 @@ TEST_F(SlotsDashboard, AHostileAnswerLeavesInChunksWithNoBlockOfItsSize) {
   }
 }
 #endif
+
+// With too little internal RAM left for the answer the read is refused before it starts.
+TEST_F(SlotsDashboard, TheReadIsRefusedWhenTheHeapIsLow) {
+  TestSlots &s = this->boot();
+  s.heap.psram = true;
+  s.heap.free = 16 * 1024;
+  Reply reply = this->get(SLOTS);
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  s.heap = {};
+  EXPECT_EQ(this->get(SLOTS).code, 200);
+}
 
 // --- methods and names ---
 
