@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <ctime>
 #include <memory>
-#include <new>
 
 #include "esphome/core/log.h"
 
@@ -63,7 +62,7 @@ Outcome MeterCalibration::read_(std::string &reason) {
       return Outcome::UNREADABLE;
   }
   // Heap, not the loop task's stack: read once, at boot. Without it the YAML's calibration runs.
-  std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[MAX_FILE_SIZE]);
+  RAMUniquePtr<uint8_t[]> data = this->file_buffer_();
   if (!data) {
     reason = "no memory to read it";
     return Outcome::UNREADABLE;
@@ -94,6 +93,11 @@ Outcome MeterCalibration::read_(std::string &reason) {
     return parsed;
   return check_board(this->record_, this->board_->get_header_version(), this->board_->get_board_serial(),
                      this->board_model_, reason);
+}
+
+// RAMAllocator answers empty on exhaustion, where new (std::nothrow) aborts on ESP-IDF.
+RAMUniquePtr<uint8_t[]> MeterCalibration::file_buffer_() {
+  return RAMAllocator<uint8_t>().make_unique_array_for_overwrite(MAX_FILE_SIZE);
 }
 
 atm90e32::ATM90E32Component::BoardCalibration MeterCalibration::board_calibration(const MeterCal &record) {

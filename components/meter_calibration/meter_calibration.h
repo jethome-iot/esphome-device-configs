@@ -5,6 +5,7 @@
 #include "esphome/components/atm90e32/atm90e32.h"
 #include "esphome/components/jethome_board_info/jethome_board_info.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "meter_cal.h"
 
 namespace esphome::meter_calibration {
@@ -41,6 +42,8 @@ class MeterCalibration : public Component {
  protected:
   Outcome read_(std::string &reason);
   void apply_();
+  /// The buffer meter.cal is read into; empty when the heap has no room for it.
+  virtual RAMUniquePtr<uint8_t[]> file_buffer_();
 
   atm90e32::ATM90E32Component *meter_{nullptr};
   jethome_board_info::JetHomeBoardInfo *board_{nullptr};
