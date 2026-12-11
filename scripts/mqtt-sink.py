@@ -71,8 +71,9 @@ LOGIN_REFUSAL = 5
 STALL_RCVBUF = 4096
 # How much of a payload a log line shows.
 SHOWN_BYTES = 200
-# How long a new connection has to send its CONNECT.
+# How long a new connection has to send its CONNECT, and a one-shot client waits for CONNACK.
 CONNECT_TIMEOUT = 10.0
+CONNACK_TIMEOUT = 5.0
 # A client that takes no packet for this long, or lets this many wait, is dropped: one that stops
 # reading must not hold up the client that publishes.
 SEND_TIMEOUT = 5.0
@@ -260,6 +261,14 @@ class Broker:
                 )
                 self.dispatch(*stale)
 
+    def fresh_id(self):
+        """A client ID no connected session has, for a client that sent an empty one."""
+        with self.lock:
+            while True:
+                client_id = f"auto-{uuid.uuid4().hex}"
+                if client_id not in self.sessions:
+                    return client_id
+
     def remove(self, session):
         with self.lock:
             if self.sessions.get(session.client_id) is session:
@@ -318,12 +327,15 @@ class Session(socketserver.BaseRequestHandler):
 
     def finish(self):
         self.end()
-        self.broker.remove(self)
-        will = self.take_will()
-        if will:
-            topic, payload, retain = will
-            log("WILL", f"{self.name()} -> {printable(topic)} {shown(payload)}")
-            self.broker.dispatch(topic, payload, retain)
+        # Under the takeover lock, as a takeover is: a CONNECT with this client ID waits for this
+        # will to go out, so it cannot land after the new session's messages.
+        with self.broker.takeover_lock:
+            self.broker.remove(self)
+            will = self.take_will()
+            if will:
+                topic, payload, retain = will
+                log("WILL", f"{self.name()} -> {printable(topic)} {shown(payload)}")
+                self.broker.dispatch(topic, payload, retain)
 
     def name(self):
         return printable(self.client_id) if self.client_id else "?"
@@ -448,7 +460,7 @@ class Session(socketserver.BaseRequestHandler):
             if not connect_flags & 0x02:
                 code = 2
             else:
-                self.client_id = f"auto-{uuid.uuid4().hex[:8]}"
+                self.client_id = self.broker.fresh_id()
                 described = f"{self.name()} (assigned) " + described.split(" ", 1)[1]
         if code:
             self.write(bytes([CONNACK << 4, 2, 0, code]))
@@ -581,7 +593,10 @@ def connect(args, role):
         + payload
     )
     sock.sendall(bytes([CONNECT << 4]) + encode_len(len(body)) + body)
-    connack = read_exact(sock, 4)
+    try:
+        connack = read_exact(sock, 4, time.monotonic() + CONNACK_TIMEOUT)
+    except TimeoutError:
+        sys.exit(f"the broker sent no CONNACK within {CONNACK_TIMEOUT:g} s")
     if not connack:
         sys.exit("the broker closed the connection during CONNECT")
     if connack[3]:
