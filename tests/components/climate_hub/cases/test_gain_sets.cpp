@@ -441,11 +441,33 @@ TEST_F(GainSets, AnAddAfterTheReaderClosesGoesBehindTheDrop) {
   add(id);
   Result result;
   auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  ASSERT_EQ(1u, hub().open_readers());
   ASSERT_TRUE(hub().remove(id).ok);
   ASSERT_EQ(id, this->start()) << "the same id again";
+  ASSERT_EQ(2u, hub().pending_sets()) << "both drops wait";
   reader.reset();
+  ASSERT_EQ(0u, hub().open_readers());
   EXPECT_EQ(1u, add(id).n);
   hub().loop();
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// A set that waited for a listing to close goes with its thermostat when the thermostat is deleted
+// after the listing closed and before it was written: it does not bring the file back.
+TEST_F(GainSets, ASetThatWaitedGoesWithItsThermostat) {
+  const std::string id = this->start();
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  add(id);
+  ASSERT_EQ(1u, hub().pending_sets());
+  reader.reset();
+  ASSERT_TRUE(hub().remove(id).ok);
+  hub().loop();
+  EXPECT_FALSE(file_exists(this->sets_of(id)));
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  EXPECT_EQ(1u, add(id).n);
   EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
 }
 

@@ -1174,15 +1174,17 @@ std::unique_ptr<GainSetReader> ClimateHub::open_gain_sets(const std::string &id,
 
 bool ClimateHub::append_set_(const std::string &id, const std::string &name, const char *label, GainSet *set,
                              Result *result) {
+  // Looked at once: the web server's task closes a reader at any moment, and only this task opens
+  // one. What waits is written first when nothing reads the file any more, and before the free space
+  // is looked at: an add written straight to a file a waiting drop then deletes would be lost.
+  const bool reading = this->gain_readers_.load() != 0;
+  if (!reading)
+    this->flush_pending_sets_();
   const filesystem_storage_abstract::StorageInfo info = this->storage_info_();
   if (info.valid && info.free_bytes < GAIN_SET_MIN_FREE_BYTES) {
     *result = failure(507, LOW_SPACE);
     return false;
   }
-  // What waits is written first when nothing reads the file any more: an add written straight to a
-  // file a waiting drop then deletes would be lost.
-  if (this->gain_readers_.load() == 0)
-    this->flush_pending_sets_();
   const std::string path = this->gain_sets_path_(id);
   // A file a pending drop is about to delete gives no number: the count starts again from it.
   const bool dropping = std::any_of(this->pending_sets_.begin(), this->pending_sets_.end(),
@@ -1202,7 +1204,7 @@ bool ClimateHub::append_set_(const std::string &id, const std::string &name, con
   if (now.is_valid())
     set->time = static_cast<int64_t>(now.timestamp);
   set->name = name.empty() ? default_set_name(now, set->direction, label, set->n) : name;
-  if (this->gain_readers_.load() != 0) {
+  if (reading) {
     this->pending_sets_.push_back(PendingSets{id, false, *set});
     return true;
   }
@@ -1315,6 +1317,11 @@ void ClimateHub::drop_gain_sets_(const std::string &id) {
     this->pending_sets_.push_back(PendingSets{id, true, GainSet{}});
     return;
   }
+  // What still waits under the id belongs to the sets being deleted: written after the delete, it
+  // would bring the file back for whatever thermostat gets the id next.
+  this->pending_sets_.erase(std::remove_if(this->pending_sets_.begin(), this->pending_sets_.end(),
+                                           [&id](const PendingSets &pending) { return pending.id == id; }),
+                            this->pending_sets_.end());
   this->delete_gain_file_(id);
 }
 
