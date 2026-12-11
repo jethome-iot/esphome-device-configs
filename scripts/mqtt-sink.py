@@ -124,11 +124,11 @@ def encode_str(value):
 
 
 def recv_by(sock, count, deadline):
-    """Up to `count` bytes, waiting until `deadline` (time.monotonic(); None: no limit) at most."""
-    if deadline is not None:
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([sock], [], [], left)[0]:
-            raise TimeoutError
+    """Up to `count` bytes, waiting until `deadline` (time.monotonic(); None: no limit) at most.
+    Waits in select(), so the socket's own timeout, which bounds a send, never cuts a read."""
+    left = None if deadline is None else deadline - time.monotonic()
+    if (left is not None and left <= 0) or not select.select([sock], [], [], left)[0]:
+        raise TimeoutError
     return sock.recv(count)
 
 
@@ -156,16 +156,18 @@ def read_exact(sock, count, deadline=None):
     return bytes(buf)
 
 
-def read_packet(sock, deadline=None, rest=None):
+def read_packet(sock, deadline=None, rest=None, limit=None):
     """(type, flags, body), or None at the end of the stream. The whole packet must be in by
-    `deadline`; with `rest`, only its first byte, and the others within `rest` seconds of it.
-    TimeoutError when nothing came; ValueError when a packet was cut short, after which the
-    stream cannot be read on."""
+    `deadline`; with `rest`, only its first byte, and the others within `rest` seconds of it,
+    but not after `limit`. TimeoutError when nothing came; ValueError when a packet was cut
+    short, after which the stream cannot be read on."""
     header = recv_by(sock, 1, deadline)
     if not header:
         return None
     if rest is not None:
         deadline = time.monotonic() + rest
+        if limit is not None:
+            deadline = min(deadline, limit)
     try:
         length = read_len(sock, deadline)
         if length is None:
@@ -230,16 +232,33 @@ class Broker:
         # The sessions past CONNECT, by client ID.
         self.sessions = {}
         self.lock = threading.Lock()
+        self.takeover_lock = threading.Lock()
 
     def watching(self, topic):
         return not self.watched or any(topic_matches(f, topic) for f in self.watched)
 
     def admit(self, session):
-        """Registers a session past CONNECT; returns the one with its client ID it replaces."""
-        with self.lock:
-            older = self.sessions.get(session.client_id)
-            self.sessions[session.client_id] = session
-        return older
+        """Registers a session past CONNECT. An older one with its client ID is closed and its
+        will sent first, all in one step: two CONNECTs racing for one ID cannot interleave, so a
+        stale will never lands after the newest session's messages."""
+        with self.takeover_lock:
+            with self.lock:
+                older = self.sessions.get(session.client_id)
+                self.sessions[session.client_id] = session
+            if older is None:
+                return
+            # The will first: once ended, the older session's own thread would send it, late.
+            stale = older.take_will()
+            older.end()
+            log(
+                "TAKE", f"{session.name()} connected again; the older session is closed"
+            )
+            if stale:
+                log(
+                    "WILL",
+                    f"{session.name()} -> {printable(stale[0])} {shown(stale[1])}",
+                )
+                self.dispatch(*stale)
 
     def remove(self, session):
         with self.lock:
@@ -295,6 +314,7 @@ class Session(socketserver.BaseRequestHandler):
         self.connected = False
         self.ended = threading.Event()
         self.outbox = queue.Queue()
+        self.request.settimeout(SEND_TIMEOUT)
 
     def finish(self):
         self.end()
@@ -306,7 +326,7 @@ class Session(socketserver.BaseRequestHandler):
             self.broker.dispatch(topic, payload, retain)
 
     def name(self):
-        return printable(self.client_id) if self.client_id is not None else "?"
+        return printable(self.client_id) if self.client_id else "?"
 
     def take_will(self):
         with self.will_lock:
@@ -332,19 +352,12 @@ class Session(socketserver.BaseRequestHandler):
         self.outbox.put(packet)
 
     def write(self, packet):
-        """The whole packet, or False when the client does not take it within SEND_TIMEOUT."""
-        deadline = time.monotonic() + SEND_TIMEOUT
-        view = memoryview(packet)
-        while view:
-            left = deadline - time.monotonic()
-            try:
-                if left <= 0 or not select.select([], [self.request], [], left)[1]:
-                    return False
-                view = view[self.request.send(view, socket.MSG_DONTWAIT) :]
-            except BlockingIOError:
-                continue
-            except OSError:
-                return False
+        """The whole packet, or False when the client does not take it within SEND_TIMEOUT, the
+        socket's timeout (reads wait in select() and are not bound by it)."""
+        try:
+            self.request.sendall(packet)
+        except OSError:
+            return False
         return True
 
     def write_loop(self):
@@ -429,6 +442,14 @@ class Session(socketserver.BaseRequestHandler):
             f" password={'set' if password is not None else '-'}"
         )
         code = self.broker.refusal(username, password)
+        if not code and not self.client_id:
+            # MQTT-3.1.3-7/8: an empty client ID takes a clean session, and the broker names it,
+            # so two such clients never replace each other.
+            if not connect_flags & 0x02:
+                code = 2
+            else:
+                self.client_id = f"auto-{uuid.uuid4().hex[:8]}"
+                described = f"{self.name()} (assigned) " + described.split(" ", 1)[1]
         if code:
             self.write(bytes([CONNACK << 4, 2, 0, code]))
             log(
@@ -441,15 +462,7 @@ class Session(socketserver.BaseRequestHandler):
         self.connected = True
         # The older session goes first, its will too, so its `offline` cannot land after this
         # one's `online`.
-        older = self.broker.admit(self)
-        if older is not None:
-            # The will first: once ended, the older session's own thread would send it, late.
-            stale = older.take_will()
-            older.end()
-            log("TAKE", f"{self.name()} connected again; the older session is closed")
-            if stale:
-                log("WILL", f"{self.name()} -> {printable(stale[0])} {shown(stale[1])}")
-                self.broker.dispatch(*stale)
+        self.broker.admit(self)
         threading.Thread(target=self.write_loop, daemon=True).start()
         self.queue(bytes([CONNACK << 4, 2, 0, 0]))
         log("CONN", described)
@@ -612,12 +625,19 @@ def subscribe(args):
                 next_ping = now + CLIENT_KEEP_ALIVE / 2
             try:
                 packet = read_packet(
-                    sock, min(deadline, next_ping), rest=PACKET_REST_TIMEOUT
+                    sock,
+                    min(deadline, next_ping),
+                    rest=PACKET_REST_TIMEOUT,
+                    limit=deadline,
                 )
             except TimeoutError:
                 continue
-            except (OSError, ValueError):
-                break
+            except ValueError as e:
+                if time.monotonic() >= deadline:
+                    break  # --wait ran out in the middle of a packet
+                sys.exit(f"the broker sent {e}")
+            except OSError as e:
+                sys.exit(f"the connection to the broker broke: {e}")
             if packet is None:
                 break
             packet_type, flags, data = packet
