@@ -392,8 +392,8 @@ TEST_F(Settings, AWriteTheChipDoesNotReadBackIsUndone) {
   EXPECT_EQ(this->pga(0), 2);
   EXPECT_EQ(this->gain(0), 48995);
   EXPECT_FALSE(this->rig->settings.stored(0));
-  // The file went first and is back as it was.
-  EXPECT_EQ(read_file().find("2000"), std::string::npos);
+  // The chip goes first: a write it does not take never reaches the file.
+  EXPECT_FALSE(file_exists());
 }
 
 TEST_F(Settings, AResetDropsTheRecordAndWritesTheYamlValues) {

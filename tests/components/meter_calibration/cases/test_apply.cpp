@@ -52,9 +52,12 @@ TEST(NoRecord, NothingIsReadOrLoggedAfterBoot) {
   log().clear();
   const size_t reads = rig->chip.reads();
 
+  const size_t transfers = rig->bus.transfers;
+
   rig->calibration.loop();
   rig->meter.update();
 
+  EXPECT_EQ(rig->bus.transfers, transfers);
   EXPECT_TRUE(log().errors.empty());
   EXPECT_TRUE(log().warnings.empty());
   EXPECT_FALSE(log().has_info("calibration"));

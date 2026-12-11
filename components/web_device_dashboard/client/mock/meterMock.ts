@@ -62,6 +62,13 @@ export const PM380_PHASES: readonly MeterPhaseModel[] = (['A', 'B', 'C'] as cons
 
 const NOT_ALLOWED: MockReply = { status: 405, body: { success: false, error: 'Method not allowed' } }
 const PGA_CODES: Record<Exclude<MeterPga, 'auto'>, number> = { '1x': 0, '2x': 1, '4x': 2 }
+const isPga = (pga: string): boolean => pga === 'auto' || Object.prototype.hasOwnProperty.call(PGA_CODES, pga)
+// What the firmware's loader keeps of a meter.json record: one that sets something, each field valid.
+const loads = (record: Partial<MeterTransformer>): boolean =>
+  Object.keys(record).length > 0 &&
+  (record.turns === undefined || (Number.isFinite(record.turns) && record.turns > 0 && record.turns <= MAX_TURNS)) &&
+  (record.phase_shift === undefined || Number.isFinite(record.phase_shift)) &&
+  (record.pga === undefined || isPga(record.pga))
 // The ADC takes 720 mV rms at its input.
 const ADC_INPUT_MAX_VRMS = 0.72
 
@@ -106,8 +113,10 @@ export function createMeterMock(options: MeterMockOptions) {
   if (fileLoaded) {
     for (const { phase, ...record } of options.stored ?? []) {
       const m = model(phase)
-      if (!m) continue
+      if (!m || !loads(record)) continue
+      // Of two records for one phase the later wins, as in the firmware.
       records.set(phase, record)
+      waiting.delete(phase)
       if (!chipRuns(m, merge(m, record))) waiting.add(phase)
     }
   }
@@ -181,7 +190,7 @@ export function createMeterMock(options: MeterMockOptions) {
     }
     if ('pga' in body) {
       const pga = typeof body.pga === 'string' ? body.pga.toLowerCase() : ''
-      if (pga !== 'auto' && !(pga in PGA_CODES)) return refuse(400, "'pga' must be auto, 1x, 2x or 4x")
+      if (!isPga(pga)) return refuse(400, "'pga' must be auto, 1x, 2x or 4x")
       update.pga = pga as MeterPga
     }
     if (busy('write')) return refuse(503, 'Device busy')

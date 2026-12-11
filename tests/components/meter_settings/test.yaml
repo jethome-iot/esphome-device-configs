@@ -73,12 +73,14 @@ sensor:
       gain_ct: 48995
       current_transformer:
         turns: 3000
+        reference_pga: 4X
         burden: 4.8 ohm
         pga_design_current: 100 A
     phase_b:
       gain_ct: 48995
       current_transformer:
         turns: 3000
+        reference_pga: 4X
         phase_shift: 0.05
         pga: 4X
 

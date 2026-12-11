@@ -1824,7 +1824,7 @@ paths:
         confirmation and no reboot. Anything but `200` leaves the record and
         the file as they were, except a `500` for a file that was not written:
         the chip then runs the change until the next reboot, unless a later
-        save succeeds and writes it.
+        save or reset succeeds and writes it.
       requestBody:
         required: true
         content:
@@ -1899,7 +1899,8 @@ paths:
         set is written to the chip again all the same. Anything but `200`
         leaves the record and the file as they were, except a `500` for a file
         that was not written: the chip then runs the YAML values until the
-        next reboot, unless a later save succeeds and writes the file.
+        next reboot, unless a later save or reset succeeds and writes the
+        file.
       requestBody:
         required: true
         content:
@@ -2138,11 +2139,13 @@ components:
                 error: Not found
     MeterWriteFailed:
       description: >-
-        The device's fault: the meter failed its setup, or the chip did not
-        read the write back (it gets its setting back), and nothing changed;
-        or `meter.json` could not be written after the chip took the change,
-        which then runs until the next reboot unless a later save succeeds.
-        The log says why.
+        The device's fault: the meter failed its setup, and nothing changed;
+        or the chip did not read the write back, its setting was written
+        again and the record and `meter.json` did not change (if that write
+        did not read back either, the chip may hold part of each); or
+        `meter.json` could not be written after the chip took the change,
+        which then runs until the next reboot unless a later save or reset
+        succeeds. The log says why.
       content:
         application/json:
           schema:
@@ -3763,7 +3766,8 @@ components:
                 The chip runs the stored record, or there is none. False while
                 a record waits in `meter.json`: the chip did not take it at
                 boot, or the meter failed its setup. The values above are the
-                ones the chip runs; a change or a reset settles it.
+                ones the chip runs; a change or a reset settles it once the
+                meter runs.
 
     MeterSettings:
       type: object
@@ -3812,14 +3816,20 @@ components:
 
     MeterSaveRequest:
       type: object
+      description: The phase and at least one of the three; other keys are ignored.
       required: [phase]
-      minProperties: 2
+      anyOf:
+        - required: [turns]
+        - required: [phase_shift]
+        - required: [pga]
       properties:
         phase:
           type: string
           description: "`A`, `B` or `C`, in either case."
         turns:
           type: number
+          exclusiveMinimum: 0
+          maximum: 100000
         phase_shift:
           type: number
         pga:
