@@ -270,8 +270,10 @@ held whole in RAM:
 
 - A calibration that succeeds adds one. `add_gain_set()` adds the gains a relay has,
   `derive_gain_set()` another rule's gains for a set's Ku and Pu, both refused with 507 when the
-  storage reports less than 64 KiB free; a calibration then adds none, logs why, and still writes
-  its gains into the thermostat.
+  storage reports less than 64 KiB free, and with 500 when the file is there but cannot be read to
+  its end (a heap with no room for a line, a read that fails), since the next number could be
+  one the file already gives; a calibration then adds none, logs why, and still writes its gains
+  into the thermostat.
 - `apply_gain_set()` writes a set's gains, held in their ranges, as its relay's and moves the
   `revision` on, as a calibration does: a Save read before is refused. A running PID goes on as
   after a Save, keeping what it learnt. Refused with 409 while the thermostat calibrates, for a
@@ -279,14 +281,16 @@ held whole in RAM:
 - A rename or a delete writes the file again beside itself and renames it over the old one.
   Every line that is no set, a hand edit's, one a newer firmware wrote or one a power cut tore,
   is kept as it is, and a renamed set's line keeps its other keys. A new set goes on a line of
-  its own after a torn one.
+  its own after a torn one. Either is refused with 500, the file left as it was, when a line
+  cannot be read or the new name would take its line past 1 KiB.
 - The thermostat's `remove()` deletes the file; `create()` deletes one a thermostat with that id
   left behind, and `restore()` keeps it, so a backup's sets file written back before the restore
   is the thermostat's again. The boot never reads the folder, and leaves the file of a
   thermostat it refused alone.
 - While a listing reads the file on another task, nothing is written to it: a new set waits in
-  RAM until the reader is closed, and is written at shutdown at the latest, and a rename or a
-  delete is refused with 503.
+  RAM until the reader is closed and is written then, at shutdown at the latest, and a rename or
+  a delete is refused with 503. A waiting set goes with its thermostat when that is removed
+  first, and one that cannot be written when its turn comes is logged and dropped.
 
 ## Relays
 

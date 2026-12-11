@@ -108,6 +108,8 @@ class CountdownAllocator : public ArduinoJson::Allocator {
   void *reallocate(void *ptr, size_t new_size) override {
     return this->budget_-- > 0 ? realloc(ptr, new_size) : nullptr;
   }
+  // What is left of the budget: a run with plenty counts what it took.
+  int left() const { return this->budget_; }
 
  protected:
   int budget_;
@@ -123,6 +125,8 @@ class TestHub : public ClimateHub {
   std::vector<std::string> undeletable;
   size_t max_file_bytes{CONFIG_MAX_BYTES};
   ArduinoJson::Allocator *json_allocator{nullptr};
+  // Run in the middle of an add, where the web server's task may close a reader on a device.
+  std::function<void()> on_storage_info;
   // The device's clock: not set unless a case sets it.
   ESPTime clock{};
   // What the storage says is free; none, as the host's directory says nothing.
@@ -177,6 +181,7 @@ class TestHub : public ClimateHub {
     this->ha_resync_delay_ms_ = 20;
     this->clock = ESPTime{};
     this->free_bytes.reset();
+    this->on_storage_info = nullptr;
     this->pending_sets_.clear();
   }
 
@@ -218,6 +223,8 @@ class TestHub : public ClimateHub {
   }
   ESPTime clock_now_() const override { return this->clock; }
   filesystem_storage_abstract::StorageInfo storage_info_() const override {
+    if (this->on_storage_info)
+      this->on_storage_info();
     filesystem_storage_abstract::StorageInfo info;
     info.valid = this->free_bytes.has_value();
     info.free_bytes = this->free_bytes.value_or(0);

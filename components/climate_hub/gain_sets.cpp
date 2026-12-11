@@ -1,5 +1,6 @@
 #include "gain_sets.h"
 #include <algorithm>
+#include <cerrno>
 #include <cinttypes>
 #include <cstring>
 
@@ -89,9 +90,12 @@ LineNumber number_of(JsonObjectConst obj) {
 }
 
 // One object per line, nothing nested deeper than its flags: the listing parses on the web
-// server's small stack.
-bool parse_line(const std::string &line, JsonDocument *doc) {
-  return !deserializeJson(*doc, line, DeserializationOption::NestingLimit(3)) && doc->is<JsonObject>();
+// server's small stack. `no_memory` tells a line the heap had no room for from one that is no set.
+bool parse_line(const std::string &line, JsonDocument *doc, bool *no_memory = nullptr) {
+  const DeserializationError error = deserializeJson(*doc, line, DeserializationOption::NestingLimit(3));
+  if (no_memory != nullptr)
+    *no_memory = error == DeserializationError::NoMemory;
+  return !error && doc->is<JsonObject>();
 }
 
 }  // namespace
@@ -301,21 +305,29 @@ bool LineReader::rest(const std::function<bool(const char *, size_t)> &sink) {
 
 // --- The file ---
 
-uint32_t max_gain_set_n(const std::string &path) {
+bool max_gain_set_n(const std::string &path, uint32_t *max, ArduinoJson::Allocator *allocator) {
+  *max = 0;
+  errno = 0;
   FILE *file = fopen(path.c_str(), "r");
+  // No file is no set; one that is there and will not open may hold any number.
   if (file == nullptr)
-    return 0;
+    return errno == ENOENT;
   LineReader lines(file, GAIN_SET_LINE_MAX_BYTES);
   std::string line;
   bool whole;
-  uint32_t max = 0;
-  while (lines.next(&line, &whole)) {
-    JsonDocument doc;
-    if (whole && parse_line(line, &doc))
-      max = std::max(max, number_of(doc.as<JsonObjectConst>()).n);
+  bool read = true;
+  while (read && lines.next(&line, &whole)) {
+    JsonDocument doc(allocator);
+    bool no_memory = false;
+    if (whole && parse_line(line, &doc, &no_memory))
+      *max = std::max(*max, number_of(doc.as<JsonObjectConst>()).n);
+    // The line the heap had no room for may hold the highest number: one after the rest would be
+    // a number the file already gives.
+    read = !no_memory;
   }
+  read = read && !lines.failed();
   fclose(file);
-  return max;
+  return read;
 }
 
 bool find_gain_set(const std::string &path, uint32_t n, GainSet *out) {
@@ -357,7 +369,8 @@ bool append_gain_set(const std::string &path, const GainSet &set) {
   return written == line.size() && closed;
 }
 
-GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed) {
+GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed,
+                                 ArduinoJson::Allocator *allocator) {
   FILE *in = fopen(path.c_str(), "r");
   if (in == nullptr)
     return GainSetRewrite::NOT_FOUND;
@@ -381,10 +394,16 @@ GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std:
   while (ok && lines.next(&line, &whole)) {
     if (whole && line.empty())
       continue;
-    JsonDocument doc;
+    JsonDocument doc(allocator);
     LineNumber number;
-    if (whole && parse_line(line, &doc))
+    bool no_memory = false;
+    if (whole && parse_line(line, &doc, &no_memory))
       number = number_of(doc.as<JsonObjectConst>());
+    // A line the heap had no room to read may be the set asked for, or hold the highest number.
+    if (no_memory) {
+      ok = false;
+      break;
+    }
     max_seen = std::max(max_seen, number.n);
     // Written again at the end when it is still the highest: one such line at most.
     if (number.keeper)
@@ -399,8 +418,18 @@ GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std:
       }
       // Its other keys as they were, a newer firmware's among them.
       doc["name"] = *name;
+      // A name the heap had no room for goes out as null, and the set would vanish with it.
+      if (doc.overflowed()) {
+        ok = false;
+        break;
+      }
       line.clear();
       serializeJson(doc, line);
+      // A longer name can take a line past what a read takes whole, and the set would be cut off.
+      if (line.size() > GAIN_SET_LINE_MAX_BYTES) {
+        ok = false;
+        break;
+      }
       set.name = *name;
       if (changed != nullptr)
         *changed = std::move(set);
@@ -418,9 +447,10 @@ GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std:
   }
   fclose(in);
   const bool closed = fclose(out) == 0;
-  if (!found || !ok || !closed || rename(tmp.c_str(), path.c_str()) != 0) {
+  if (!ok || !closed || !found || rename(tmp.c_str(), path.c_str()) != 0) {
     ::remove(tmp.c_str());
-    return found ? GainSetRewrite::FAILED : GainSetRewrite::NOT_FOUND;
+    // A rewrite cut short never got to say whether the set is there.
+    return ok && closed && !found ? GainSetRewrite::NOT_FOUND : GainSetRewrite::FAILED;
   }
   return GainSetRewrite::DONE;
 }

@@ -43,10 +43,11 @@ partition. Unknown keys, in the document and in a record, are ignored; a record 
 is logged and dropped, the rest of the file still loads; of two records for the same entity the
 later one wins, with a warning.
 
-A file that is missing, will not open, is empty, larger than 64 KiB or not parseable leaves the
-type at its compiled defaults and is left on disk untouched; a type that would serialize past that limit is
-not written either, and stays dirty — nothing is dirty, so the boot writes nothing
-and a file that is corrupt for an unrelated reason is not overwritten by mistake. A save writes
+A missing file starts the type empty. A file that will not open, is empty, larger than 64 KiB or
+not parseable leaves the type at its compiled defaults and stays on disk as it is: edits to that
+type apply but are not written, since the file would lose every record it holds, until a boot
+loads it — fix or remove it on the partition and reboot. `reset_all()` writes over it. A type that
+would serialize past that limit is not written either, and stays dirty. A save writes
 `<key>.json.tmp` and renames it over the file, so a power cut mid-save keeps the last good copy.
 
 ## When the mount is not there
@@ -67,5 +68,6 @@ in `entity_config`, i.e. after the load and before the entities set themselves u
 - `save()`, `save("<key>")`: schedule the debounced write; an unknown key is logged and ignored
 - `save_immediate()`, `save_immediate("<key>")`: write now
 - `is_save_pending()`, `cancel_pending_save()`
-- `reset_all()`: clear every type and write at once
+- `reset_all()`: clear every type and write at once, a file that did not load too
+- `file_loaded(settings)`: false when that type's file was there at boot and did not load
 - `can_save()`: false when the mount failed, so nothing written here would survive a reboot

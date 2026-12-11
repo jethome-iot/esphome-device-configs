@@ -206,6 +206,42 @@ TEST_F(Storage, LeavesADamagedFileAloneAndStartsFromDefaults) {
   }
 }
 
+// An edit after a load that failed applies but is not written: the file would lose every record
+// it holds. Not at the next save, not at shutdown, not on demand; a reset writes over it.
+TEST_F(Storage, AnEditAfterAFailedLoadLeavesTheFileAsItWas) {
+  const std::string damaged = R"({"version":1,"records":[{"source_name":"sw_a","inverted":true,"lev)";
+  write(damaged);
+  boot();
+  EXPECT_FALSE(keeper->file_loaded(&settings));
+  EXPECT_TRUE(log().has(log().errors, "test.json did not load"));
+  log().clear();
+  settings.update("sw_b", true, 3);
+  keeper->save_immediate();
+  keeper->save_immediate("test");
+  keeper->on_shutdown();
+  EXPECT_EQ(read(), damaged);
+  EXPECT_TRUE(settings.is_dirty());
+  EXPECT_TRUE(log().has(log().errors, "test.json did not load at boot: not written over"));
+
+  keeper->reset_all();
+  EXPECT_TRUE(keeper->file_loaded(&settings));
+  EXPECT_EQ(read(), R"({"version":1,"records":[]})");
+}
+
+// A file that is not there, or that loads, takes the edits.
+TEST_F(Storage, AMissingOrLoadedFileTakesTheEdits) {
+  boot();
+  EXPECT_TRUE(keeper->file_loaded(&settings));
+  settings.update("sw_a", true, 1);
+  keeper->save_immediate();
+  TestSettings &again = reboot();
+  EXPECT_TRUE(keeper->file_loaded(&again));
+  EXPECT_EQ(again.report(), "sw_a=1/1");
+  again.update("sw_b", false, 2);
+  keeper->save_immediate();
+  EXPECT_FALSE(again.is_dirty());
+}
+
 // Not there is an empty start; there but unopenable is a failed load, which nothing writes over.
 TEST_F(Storage, AFileThatWillNotOpenIsAFailedLoadNotAnEmptyOne) {
   if (geteuid() == 0)

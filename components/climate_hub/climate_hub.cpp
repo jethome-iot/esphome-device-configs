@@ -1174,13 +1174,27 @@ std::unique_ptr<GainSetReader> ClimateHub::open_gain_sets(const std::string &id,
 
 bool ClimateHub::append_set_(const std::string &id, const std::string &name, const char *label, GainSet *set,
                              Result *result) {
+  // Looked at once: the web server's task closes a reader at any moment, and only this task opens
+  // one. What waits is written first when nothing reads the file any more, and before the free space
+  // is looked at: an add written straight to a file a waiting drop then deletes would be lost.
+  const bool reading = this->gain_readers_.load() != 0;
+  if (!reading)
+    this->flush_pending_sets_();
   const filesystem_storage_abstract::StorageInfo info = this->storage_info_();
   if (info.valid && info.free_bytes < GAIN_SET_MIN_FREE_BYTES) {
     *result = failure(507, LOW_SPACE);
     return false;
   }
   const std::string path = this->gain_sets_path_(id);
-  uint32_t last = max_gain_set_n(path);
+  // A file a pending drop is about to delete gives no number: the count starts again from it.
+  const bool dropping = std::any_of(this->pending_sets_.begin(), this->pending_sets_.end(),
+                                    [&id](const PendingSets &pending) { return pending.id == id && pending.drop; });
+  uint32_t last = 0;
+  if (!dropping && !max_gain_set_n(path, &last)) {
+    ESP_LOGE(TAG, "Cannot read '%s' to the end: no set is numbered", path.c_str());
+    *result = failure(500, SETS_NOT_WRITTEN);
+    return false;
+  }
   for (const PendingSets &pending : this->pending_sets_) {
     if (pending.id == id)
       last = pending.drop ? 0 : std::max(last, pending.set.n);
@@ -1190,7 +1204,7 @@ bool ClimateHub::append_set_(const std::string &id, const std::string &name, con
   if (now.is_valid())
     set->time = static_cast<int64_t>(now.timestamp);
   set->name = name.empty() ? default_set_name(now, set->direction, label, set->n) : name;
-  if (this->gain_readers_.load() != 0) {
+  if (reading) {
     this->pending_sets_.push_back(PendingSets{id, false, *set});
     return true;
   }
@@ -1299,6 +1313,11 @@ void ClimateHub::save_calibration_(const std::string &id, AutotuneRun *run) {
 }
 
 void ClimateHub::drop_gain_sets_(const std::string &id) {
+  // What still waits under the id belongs to the sets being deleted: written later, before the delete
+  // or after it, it would bring the file back for whatever thermostat gets the id next.
+  this->pending_sets_.erase(std::remove_if(this->pending_sets_.begin(), this->pending_sets_.end(),
+                                           [&id](const PendingSets &pending) { return pending.id == id; }),
+                            this->pending_sets_.end());
   if (this->gain_readers_.load() != 0) {
     this->pending_sets_.push_back(PendingSets{id, true, GainSet{}});
     return;

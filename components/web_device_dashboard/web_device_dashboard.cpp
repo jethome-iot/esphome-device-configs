@@ -2024,6 +2024,12 @@ void WebDeviceDashboard::handle_entity_settings_set_(AsyncWebServerRequest *requ
       message = "Settings storage unavailable";
       return false;
     }
+    // Its file was there at boot and did not load: writing it would drop every record it holds.
+    if (!keeper->file_loaded(settings)) {
+      code = 503;
+      message = "The settings file did not load at boot";
+      return false;
+    }
     if (action != nullptr) {
       void *record = settings->can_delete(doc.as<JsonObject>());
       if (record == nullptr) {

@@ -255,6 +255,8 @@ struct Store {
   config_json::ConfigJsonKeeper keeper;
   // The same settings behind a keeper whose setup() failed: nothing it is handed reaches flash.
   config_json::ConfigJsonKeeper failed;
+  // The same settings behind a keeper whose switch.json was there at boot and did not load.
+  config_json::ConfigJsonKeeper unread;
   TestSettings sw{"switch"};
   TestSettings bs{"binary_sensor"};
   // A type the entity index has no branch for: only switch and binary_sensor are listed.
@@ -264,7 +266,7 @@ struct Store {
 inline Store &store() {
   static Store *instance = [] {
     auto *s = new Store();
-    for (config_json::ConfigJsonKeeper *k : {&s->keeper, &s->failed}) {
+    for (config_json::ConfigJsonKeeper *k : {&s->keeper, &s->failed, &s->unread}) {
       k->add_settings(&s->sw);
       k->add_settings(&s->bs);
       k->add_settings(&s->other);

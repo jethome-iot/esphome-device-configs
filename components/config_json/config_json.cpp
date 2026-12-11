@@ -1,4 +1,5 @@
 #include "config_json.h"
+#include <algorithm>
 #include <sys/stat.h>
 #include "esphome/core/log.h"
 
@@ -39,12 +40,29 @@ void ConfigJsonKeeper::dump_config() {
 }
 
 void ConfigJsonKeeper::load_one(SettingsBaseJson *settings) {
-  settings->load_from_file(this->storage_backend_, this->config_dir_);
+  if (!settings->load_from_file(this->storage_backend_, this->config_dir_)) {
+    this->unreadable_.push_back(settings);
+    ESP_LOGE(TAG, "%s.json did not load: changes to it last until the next reboot", settings->get_key());
+  }
+}
+
+bool ConfigJsonKeeper::file_loaded(SettingsBaseJson *settings) const {
+  return std::find(this->unreadable_.begin(), this->unreadable_.end(), settings) == this->unreadable_.end();
+}
+
+void ConfigJsonKeeper::reset_all() {
+  this->unreadable_.clear();
+  ConfigKeeperBase::reset_all();
 }
 
 void ConfigJsonKeeper::save_one(SettingsBaseJson *settings) {
   if (this->storage_backend_ == nullptr) {
     ESP_LOGE(TAG, "Cannot save: filesystem storage not configured");
+    return;
+  }
+  // Left dirty: the change stays in force until the reboot, and the file stays as it was.
+  if (!this->file_loaded(settings)) {
+    ESP_LOGE(TAG, "%s.json did not load at boot: not written over", settings->get_key());
     return;
   }
   this->ensure_directory_exists_();

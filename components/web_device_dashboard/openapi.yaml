@@ -2004,7 +2004,10 @@ components:
       description: >-
         The `config_json` store has not come up. A write also answers this when
         the store is there but its filesystem never mounted: nothing it accepted
-        would outlive the reboot, so nothing is accepted.
+        would outlive the reboot, so nothing is accepted. A write to a settings
+        type whose file was there at boot and did not load answers it as well:
+        writing the file would drop every record it holds, so it is left for a
+        person to fix (the file API) or a boot that reads it.
       content:
         application/json:
           schema:
@@ -2018,6 +2021,10 @@ components:
               value:
                 success: false
                 error: Settings storage unavailable
+            unread:
+              value:
+                success: false
+                error: The settings file did not load at boot
 
   schemas:
     DeviceInfo:

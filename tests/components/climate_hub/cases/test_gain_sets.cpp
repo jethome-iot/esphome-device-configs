@@ -353,6 +353,191 @@ TEST_F(GainSets, ADeleteHandsBackTheSetItRemoved) {
   EXPECT_EQ(std::vector<uint32_t>{2}, numbers(id));
 }
 
+// A heap that runs out leaves the file as it was and says the rewrite failed: never a set written
+// with a null name, which the next read would drop, and never "not found" for a set it could not
+// read.
+TEST_F(GainSets, ARewriteTheHeapCannotHoldLeavesTheFileAsItWas) {
+  const std::string id = this->start();
+  const std::string text = line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(2, "Spring")) + "\n";
+  this->put_sets(id, text);
+  const std::string name = "Весенний тёплый пол";
+  // The set renamed is the last line, so taking its name is the last thing the rewrite allocates.
+  CountdownAllocator plenty(1000);
+  ASSERT_EQ(GainSetRewrite::DONE, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &plenty));
+  const int needed = 1000 - plenty.left();
+  this->put_sets(id, text);
+
+  CountdownAllocator short_of_the_name(needed - 1);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &short_of_the_name));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+
+  CountdownAllocator none(0);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &none));
+  CountdownAllocator none_for_a_delete(0);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, nullptr, nullptr, &none_for_a_delete));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+  EXPECT_FALSE(file_exists(this->sets_of(id) + ".tmp"));
+}
+
+// The next number comes after the highest one only when every line was read: a line the heap had
+// no room for may hold it, and the number after the rest could be one the file already gives.
+TEST_F(GainSets, TheHighestNumberIsOnlyGivenFromAFileReadToTheEnd) {
+  const std::string id = this->start();
+  uint32_t max = 99;
+  EXPECT_TRUE(max_gain_set_n(this->sets_of(id), &max));
+  EXPECT_EQ(0u, max);
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(5, "Spring")) + "\n" +
+                         line_of(calibrated(2, "Summer")) + "\n");
+  EXPECT_TRUE(max_gain_set_n(this->sets_of(id), &max));
+  EXPECT_EQ(5u, max);
+  CountdownAllocator none(0);
+  EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &none));
+
+  // Room for the first line and no more.
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n");
+  CountdownAllocator plenty(1000);
+  ASSERT_TRUE(max_gain_set_n(this->sets_of(id), &max, &plenty));
+  CountdownAllocator one_line(1000 - plenty.left());
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(5, "Spring")) + "\n");
+  EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &one_line));
+}
+
+// An add finds the file there but cannot read it to its end: no set is numbered, none is written.
+TEST_F(GainSets, AnAddIsRefusedWhenTheFileCannotBeReadToItsEnd) {
+  const std::string id = this->start();
+  // On the host a directory opens and every read of it fails.
+  mkdir(this->gains().c_str(), 0755);
+  mkdir(this->sets_of(id).c_str(), 0755);
+  LogCapture::instance().clear();
+  const Result refused = hub().add_gain_set(id, nullopt, "");
+  EXPECT_EQ(500, refused.code);
+  EXPECT_EQ("The gain sets file could not be written", refused.error);
+  EXPECT_TRUE(LogCapture::instance().has("Cannot read"));
+  EXPECT_EQ(0u, hub().pending_sets());
+  rmdir(this->sets_of(id).c_str());
+}
+
+// A file a pending drop is about to delete is not read for a number: the thermostat created again
+// under that id starts its sets from 1, unreadable as the old file may be.
+TEST_F(GainSets, AFileWaitingToBeDeletedGivesNoNumber) {
+  const std::string id = this->start();
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  ::remove(this->sets_of(id).c_str());
+  mkdir(this->sets_of(id).c_str(), 0755);
+  EXPECT_EQ(1u, add(id).n);
+  reader.reset();
+  rmdir(this->sets_of(id).c_str());
+}
+
+// The listing closes before the loop has written what waits: an add then goes behind the drop, and
+// the set it reports saved is the one the file holds once the drop is done.
+TEST_F(GainSets, AnAddAfterTheReaderClosesGoesBehindTheDrop) {
+  const std::string id = this->start();
+  add(id);
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  ASSERT_EQ(1u, hub().open_readers());
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  ASSERT_EQ(1u, hub().pending_sets()) << "one drop waits for both";
+  reader.reset();
+  ASSERT_EQ(0u, hub().open_readers());
+  EXPECT_EQ(1u, add(id).n);
+  hub().loop();
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// A set waiting for the listing goes with its thermostat when the thermostat is deleted while the
+// listing is still open: only the drop waits, nothing is written before it.
+TEST_F(GainSets, ASetThatWaitsGoesWithItsThermostatWhileTheListingIsOpen) {
+  const std::string id = this->start();
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  add(id);
+  add(id);
+  ASSERT_TRUE(hub().remove(id).ok);
+  EXPECT_EQ(1u, hub().pending_sets()) << "the drop alone";
+  reader.reset();
+  hub().loop();
+  EXPECT_FALSE(file_exists(this->sets_of(id)));
+}
+
+// The listing closes in the middle of an add, after it looked at the readers: the add still goes
+// behind the waiting drop, and is the one set the file holds once the drop is done.
+TEST_F(GainSets, AListingThatClosesDuringAnAddDoesNotLoseIt) {
+  const std::string id = this->start();
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  hub().on_storage_info = [&reader] { reader.reset(); };
+  EXPECT_EQ(1u, add(id).n);
+  hub().on_storage_info = nullptr;
+  ASSERT_EQ(0u, hub().open_readers());
+  hub().loop();
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// What waits is written before the free space is looked at: an add refused for space leaves
+// nothing waiting behind it.
+TEST_F(GainSets, WhatWaitsIsWrittenBeforeAnAddIsRefusedForSpace) {
+  const std::string id = this->start();
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  add(id);
+  ASSERT_EQ(1u, hub().pending_sets());
+  reader.reset();
+  hub().free_bytes = GAIN_SET_MIN_FREE_BYTES - 1;
+  EXPECT_EQ(507, hub().add_gain_set(id, nullopt, "").code);
+  EXPECT_EQ(0u, hub().pending_sets());
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// A set that waited for a listing to close goes with its thermostat when the thermostat is deleted
+// after the listing closed and before it was written: it does not bring the file back.
+TEST_F(GainSets, ASetThatWaitedGoesWithItsThermostat) {
+  const std::string id = this->start();
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  add(id);
+  ASSERT_EQ(1u, hub().pending_sets());
+  reader.reset();
+  ASSERT_TRUE(hub().remove(id).ok);
+  hub().loop();
+  EXPECT_FALSE(file_exists(this->sets_of(id)));
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  EXPECT_EQ(1u, add(id).n);
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// A name that takes its line past what a read takes whole is refused: the set would be cut off at
+// the next read and its number given again.
+TEST_F(GainSets, ARenameThatWouldOverfillItsLineLeavesTheFileAsItWas) {
+  const std::string id = this->start();
+  std::string line = R"({"n":2,"name":"S","direction":"heat","source":"manual","kp":1,"ki":0.001,"kd":0,"note":")";
+  line += std::string(GAIN_SET_LINE_MAX_BYTES - 20 - line.size(), 'z') + R"("})";
+  ASSERT_LE(line.size(), GAIN_SET_LINE_MAX_BYTES);
+  const std::string text = line_of(calibrated(1, "Winter")) + "\n" + line + "\n";
+  this->put_sets(id, text);
+  ASSERT_EQ((std::vector<uint32_t>{1, 2}), numbers(id));
+  const std::string name = "Тёплый пол в детской и в коридоре";
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+  EXPECT_EQ(500, hub().rename_gain_set(id, 2, name).code);
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+}
+
 // A power cut in the middle of an append leaves half a line at the end: it is no set, and the
 // next one goes on a line of its own.
 TEST_F(GainSets, ATornLastLineStaysALineOfItsOwn) {
@@ -598,7 +783,7 @@ TEST_F(GainSets, AddIsRefusedWithTheSentenceThatSaysWhy) {
   const Result unwritten = hub().add_gain_set(id, nullopt, "");
   EXPECT_EQ(500, unwritten.code);
   EXPECT_EQ("The gain sets file could not be written", unwritten.error);
-  EXPECT_TRUE(LogCapture::instance().has("Cannot write"));
+  EXPECT_TRUE(LogCapture::instance().has("Cannot read"));
   ::remove(this->gains().c_str());
 }
 
