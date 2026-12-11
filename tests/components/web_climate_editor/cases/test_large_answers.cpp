@@ -1,6 +1,8 @@
 #include "common.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 // list and status grow with the thermostats and with what their names and entity ids escape to:
@@ -87,15 +89,22 @@ std::string wide_thermostat(char n) {
 
 class LargeAnswers : public Editor {
  protected:
-  // Through the server as call() does, without the copy and the parse it makes afterwards.
-  void fetch(AsyncWebServerRequest &request) {
+  // The largest block `run` takes. Not a template: the hooks are installed once, and each
+  // installed pair would see every block again.
+  void probe(const std::function<void()> &run) {
     static const bool hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
     ASSERT_TRUE(hooked);
-    request.set_header("Host", HOST);
     largest_block.store(0);
     probing.store(true);
-    const bool claimed = this->base.get_server()->dispatch(request);
+    run();
     probing.store(false);
+  }
+
+  // Through the server as call() does, without the copy and the parse it makes afterwards.
+  void fetch(AsyncWebServerRequest &request) {
+    request.set_header("Host", HOST);
+    bool claimed = false;
+    this->probe([&]() { claimed = this->base.get_server()->dispatch(request); });
     ASSERT_TRUE(claimed);
   }
 
@@ -137,6 +146,27 @@ TEST_F(LargeAnswers, StatusLeavesInChunks) {
   std::printf("GET status, 3 wide thermostats: %zu bytes in %zu chunks; largest block %zu\n",
               request.response_body.size(), request.response_prints, largest_block.load());
   expect_chunked(request);
+}
+
+// The body is taken in one block of its size as its first chunk lands. Grown a chunk at a time, a
+// string of 8 KiB needed a block of 11 681 bytes in web_server_idf's full chunks of 1 460, while
+// the one of 5 841 before it was still held.
+TEST_F(LargeAnswers, ABodyIsTakenInOneBlockOfItsSize) {
+  const std::string living_room = LIVING_ROOM;
+  std::string body = living_room + std::string(8192 - living_room.size(), ' ');
+  AsyncWebServerRequest request(HTTP_POST, "/climate-editor/api/save", body);
+  request.set_header("Host", HOST);
+  this->probe([&]() {
+    for (size_t index = 0; index < body.size(); index += 1460) {
+      const size_t len = std::min<size_t>(1460, body.size() - index);
+      this->editor->handleBody(&request, reinterpret_cast<uint8_t *>(&body[index]), len, index, body.size());
+    }
+  });
+  std::printf("POST save, a %zu-byte body taken in chunks of 1460: largest block %zu\n", body.size(),
+              largest_block.load());
+  EXPECT_EQ(largest_block.load(), body.size());
+  this->editor->handleRequest(&request);
+  EXPECT_EQ(request.response_code, 200) << request.response_body;
 }
 
 }  // namespace esphome::web_climate_editor::testing

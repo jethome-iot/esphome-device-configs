@@ -61,7 +61,8 @@ seconds. Nothing was read or written then, and the call can simply be made again
 `ping` answer from build-time data and never wait for the loop. `gains` opens the sets file on the
 loop task and reads it as the answer goes out, a set at a time. `list` and `status` go out 512
 bytes at a time, so neither needs a block of memory its own size; one whose answer did not fit
-the free memory is `503` too, `Device is low on memory; try again`.
+the free memory is `503` too, `Device is low on memory; try again`, and so is a request whose JSON
+body, or the parse of it, did not fit.
 
 | Method | Path | |
 |---|---|---|

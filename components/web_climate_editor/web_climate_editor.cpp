@@ -16,6 +16,9 @@
 #include "esphome/components/climate_hub/param_table.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#ifdef USE_PSRAM
+#include "esphome/components/json/json_util.h"
+#endif
 #ifdef USE_ESP32
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -330,15 +333,19 @@ bool WebClimateEditor::canHandle(AsyncWebServerRequest *request) const {
 void WebClimateEditor::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index,
                                   size_t total) {
   if (index == 0) {
-    this->body_.clear();
+    this->reset_body_();
     this->body_total_ = total;
-    this->body_received_ = 0;
     this->body_too_large_ = total > climate_hub::CONFIG_MAX_BYTES;
+    // All of it at once, or none: a string grown chunk by chunk needs a block up to twice the body
+    // while the old one is still held, and aborts where the heap has none.
+    if (!this->body_too_large_ && total > 0) {
+      this->body_ = static_cast<char *>(this->json_allocator_()->allocate(total));
+      this->body_no_memory_ = this->body_ == nullptr;
+    }
   }
+  if (this->body_ != nullptr && this->body_received_ + len <= this->body_total_)
+    memcpy(this->body_ + this->body_received_, data, len);
   this->body_received_ += len;
-  if (this->body_too_large_)
-    return;
-  this->body_.append(reinterpret_cast<const char *>(data), len);
 }
 
 void WebClimateEditor::handleRequest(AsyncWebServerRequest *request) {
@@ -417,10 +424,13 @@ void WebClimateEditor::handleRequest(AsyncWebServerRequest *request) {
 
 // Releases the buffer rather than keep a request's worth of heap between calls.
 void WebClimateEditor::reset_body_() {
-  std::string().swap(this->body_);
+  if (this->body_ != nullptr)
+    this->json_allocator_()->deallocate(this->body_);
+  this->body_ = nullptr;
   this->body_total_ = 0;
   this->body_received_ = 0;
   this->body_too_large_ = false;
+  this->body_no_memory_ = false;
 }
 
 bool WebClimateEditor::check_method_(AsyncWebServerRequest *request, const Route &route) {
@@ -502,13 +512,23 @@ bool WebClimateEditor::read_set_name_(AsyncWebServerRequest *request, bool requi
     this->send_error_(request, "Request body over 8 KiB", 413);
     return false;
   }
-  if (this->body_.empty()) {
+  if (this->body_no_memory_) {
+    ESP_LOGW(TAG, "No room for a %u-byte body", static_cast<unsigned>(this->body_total_));
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return false;
+  }
+  if (this->body_ == nullptr) {
     if (required)
       this->send_error_(request, "Empty request body");
     return !required;
   }
-  JsonDocument doc;
-  const DeserializationError parsed = deserializeJson(doc, this->body_, DeserializationOption::NestingLimit(2));
+  JsonDocument doc(this->json_allocator_());
+  const DeserializationError parsed = deserializeJson(doc, static_cast<const char *>(this->body_), this->body_received_,
+                                                      DeserializationOption::NestingLimit(2));
+  if (parsed == DeserializationError::NoMemory) {
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return false;
+  }
   if (parsed) {
     this->send_error_(request, std::string("JSON parse error: ") + parsed.c_str());
     return false;
@@ -751,7 +771,12 @@ void WebClimateEditor::handle_document_(AsyncWebServerRequest *request, bool imp
     this->send_error_(request, "Request body over 8 KiB", 413);
     return;
   }
-  if (this->body_.empty()) {
+  if (this->body_no_memory_) {
+    ESP_LOGW(TAG, "No room for a %u-byte body", static_cast<unsigned>(this->body_total_));
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return;
+  }
+  if (this->body_ == nullptr) {
     this->send_error_(request, "Empty request body");
     return;
   }
@@ -764,10 +789,16 @@ void WebClimateEditor::handle_document_(AsyncWebServerRequest *request, bool imp
   std::string json;
   std::string error;
   int code = 400;
+  bool low_memory = false;
   // Parsed on the loop task too: its stack has the room, the server task's has little.
   const bool ran = this->hub_->run_on_loop([&]() {
-    JsonDocument doc;
-    const DeserializationError parsed = deserializeJson(doc, this->body_);
+    JsonDocument doc(this->json_allocator_());
+    const DeserializationError parsed =
+        deserializeJson(doc, static_cast<const char *>(this->body_), this->body_received_);
+    if (parsed == DeserializationError::NoMemory) {
+      low_memory = true;
+      return true;
+    }
     if (parsed) {
       error = std::string("JSON parse error: ") + parsed.c_str();
       return true;
@@ -807,6 +838,10 @@ void WebClimateEditor::handle_document_(AsyncWebServerRequest *request, bool imp
     serializeJson(answer, json);
     return true;
   });
+  if (ran && low_memory) {
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return;
+  }
   this->answer_(request, ran, code, error, json);
 }
 
@@ -1296,6 +1331,15 @@ void WebClimateEditor::send_status_(AsyncWebServerRequest *request, const char *
   if (allow != nullptr)
     response->addHeader("Allow", allow);
   request->send(response);
+#endif
+}
+
+ArduinoJson::Allocator *WebClimateEditor::json_allocator_() const {
+#ifdef USE_PSRAM
+  static json::SpiRamAllocator allocator;
+  return &allocator;
+#else
+  return ArduinoJson::detail::DefaultAllocator::instance();
 #endif
 }
 
