@@ -539,7 +539,8 @@ paths:
         "503":
           description: >-
             Nothing was written: the storage is not mounted, the file could not be
-            read just now, or the write failed (`Storage unavailable`); the device
+            read just now, a broken file could not be renamed aside, or the write failed
+            (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
             (`Device is low on memory; try again`); the file was written by newer firmware and is
             left as it is; the device was too busy (`Device busy`); or the

@@ -440,6 +440,11 @@ TEST_F(ComponentTest, AnUnreadableFileThatCannotBeMovedStaysAndRunsNothing) {
   EXPECT_EQ(read_text(this->file()), "garbage");
   EXPECT_EQ(LogCapture::instance().count("could not be read, nor renamed"), 1u);
   EXPECT_EQ(this->get()["file_error"], "unreadable");
+  // A save would write over the bytes the rename is there to keep: it is refused, as a clear is.
+  EXPECT_EQ(this->post(R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})").result, Result::STORAGE);
+  EXPECT_EQ(this->post(R"({"slot":1,"action":"clear"})").result, Result::STORAGE);
+  EXPECT_EQ(read_text(this->file()), "garbage");
+  EXPECT_EQ(this->get()["file_error"], "unreadable");
 }
 
 // A GET looks at the file as the periodic check does: it reads it again only once it changed.

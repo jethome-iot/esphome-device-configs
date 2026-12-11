@@ -665,6 +665,9 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
     return answer(Result::LOW_MEMORY, LOW_MEMORY);
   if (file.status == SlotFile::Status::FAILED)
     return answer(Result::STORAGE, "Storage unavailable");
+  // Broken and not renamed aside: the write would replace the bytes the rename is there to keep.
+  if (file.status == SlotFile::Status::UNREADABLE && this->file_status_ == SlotFile::Status::UNREADABLE)
+    return answer(Result::STORAGE, "Storage unavailable");
   this->take_saved_(file);
   if (file.status == SlotFile::Status::NEWER)
     return answer(Result::NEWER_FILE, "The subscriptions file was written by newer firmware; it is left as it is");
