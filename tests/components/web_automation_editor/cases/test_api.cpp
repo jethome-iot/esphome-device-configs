@@ -1,5 +1,6 @@
 #include "common.h"
 #include <cstdio>
+#include <cstdlib>
 #include "esphome/components/automations/automation_config.h"
 
 namespace esphome::web_automation_editor::testing {
@@ -161,6 +162,51 @@ TEST_F(Editor, SaveRefusesABodyOverTheFileLimit) {
   EXPECT_TRUE(this->files().empty());
   // The refusal leaves nothing behind for the next request.
   EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+// A heap that hands out `left` bytes in all, then refuses.
+struct BudgetAllocator : ArduinoJson::Allocator {
+  explicit BudgetAllocator(size_t budget) : left(budget) {}
+  void *allocate(size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return realloc(ptr, size);
+  }
+  size_t left;
+};
+
+// The body is taken whole or not at all: on a heap that cannot hold it, the save is refused as a
+// moment's shortage, and nothing changes.
+TEST_F(Editor, ABodyTheHeapCannotHoldIsRefused) {
+  BudgetAllocator none(0);
+  this->editor->allocator = &none;
+  Reply reply = this->post("save", PORCH_LIGHT);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
+  // The refusal leaves nothing behind for the next request.
+  EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+TEST_F(Editor, ABodyTheParserRunsOutOfHeapOnIsRefused) {
+  const std::string body = PORCH_LIGHT;
+  BudgetAllocator tight(body.size() + 64);
+  this->editor->allocator = &tight;
+  Reply reply = this->post("save", body);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
 }
 
 // web_server_idf never reaches handleRequest when the receive fails midway, so the buffer

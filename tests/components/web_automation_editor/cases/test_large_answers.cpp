@@ -1,6 +1,8 @@
 #include "common.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -78,19 +80,26 @@ std::string busy_rule(int n) {
 
 class LargeAnswers : public Editor {
  protected:
-  // Through the server as call() does, without the copy and the parse it makes afterwards.
-  void fetch(AsyncWebServerRequest &request) {
+  // Counts what `run` takes: largest_block and peak_live. Not a template: the hooks are installed
+  // once, and each installed pair would count every block again.
+  void probe(const std::function<void()> &run) {
     static const bool hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
     ASSERT_TRUE(hooked);
-    request.set_header("Host", HOST);
     largest_block.store(0);
     for (size_t i = 0; i < SLOTS; i++)
       slot_ptr[i] = nullptr;
     live = 0;
     peak_live = 0;
     probing.store(true);
-    const bool claimed = this->base.get_server()->dispatch(request);
+    run();
     probing.store(false);
+  }
+
+  // Through the server as call() does, without the copy and the parse it makes afterwards.
+  void fetch(AsyncWebServerRequest &request) {
+    request.set_header("Host", HOST);
+    bool claimed = false;
+    this->probe([&]() { claimed = this->base.get_server()->dispatch(request); });
     ASSERT_TRUE(claimed);
   }
 
@@ -263,6 +272,29 @@ TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
     EXPECT_GT(request.response_body.size(), 28000u);
     EXPECT_LT(peak_live, 16384u) << route;
   }
+}
+
+// The body is taken in one block of its size as its first chunk lands. Grown a chunk at a time, a
+// string of 16 KB needed a block of 23 361 bytes in web_server_idf's full chunks of 1 460, while the one
+// of 11 681 before it was still held, and the board aborted there on a heap that had no such block
+// (#402's bench).
+TEST_F(SaveFootprint, ABodyIsTakenInOneBlockOfItsSize) {
+  std::string body = R"({"name":")" + std::string(15800, 'n') +
+                     R"(","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
+  request.set_header("Host", HOST);
+  this->probe([&]() {
+    for (size_t index = 0; index < body.size(); index += 1460) {
+      const size_t len = std::min<size_t>(1460, body.size() - index);
+      this->editor->handleBody(&request, reinterpret_cast<uint8_t *>(&body[index]), len, index, body.size());
+    }
+  });
+  std::printf("POST save, a %zu-byte body taken in chunks of 1460: largest block %zu, peak alive %zu\n", body.size(),
+              largest_block.load(), peak_live);
+  EXPECT_EQ(largest_block.load(), body.size());
+  EXPECT_EQ(peak_live, body.size());
+  this->editor->handleRequest(&request);
+  EXPECT_EQ(request.response_code, 200) << request.response_body;
 }
 
 TEST_F(SaveFootprint, ALongNameIsHeldAFewTimesAtMost) {

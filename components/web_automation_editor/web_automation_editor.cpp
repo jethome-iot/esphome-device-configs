@@ -1,6 +1,7 @@
 #include "web_automation_editor.h"
 #include <ArduinoJson.h>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -12,6 +13,9 @@
 #include "esphome/core/log.h"
 #ifdef USE_CLIMATE_HUB
 #include "esphome/components/climate_hub/climate_hub.h"
+#endif
+#ifdef USE_PSRAM
+#include "esphome/components/json/json_util.h"
 #endif
 
 namespace esphome::web_automation_editor {
@@ -125,15 +129,19 @@ bool WebAutomationEditor::canHandle(AsyncWebServerRequest *request) const {
 void WebAutomationEditor::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index,
                                      size_t total) {
   if (index == 0) {
-    this->body_.clear();
+    this->reset_body_();
     this->body_total_ = total;
-    this->body_received_ = 0;
     this->body_too_large_ = total > MAX_BODY_BYTES;
+    // All of it at once, or none: a string grown chunk by chunk needs a block up to twice the body
+    // while the old one is still held, and aborts where the heap has none.
+    if (!this->body_too_large_ && total > 0) {
+      this->body_ = static_cast<char *>(this->json_allocator_()->allocate(total));
+      this->body_no_memory_ = this->body_ == nullptr;
+    }
   }
+  if (this->body_ != nullptr && this->body_received_ + len <= this->body_total_)
+    memcpy(this->body_ + this->body_received_, data, len);
   this->body_received_ += len;
-  if (this->body_too_large_)
-    return;
-  this->body_.append(reinterpret_cast<const char *>(data), len);
 }
 
 void WebAutomationEditor::handleRequest(AsyncWebServerRequest *request) {
@@ -184,10 +192,13 @@ void WebAutomationEditor::handleRequest(AsyncWebServerRequest *request) {
 
 // Releases the buffer rather than keep a request's worth of heap between calls.
 void WebAutomationEditor::reset_body_() {
-  std::string().swap(this->body_);
+  if (this->body_ != nullptr)
+    this->json_allocator_()->deallocate(this->body_);
+  this->body_ = nullptr;
   this->body_total_ = 0;
   this->body_received_ = 0;
   this->body_too_large_ = false;
+  this->body_no_memory_ = false;
 }
 
 // The whole parameter, decimal, non-zero, within uint32_t: "1junk" is not rule 1.
@@ -289,17 +300,27 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
                        R"({"success":false,"error":"Request body over 16 KiB"})");
     return;
   }
-  if (this->body_.empty()) {
+  if (this->body_no_memory_) {
+    ESP_LOGW(TAG, "No room for a %u-byte body", static_cast<unsigned>(this->body_total_));
+    this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+    return;
+  }
+  if (this->body_ == nullptr) {
     this->send_error_(request, "Empty request body");
     return;
   }
   automations::AutomationConfig config;
   {
-    JsonDocument doc;
-    const DeserializationError error = deserializeJson(doc, this->body_);
+    JsonDocument doc(this->json_allocator_());
+    const DeserializationError error =
+        deserializeJson(doc, static_cast<const char *>(this->body_), this->body_received_);
     // Parsed: the body and then the document give their room back before the rule is checked and
     // written, which holds it once more as its file.
     this->reset_body_();
+    if (error == DeserializationError::NoMemory) {
+      this->send_status_(request, "503 Service Unavailable", nullptr, LOW_MEMORY);
+      return;
+    }
     if (error) {
       this->send_error_(request, std::string("JSON parse error: ") + error.c_str());
       return;
@@ -621,6 +642,15 @@ void WebAutomationEditor::send_status_(AsyncWebServerRequest *request, const cha
 // On the loop task, as upstream's web OTA does: the teardown must not race the loop.
 void WebAutomationEditor::reboot_() {
   this->set_timeout(100, []() { App.safe_reboot(); });
+}
+
+ArduinoJson::Allocator *WebAutomationEditor::json_allocator_() const {
+#ifdef USE_PSRAM
+  static json::SpiRamAllocator allocator;
+  return &allocator;
+#else
+  return ArduinoJson::detail::DefaultAllocator::instance();
+#endif
 }
 
 }  // namespace esphome::web_automation_editor
