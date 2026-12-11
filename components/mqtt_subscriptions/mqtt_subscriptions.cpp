@@ -373,8 +373,10 @@ bool MqttSubscriptions::read_bytes_(const std::string &path, size_t size, std::s
 MqttSubscriptions::Heap MqttSubscriptions::heap_() const {
   Heap heap;
 #ifdef USE_ESP32
-  heap.free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  heap.largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  // What new and std::string draw on: MALLOC_CAP_INTERNAL alone also counts IRAM that only 32-bit
+  // loads can use, so a check would pass on bytes no allocation here can take.
+  heap.free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  heap.largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   // json::SpiRamAllocator takes PSRAM first and falls back to internal RAM.
   heap.psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0;
 #endif
