@@ -59,10 +59,12 @@ paths:
       operationId: listAutomations
       summary: Every rule, summarized.
       description: >-
-        The rules are read a few at a time and sent as they are read: once the
-        first part is out, a loop task that stops taking the reads or a part
-        that does not fit the free memory ends the body short of valid JSON,
-        which a client treats as a failed read.
+        The rule ids are read first, then the rules a few at a time, sent as
+        they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed read.
       responses:
         "200":
           description: The rules.
@@ -253,10 +255,12 @@ paths:
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
         file rule by rule through `/save`, with the `id` dropped so each is created.
-        The rules are read a few at a time and sent as they are read: once the
-        first part is out, a loop task that stops taking the reads or a part
-        that does not fit the free memory ends the body short of valid JSON,
-        which a client treats as a failed export.
+        The rule ids are read first, then the rules a few at a time, sent as
+        they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed export.
       responses:
         "200":
           description: The rules.
@@ -427,8 +431,8 @@ components:
     Busy:
       description: >-
         The loop task, which owns the rules and the thermostats, did not take
-        the request within five seconds (`Device busy`), or a read's answer, or
-        a save's body or the parse of it, did not fit the free memory (`Device is
+        the request within five seconds (`Device busy`), or a get's answer, or a
+        save's body or the parse of it, did not fit the free memory (`Device is
         low on memory; try again`). Nothing was read or written; the call can be
         made again.
       content:

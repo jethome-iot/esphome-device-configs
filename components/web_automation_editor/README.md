@@ -59,9 +59,11 @@ simply be made again. A `get` whose answer did not fit the free memory is `503` 
 low on memory; try again`, and so is a `save` whose body, or the parse of it, did not fit.
 
 Answers go out 512 bytes at a time, so none needs a block of memory its own size, however many
-rules there are. `list` and `export` read the rules a few at a time, so neither holds all of them in
-memory at once either: once the first part is out, a loop task that stops taking the reads, or a part
-that does not fit the free memory, ends the answer short of valid JSON, and the call can be made again.
+rules there are. `list` and `export` read the rule ids, then the rules a few at a time, so neither
+holds all of them in memory at once either. A loop task that does not take the ids is `503`; once
+they are read the answer is `200`, and a loop task that stops taking the reads, or a part that does
+not fit the free memory, ends it short of valid JSON, the first part included, and the call can be
+made again.
 
 | Method | Path | |
 |---|---|---|
