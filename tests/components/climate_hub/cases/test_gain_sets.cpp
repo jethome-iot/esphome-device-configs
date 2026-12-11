@@ -433,6 +433,22 @@ TEST_F(GainSets, AFileWaitingToBeDeletedGivesNoNumber) {
   rmdir(this->sets_of(id).c_str());
 }
 
+// The listing closes before the loop has written what waits: an add then goes behind the drop, and
+// the set it reports saved is the one the file holds once the drop is done.
+TEST_F(GainSets, AnAddAfterTheReaderClosesGoesBehindTheDrop) {
+  const std::string id = this->start();
+  add(id);
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  reader.reset();
+  EXPECT_EQ(1u, add(id).n);
+  hub().loop();
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
 // A name that takes its line past what a read takes whole is refused: the set would be cut off at
 // the next read and its number given again.
 TEST_F(GainSets, ARenameThatWouldOverfillItsLineLeavesTheFileAsItWas) {

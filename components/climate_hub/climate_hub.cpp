@@ -1179,6 +1179,10 @@ bool ClimateHub::append_set_(const std::string &id, const std::string &name, con
     *result = failure(507, LOW_SPACE);
     return false;
   }
+  // What waits is written first when nothing reads the file any more: an add written straight to a
+  // file a waiting drop then deletes would be lost.
+  if (this->gain_readers_.load() == 0)
+    this->flush_pending_sets_();
   const std::string path = this->gain_sets_path_(id);
   // A file a pending drop is about to delete gives no number: the count starts again from it.
   const bool dropping = std::any_of(this->pending_sets_.begin(), this->pending_sets_.end(),
