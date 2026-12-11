@@ -42,6 +42,9 @@ class Routes : public Settings {
  protected:
   void SetUp() override {
     Settings::SetUp();
+    // web_origin_guard serves a Host only when it names this device, as device.local does (#107).
+    static const bool named = (App.pre_setup("device", 6, "", 0), true);
+    (void) named;
     this->dashboard = std::make_unique<TestDashboard>(&this->base);
     this->dashboard->set_meter_settings(&this->rig->settings);
     this->dashboard->setup();
@@ -50,8 +53,7 @@ class Routes : public Settings {
   Reply call(http_method method, const std::string &url, const std::string &body = "",
              const std::string &content_type = "application/json") {
     AsyncWebServerRequest request(method, url, body, content_type);
-    // No Host: the suite runs no App.pre_setup(), so there is no node name for one to match, and
-    // web_origin_guard lets a request without Host through that step.
+    request.set_header("Host", "device.local");
     EXPECT_TRUE(this->base.get_server()->dispatch(request));
     Reply reply;
     reply.code = request.response_code;
