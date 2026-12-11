@@ -110,8 +110,8 @@ class LineReader {
 
 /// The highest `n` in the file, of a set or of any line that carries one, 0 for none: the next
 /// set takes the one after.
-/// False when a line could not be read, the heap having no room for it or the read failing: `max`
-/// is then no number to count on.
+/// False when the file is there and will not open, or a line could not be read, the heap having no
+/// room for it or the read failing: `max` is then no number to count on. No file is true with 0.
 bool max_gain_set_n(const std::string &path, uint32_t *max,
                     ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 
@@ -126,8 +126,8 @@ enum class GainSetRewrite : uint8_t { DONE, NOT_FOUND, FAILED };
 /// Writes the file again beside itself and renames it over the old one, without the set `n`, or
 /// with `name` as its name: every other line as it was, one that is no set too. A removed set
 /// whose number was the highest leaves a line that keeps it. `changed` gets the set as it is now.
-/// FAILED leaves the file as it was: a write that fails, or a heap with no room to read a line or
-/// to take the name.
+/// FAILED leaves the file as it was: a write that fails, a heap with no room to read a line or to
+/// take the name, or a name that would take its line past GAIN_SET_LINE_MAX_BYTES.
 GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed,
                                  ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 

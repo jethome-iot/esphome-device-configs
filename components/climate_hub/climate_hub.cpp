@@ -1180,8 +1180,11 @@ bool ClimateHub::append_set_(const std::string &id, const std::string &name, con
     return false;
   }
   const std::string path = this->gain_sets_path_(id);
-  uint32_t last;
-  if (!max_gain_set_n(path, &last)) {
+  // A file a pending drop is about to delete gives no number: the count starts again from it.
+  const bool dropping = std::any_of(this->pending_sets_.begin(), this->pending_sets_.end(),
+                                    [&id](const PendingSets &pending) { return pending.id == id && pending.drop; });
+  uint32_t last = 0;
+  if (!dropping && !max_gain_set_n(path, &last)) {
     ESP_LOGE(TAG, "Cannot read '%s' to the end: no set is numbered", path.c_str());
     *result = failure(500, SETS_NOT_WRITTEN);
     return false;

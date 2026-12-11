@@ -392,6 +392,45 @@ TEST_F(GainSets, TheHighestNumberIsOnlyGivenFromAFileReadToTheEnd) {
   EXPECT_EQ(5u, max);
   CountdownAllocator none(0);
   EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &none));
+
+  // Room for the first line and no more.
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n");
+  CountdownAllocator plenty(1000);
+  ASSERT_TRUE(max_gain_set_n(this->sets_of(id), &max, &plenty));
+  CountdownAllocator one_line(1000 - plenty.left());
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(5, "Spring")) + "\n");
+  EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &one_line));
+}
+
+// An add finds the file there but cannot read it to its end: no set is numbered, none is written.
+TEST_F(GainSets, AnAddIsRefusedWhenTheFileCannotBeReadToItsEnd) {
+  const std::string id = this->start();
+  // On the host a directory opens and every read of it fails.
+  mkdir(this->gains().c_str(), 0755);
+  mkdir(this->sets_of(id).c_str(), 0755);
+  LogCapture::instance().clear();
+  const Result refused = hub().add_gain_set(id, nullopt, "");
+  EXPECT_EQ(500, refused.code);
+  EXPECT_EQ("The gain sets file could not be written", refused.error);
+  EXPECT_TRUE(LogCapture::instance().has("Cannot read"));
+  EXPECT_EQ(0u, hub().pending_sets());
+  rmdir(this->sets_of(id).c_str());
+}
+
+// A file a pending drop is about to delete is not read for a number: the thermostat created again
+// under that id starts its sets from 1, unreadable as the old file may be.
+TEST_F(GainSets, AFileWaitingToBeDeletedGivesNoNumber) {
+  const std::string id = this->start();
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  ::remove(this->sets_of(id).c_str());
+  mkdir(this->sets_of(id).c_str(), 0755);
+  EXPECT_EQ(1u, add(id).n);
+  reader.reset();
+  rmdir(this->sets_of(id).c_str());
 }
 
 // A name that takes its line past what a read takes whole is refused: the set would be cut off at
@@ -656,7 +695,7 @@ TEST_F(GainSets, AddIsRefusedWithTheSentenceThatSaysWhy) {
   const Result unwritten = hub().add_gain_set(id, nullopt, "");
   EXPECT_EQ(500, unwritten.code);
   EXPECT_EQ("The gain sets file could not be written", unwritten.error);
-  EXPECT_TRUE(LogCapture::instance().has("Cannot write"));
+  EXPECT_TRUE(LogCapture::instance().has("Cannot read"));
   ::remove(this->gains().c_str());
 }
 

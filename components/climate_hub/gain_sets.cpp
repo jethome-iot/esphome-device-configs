@@ -1,5 +1,6 @@
 #include "gain_sets.h"
 #include <algorithm>
+#include <cerrno>
 #include <cinttypes>
 #include <cstring>
 
@@ -306,9 +307,11 @@ bool LineReader::rest(const std::function<bool(const char *, size_t)> &sink) {
 
 bool max_gain_set_n(const std::string &path, uint32_t *max, ArduinoJson::Allocator *allocator) {
   *max = 0;
+  errno = 0;
   FILE *file = fopen(path.c_str(), "r");
+  // No file is no set; one that is there and will not open may hold any number.
   if (file == nullptr)
-    return true;
+    return errno == ENOENT;
   LineReader lines(file, GAIN_SET_LINE_MAX_BYTES);
   std::string line;
   bool whole;
