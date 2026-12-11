@@ -1,0 +1,130 @@
+# Google Test binary for components/atm90e32, built through esphome compile by tests/run.py.
+# Nothing declared here is set up: the cases build the component themselves and drive it over a
+# fake ATM90E32AS. The spi: block is the harness stand-in, which only makes the component compile
+# on the host; no bus is opened.
+esphome:
+  name: atm90e32-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  libraries: ["google/googletest@^1.15.2"]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+
+host:
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: ../../../components
+    components: [atm90e32]
+  - source: ../../harness/components
+    components: [spi]
+
+spi:
+  - id: meter_spi
+
+sensor:
+  - platform: atm90e32
+    id: meter
+    spi_id: meter_spi
+    cs_pin: 15
+    line_frequency: 50Hz
+    irq0_pin:
+      number: 34
+      inverted: true
+    warnout_pin:
+      number: 39
+      inverted: true
+    thresholds:
+      voltage_phase_loss_v: 100
+      neutral_current_warning: 20
+    neutral_current:
+      name: Neutral Current
+    total_active_power:
+      name: Total Power
+    total_reactive_power:
+      name: Total Reactive Power
+    total_apparent_power:
+      name: Total Apparent Power
+    total_power_factor:
+      name: Total Power Factor
+    total_fundamental_power:
+      name: Total Fundamental Power
+    total_harmonic_power:
+      name: Total Harmonic Power
+    total_forward_active_energy:
+      name: Total Energy
+    total_reverse_active_energy:
+      name: Total Returned Energy
+    total_forward_reactive_energy:
+      name: Total Reactive Energy
+    total_reverse_reactive_energy:
+      name: Total Returned Reactive Energy
+    total_apparent_energy:
+      name: Total Apparent Energy
+    total_forward_fundamental_energy:
+      name: Total Fundamental Energy
+    total_reverse_harmonic_energy:
+      name: Total Returned Harmonic Energy
+    phase_a:
+      voltage:
+        name: Voltage L1
+      voltage_phase_angle:
+        name: Voltage Angle L1
+      peak_voltage:
+        name: Peak Voltage L1
+      fundamental_power:
+        name: Fundamental Power L1
+      forward_reactive_energy:
+        name: Reactive Energy L1
+      reverse_reactive_energy:
+        name: Returned Reactive Energy L1
+      apparent_energy:
+        name: Apparent Energy L1
+      forward_harmonic_energy:
+        name: Harmonic Energy L1
+      reverse_fundamental_energy:
+        name: Returned Fundamental Energy L1
+
+binary_sensor:
+  - platform: atm90e32
+    atm90e32_id: meter
+    phase_a:
+      over_current:
+        name: Over Current L1
+      active_energy_reverse:
+        name: Reverse Energy L1
+    neutral_over_current:
+      name: Neutral Over Current
+    configuration_crc_error:
+      name: Configuration CRC Error
+    warning:
+      name: Meter Warning
+
+# Upstream's number and text_sensor platforms, so their code is compiled and their codegen run.
+number:
+  - platform: atm90e32
+    id: meter
+    reference_voltage:
+      phase_a:
+        name: Reference Voltage L1
+    reference_current:
+      phase_a:
+        name: Reference Current L1
+
+text_sensor:
+  - platform: atm90e32
+    id: meter
+    phase_status:
+      phase_a:
+        name: Status L1
+    frequency_status:
+      name: Frequency Status

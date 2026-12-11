@@ -1,0 +1,279 @@
+"""The component's YAML schema, which this copy keeps as upstream's: its defaults and refusals."""
+
+import unittest
+from pathlib import Path
+
+import esphome.config_validation as cv
+from esphome import loader
+
+COMPONENTS = Path(__file__).resolve().parents[3] / "components"
+loader.install_meta_finder(COMPONENTS)
+
+from esphome.components.atm90e32 import binary_sensor as flags  # noqa: E402
+from esphome.components.atm90e32 import extra_config, extra_sensors  # noqa: E402
+from esphome.components.atm90e32 import sensor as atm90e32  # noqa: E402
+
+
+class Copy(unittest.TestCase):
+    def test_the_schema_is_this_repository_s_copy(self):
+        self.assertEqual(
+            Path(atm90e32.__file__).resolve(), COMPONENTS / "atm90e32" / "sensor.py"
+        )
+
+
+class PhaseSchema(unittest.TestCase):
+    def test_a_phase_with_no_keys_gets_upstream_s_gains_and_zero_offsets(self):
+        config = atm90e32.ATM90E32_PHASE_SCHEMA({})
+        self.assertEqual(config["gain_voltage"], 7305)
+        self.assertEqual(config["gain_ct"], 27961)
+        for key in (
+            "offset_voltage",
+            "offset_current",
+            "offset_active_power",
+            "offset_reactive_power",
+        ):
+            self.assertEqual(config[key], 0)
+
+    def test_a_gain_past_16_bits_is_refused(self):
+        for key in ("gain_voltage", "gain_ct"):
+            with (
+                self.subTest(key=key),
+                self.assertRaisesRegex(cv.Invalid, "65535"),
+            ):
+                atm90e32.ATM90E32_PHASE_SCHEMA({key: 65536})
+
+
+class ThresholdsSchema(unittest.TestCase):
+    def test_sag_given_both_as_a_percentage_and_in_volts_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "voltage_sag_threshold"):
+            atm90e32.THRESHOLDS_SCHEMA({"voltage_sag_pct": "80%", "voltage_sag_v": 180})
+
+    def test_a_current_peak_past_the_register_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "65.53"):
+            atm90e32.THRESHOLDS_SCHEMA({"current_peak": 70})
+
+
+class AddedPhaseSensors(unittest.TestCase):
+    KEYS = (
+        "voltage_phase_angle",
+        "peak_voltage",
+        "fundamental_power",
+        "forward_reactive_energy",
+        "reverse_reactive_energy",
+        "apparent_energy",
+        "forward_fundamental_energy",
+        "reverse_fundamental_energy",
+        "forward_harmonic_energy",
+        "reverse_harmonic_energy",
+    )
+
+    def test_each_added_sensor_is_accepted_on_a_phase(self):
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                config = atm90e32.ATM90E32_PHASE_SCHEMA({key: {"name": key}})
+                self.assertIn(key, config)
+
+    def test_an_added_sensor_that_is_not_a_sensor_block_is_refused(self):
+        for key in self.KEYS:
+            with self.subTest(key=key), self.assertRaises(cv.Invalid):
+                atm90e32.ATM90E32_PHASE_SCHEMA({key: 5})
+
+    def test_the_energies_count_up_and_carry_their_units(self):
+        config = atm90e32.ATM90E32_PHASE_SCHEMA(
+            {
+                "forward_reactive_energy": {"name": "q"},
+                "apparent_energy": {"name": "s"},
+            }
+        )
+        self.assertEqual(
+            config["forward_reactive_energy"]["unit_of_measurement"], "varh"
+        )
+        self.assertEqual(
+            config["forward_reactive_energy"]["state_class"], "total_increasing"
+        )
+        self.assertEqual(config["apparent_energy"]["unit_of_measurement"], "VAh")
+        self.assertNotIn("device_class", config["apparent_energy"])
+
+
+class AddedChipSensors(unittest.TestCase):
+    def test_each_whole_meter_sensor_is_accepted(self):
+        for key in extra_sensors.CHIP_SENSORS:
+            with self.subTest(key=key):
+                config = extra_sensors.CHIP_SCHEMA({key: {"name": key}})
+                self.assertIn(key, config)
+
+    def test_a_whole_meter_sensor_that_is_not_a_sensor_block_is_refused(self):
+        for key in extra_sensors.CHIP_SENSORS:
+            with self.subTest(key=key), self.assertRaises(cv.Invalid):
+                extra_sensors.CHIP_SCHEMA({key: 5})
+
+    def test_the_platform_schema_takes_them_beside_upstream_s_keys(self):
+        keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
+        for key in extra_sensors.CHIP_SENSORS:
+            self.assertIn(key, keys)
+        self.assertIn("frequency", keys)
+
+
+class StatusFlags(unittest.TestCase):
+    def test_every_flag_names_a_register_and_a_bit_the_datasheet_has(self):
+        for key, (reg, *bits) in flags.PHASE_FLAGS.items():
+            with self.subTest(key=key):
+                self.assertIn(reg, (flags.EMMSTATE0, flags.EMMSTATE1))
+                self.assertEqual(len(bits), 3)
+                self.assertTrue(all(0 <= b <= 15 for b in bits))
+        for key, (reg, bit) in flags.CHIP_FLAGS.items():
+            with self.subTest(key=key):
+                self.assertIn(reg, (0, 1, 2, 3))
+                self.assertTrue(0 <= bit <= 15)
+
+    def test_no_two_flags_share_a_bit(self):
+        seen = set()
+        for reg, *bits in flags.PHASE_FLAGS.values():
+            seen.update((reg, b) for b in bits)
+        for reg, bit in flags.CHIP_FLAGS.values():
+            self.assertNotIn((reg, bit), seen)
+            seen.add((reg, bit))
+        self.assertEqual(len(seen), 3 * len(flags.PHASE_FLAGS) + len(flags.CHIP_FLAGS))
+
+    def test_phase_flags_sit_under_a_phase_and_whole_meter_flags_at_the_top(self):
+        top = {str(k) for k in flags.CONFIG_SCHEMA.schema}
+        phase = {str(k) for k in flags.PHASE_SCHEMA.schema}
+        self.assertEqual(phase, set(flags.PHASE_FLAGS))
+        self.assertTrue(set(flags.CHIP_FLAGS) <= top)
+        self.assertFalse(set(flags.PHASE_FLAGS) & top)
+
+    def test_the_problems_are_diagnostic_problem_sensors(self):
+        config = flags.PHASE_SCHEMA({"phase_loss": {"name": "loss"}})
+        self.assertEqual(config["phase_loss"]["device_class"], "problem")
+        config = flags.PHASE_SCHEMA({"active_energy_reverse": {"name": "rev"}})
+        self.assertNotIn("device_class", config["active_energy_reverse"])
+
+
+class FlagTable(unittest.TestCase):
+    def test_the_limit_is_the_component_s_table(self):
+        header = (COMPONENTS / "atm90e32" / "atm90e32.h").read_text()
+        self.assertIn(f"JH_MAX_FLAGS = {flags.MAX_FLAGS};", header)
+
+    def test_every_flag_once_fits(self):
+        self.assertLessEqual(
+            3 * len(flags.PHASE_FLAGS) + len(flags.CHIP_FLAGS), flags.MAX_FLAGS
+        )
+
+    def run_final(self, entries, meter="meter"):
+        from esphome import final_validate as fv
+
+        token = fv.full_config.set({"binary_sensor": entries})
+        try:
+            return flags._final_validate({flags.CONF_ATM90E32_ID: meter})
+        finally:
+            fv.full_config.reset(token)
+
+    def all_flags(self, meter):
+        entry = {"platform": "atm90e32", flags.CONF_ATM90E32_ID: meter}
+        entry.update({key: {} for key in flags.CHIP_FLAGS})
+        for phase in ("phase_a", "phase_b", "phase_c"):
+            entry[phase] = {key: {} for key in flags.PHASE_FLAGS}
+        return entry
+
+    def test_one_block_with_every_flag_passes(self):
+        self.run_final([self.all_flags("meter")])
+
+    def test_two_blocks_past_the_table_are_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "at most 40"):
+            self.run_final([self.all_flags("meter"), self.all_flags("meter")])
+
+    def test_another_meter_s_blocks_do_not_count(self):
+        self.run_final([self.all_flags("meter"), self.all_flags("other")])
+
+
+class AddedThresholds(unittest.TestCase):
+    def test_a_neutral_warning_past_the_register_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "65.535"):
+            atm90e32.THRESHOLDS_SCHEMA({"neutral_current_warning": 70})
+
+    def test_a_phase_loss_level_of_zero_is_refused(self):
+        with self.assertRaises(cv.Invalid):
+            atm90e32.THRESHOLDS_SCHEMA({"voltage_phase_loss_v": 0})
+
+    def test_the_new_thresholds_sit_beside_upstream_s(self):
+        config = atm90e32.THRESHOLDS_SCHEMA(
+            {
+                "voltage_phase_loss_v": "110V",
+                "neutral_current_warning": "20A",
+                "current_peak": 30,
+            }
+        )
+        self.assertEqual(config["voltage_phase_loss_v"], 110)
+        self.assertEqual(config["neutral_current_warning"], 20)
+
+
+class PhaseLossRange(unittest.TestCase):
+    def config(self, level, gain=7305):
+        return {
+            "thresholds": {"voltage_phase_loss_v": level},
+            "phase_a": {"gain_voltage": gain},
+            "phase_b": {"gain_voltage": gain + 1000},
+        }
+
+    def test_a_level_that_fits_the_register_at_the_lowest_gain_passes(self):
+        extra_config.validate_thresholds(self.config(100))
+
+    def test_a_level_past_the_register_at_the_lowest_gain_is_refused(self):
+        # 65535 * 7305 / (100 * sqrt(2) * 16384) is about 206.6 V.
+        with self.assertRaisesRegex(cv.Invalid, "206.6"):
+            extra_config.validate_thresholds(self.config(250))
+
+    def test_a_zero_gain_is_refused(self):
+        with self.assertRaisesRegex(cv.Invalid, "nonzero gain_voltage"):
+            extra_config.validate_thresholds(self.config(100, gain=0))
+
+    def test_no_level_needs_no_gain(self):
+        extra_config.validate_thresholds({"thresholds": {}})
+
+
+class InertPins(unittest.TestCase):
+    def setUp(self):
+        from esphome.core import CORE
+
+        self.core = CORE
+        self.saved = CORE.config
+        self.addCleanup(setattr, CORE, "config", self.saved)
+
+    def test_a_meter_with_an_atm90e32_binary_sensor_has_status_flags(self):
+        self.core.config = {
+            "binary_sensor": [
+                {"platform": "gpio"},
+                {"platform": "atm90e32", "atm90e32_id": "meter"},
+            ]
+        }
+        self.assertTrue(extra_config._has_status_flags("meter"))
+
+    def test_another_meter_s_flags_do_not_count(self):
+        self.core.config = {
+            "binary_sensor": [{"platform": "atm90e32", "atm90e32_id": "other"}]
+        }
+        self.assertFalse(extra_config._has_status_flags("meter"))
+
+    def test_the_lookup_uses_the_key_the_platform_declares(self):
+        self.assertIn(
+            flags.CONF_ATM90E32_ID, {str(k) for k in flags.CONFIG_SCHEMA.schema}
+        )
+        self.core.config = {
+            "binary_sensor": [{"platform": "atm90e32", flags.CONF_ATM90E32_ID: "meter"}]
+        }
+        self.assertTrue(extra_config._has_status_flags("meter"))
+
+    def test_no_binary_sensor_block_means_no_flags(self):
+        self.core.config = {}
+        self.assertFalse(extra_config._has_status_flags("meter"))
+
+
+class Pins(unittest.TestCase):
+    def test_the_platform_takes_both_pins(self):
+        keys = {str(k) for k in atm90e32.CONFIG_SCHEMA.validators[0].schema}
+        self.assertIn(extra_config.CONF_IRQ0_PIN, keys)
+        self.assertIn(extra_config.CONF_WARNOUT_PIN, keys)
+
+
+if __name__ == "__main__":
+    unittest.main()
