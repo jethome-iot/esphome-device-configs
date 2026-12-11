@@ -192,11 +192,23 @@ TEST(Schema, ValuesOfTheWrongTypeOrOutOfRangeAreCorrupt) {
       {"\"plconst\":140625000", "\"plconst\":0"},
       {"\"plconst\":140625000", "\"plconst\":4294967296"},
       {"\"err_pf1_pct\":[0.03,-0.02,0]", "\"err_pf1_pct\":[0.03,\"-0.02\",0]"},
-      {"\"atm90e32as\":{", "\"atm90e32as\":[{"},
   };
   for (const auto &c : cases) {
     SCOPED_TRACE(c.to);
     EXPECT_EQ(parse(full_with(c.from, c.to)), Outcome::CORRUPT);
+  }
+}
+
+// The body is the root's last member, so it can be replaced whole and the file stay JSON.
+TEST(Schema, ABodyThatIsNotAnObjectIsCorrupt) {
+  const std::string text = vector_text("files/full.json");
+  const size_t at = text.find("\"atm90e32as\":{");
+  ASSERT_NE(at, std::string::npos);
+  for (const char *body : {"[]", "7", "\"atm90e32as\""}) {
+    SCOPED_TRACE(body);
+    std::string why;
+    EXPECT_EQ(parse(text.substr(0, at) + "\"atm90e32as\":" + body + "}", nullptr, &why), Outcome::CORRUPT);
+    EXPECT_EQ(why, "'atm90e32as' is not an object");
   }
 }
 

@@ -57,20 +57,23 @@ A phase listed here without a `current_transformer:` is refused at build time. T
 A change is checked against what the chip can run first: a gain past 16 bits, a phase shift past
 what the chip can delay or a gain that leaves no room for the over-current threshold is refused,
 and the phase keeps what it had. Then the chip is written, and only once it took the setting are
-the record and the file. A chip that does not read the write back gets the setting it had again,
-and nothing else changes. A file that cannot be written leaves the chip on the change and the record
+the record and the file. A chip that does not read the write back is written the setting it had
+again, and the record and the file do not change; if that write does not read back either, the log
+says so and the chip may hold part of each. A file that cannot be written leaves the chip on the change and the record
 holding it: the change runs until the next reboot, unless a later save of any phase succeeds and
 writes it, and the dashboard answers `500` saying so. An entity whose value is refused shows the one
-in force again, and the dashboard says why. Without the partition a change still applies, and the
-log says it lasts until the next reboot.
+in force again, and the dashboard says why. Without the partition a change from an entity or a
+lambda still applies, and the log says it lasts until the next reboot; the dashboard refuses
+changes and resets with `503`.
 
 A change on a phase whose record the chip does not run goes over the values that run, which the
 dashboard and the entities show, and the whole setting becomes the record.
 
 A reset writes the YAML values to the chip the same way, and drops the record once the chip took
 them. If the chip does not take them, the phase keeps its setting and its record, and the reset can
-be tried again. The dashboard and the entities always show what the chip runs; while the meter has
-failed its setup, they show the YAML values, and a stored record as not applied.
+be tried again. The dashboard and the entities show what the chip runs as this component set it; a
+write by the meter's own `atm90e32.set_current_transformer` action goes past them. While the meter
+has failed its setup, they show the YAML values, and a stored record as not applied.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
 
@@ -85,11 +88,12 @@ user set; a field left out takes the YAML value:
 
 `turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`,
 `1x`, `2x` and `4x`. A record that breaks a rule is skipped and the rest load; of two records for
-one phase the later wins. A record for a phase without a transformer, one the chip refuses at boot,
-and every record while the meter failed its own setup are kept but not applied: the phase runs its
-YAML values, the dashboard shows the record stored and not applied, and every later write of the
-file keeps it, so a chip that refused once can take it at the next boot. A change or a reset on the
-phase settles it.
+one phase the later wins. A record the chip refuses at boot, and every record while the meter failed
+its own setup, are kept but not applied: the phase runs its YAML values, the dashboard shows the
+record stored and not applied, and every later write of the file keeps it, so a chip that refused
+once can take it at the next boot. A change or a reset on the phase settles it. A record for a phase
+without a transformer is kept in the file the same way and not run; the dashboard does not list such
+a phase, and changes and resets refuse it.
 
 Without the file every phase runs its YAML values. A file that is there but does not load leaves
 every phase at its YAML values too, and is not written over: changes and resets are refused until
@@ -104,9 +108,12 @@ factory reset wipes it, and a backup of the partition carries it.
 Phases are 0-2 (A-C). Everything runs on the loop task.
 
 - `has_phase(phase)`: the meter has a current transformer there
-- `setting(phase)`, `defaults(phase)`: `turns`, `phase_shift` and `pga` in force and from the
-  YAML; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
-- `stored(phase)`: the phase has a record in the file; `applied(phase)`: the chip runs it, or there is
+- `setting(phase)`, `defaults(phase)`: `turns`, `phase_shift` and `pga`, the record over the YAML
+  values and the YAML values alone; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
+- `active(phase)`: what the meter runs on the phase: the setting, or the YAML values for a record
+  the chip did not take and while the meter failed its setup
+- `stored(phase)`: the phase has a record, from the file or from a change since boot;
+  `applied(phase)`: the chip runs it, or there is
   none
 - `max_phase_shift()`: the most the chip can shift a phase at the line frequency, in degrees
 - `can_save()`: the keeper's folder can be written; `file_loaded()`: the file loaded at boot or
@@ -119,7 +126,8 @@ setting the chip cannot run; `UNAVAILABLE` for a file that did not load at boot;
 meter that failed its setup, a write the chip did not read back or a file that was not written.
 Nothing changes unless it is `OK`, except a `FAILED` for a file that was not written: the chip runs
 the change and the record holds it until the next reboot, and the next change or reset that
-succeeds writes the file, the same one included.
+succeeds writes the file, the same one included; and a `FAILED` for a write the chip did not read
+back, whose restore did not read back either: the chip may then hold part of each.
 
 [`web_device_dashboard`](../web_device_dashboard/README.md) reads, changes and resets them over
 HTTP under `/api/device/meter`.

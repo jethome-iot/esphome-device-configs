@@ -73,12 +73,12 @@ class MeterSettings : public Component {
   bool has_phase(uint8_t phase) const { return phase < PHASES && this->has_[phase]; }
   /// The phase's transformer as the YAML set it.
   Setting defaults(uint8_t phase) const { return this->defaults_[phase]; }
-  /// The phase's transformer as it is in force: the record over the YAML values.
+  /// The phase's transformer as set: the record over the YAML values. active() says what runs.
   Setting setting(uint8_t phase) const;
   /// What the meter runs on the phase now: the setting, unless the chip did not take a record kept
   /// at boot. Without a working meter, the YAML values.
   Setting active(uint8_t phase) const;
-  /// The phase has a record in meter.json.
+  /// The phase has a record: the one meter.json loaded, or a change since, kept or not.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
   /// The chip runs the phase's record, or it has none. False only for a record kept at boot that
   /// the chip did not take, or while the meter failed its setup.
@@ -92,7 +92,8 @@ class MeterSettings : public Component {
 
   /// How a change or a reset ended. Anything but OK leaves the record and the file as they were,
   /// except a FAILED for a file that was not written: the chip then runs the change and the record
-  /// holds it until the next reboot or the next save that succeeds.
+  /// holds it until the next reboot or the next save that succeeds. A FAILED write whose restore
+  /// did not read back either can leave the chip holding part of each.
   enum class Result : uint8_t {
     OK,
     /// The request's: a phase without a transformer, a field out of range, or a setting the chip

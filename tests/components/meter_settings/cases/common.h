@@ -171,6 +171,8 @@ inline bool file_exists() {
 class Settings : public ::testing::Test {
  protected:
   void SetUp() override {
+    // The storage makes its own folder, not the .storage above it, which a case run alone lacks.
+    mkdir(".storage", 0755);
     remove(FILE_PATH);
     log().clear();
     this->rig = new Rig();

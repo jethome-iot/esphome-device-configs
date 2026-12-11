@@ -48,9 +48,11 @@ class FakeEepromBus : public i2c::I2CBus {
   static constexpr uint8_t ADDRESS = 0x56;
   std::vector<uint8_t> image;
   bool present{true};
+  size_t transfers{0};
 
   i2c::ErrorCode write_readv(uint8_t addr, const uint8_t *write_buffer, size_t write_count, uint8_t *read_buffer,
                              size_t read_count) override {
+    this->transfers++;
     if (!this->present || addr != ADDRESS)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (write_count != 0) {
@@ -123,7 +125,7 @@ static constexpr uint16_t YAML_VOLTAGE_GAIN = 40000;
 static constexpr uint16_t YAML_CURRENT_GAIN = 48995;
 
 // A PM380: the measuring board's EEPROM, its board info, the meter over the fake chip with a
-// 3000-turn transformer on phase A and B and none on C, and the calibration, as test.yaml has them.
+// 3000-turn transformer on phase A and B and none on C, and the calibration.
 struct Rig {
   FakeEepromBus bus;
   i2c_eeprom::I2CEeprom eeprom;
