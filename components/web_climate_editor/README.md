@@ -348,8 +348,8 @@ or `rule` it does not know, a body that is not a JSON object with a string `name
   set without Ku and Pu (`This set has no Ku and Pu`). A derive whose apply is refused adds
   nothing;
 - `413` for a body over 8 KiB; `500` when the sets could not be written; `503` for `gains/rename`
-  and `gains/delete` while the sets file is open for a reading (`The gain sets are being read; try
-  again`), nothing changed;
+  and `gains/delete` while the gain sets of any thermostat are open for a reading, a `gains` listing
+  still going out among them (`The gain sets are being read; try again`), nothing changed;
 - `507` for a new set, added or derived, when less than 64 KiB is free on the storage: `Less than
   64 KiB is free on the storage; delete gain sets or files to make room for another`. A
   calibration then saves no set, and its `set` stays `null`; its gains go into the thermostat all

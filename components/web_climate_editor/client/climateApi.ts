@@ -30,9 +30,10 @@
 //    loop, so an answer describes what actually happened. 503 means nothing changed
 //    and the call can be made again, and its error says why: the loop did not get to
 //    it, /list's or /status's answer, a body or its parse did not fit the free memory,
-//    or /gains/rename and /gains/delete found the sets file open for a reading. /schema
-//    and /ping answer from build-time data without waiting for the loop, so they are
-//    never 503.
+//    or /gains/rename and /gains/delete came while the gain sets of any thermostat
+//    were open for a reading, a /gains listing still going out among them. /schema and
+//    /ping answer from build-time data without waiting for the loop, so they are never
+//    503.
 import type {
   AutotuneDirection,
   AutotuneRule,
