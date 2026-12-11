@@ -117,6 +117,13 @@ class TestMeterCalibration : public MeterCalibration {
  public:
   using MeterCalibration::apply_;
   using MeterCalibration::record_;
+  // A heap without room for the file's buffer, as RAMAllocator answers one.
+  bool no_heap{false};
+
+ protected:
+  RAMUniquePtr<uint8_t[]> file_buffer_() override {
+    return this->no_heap ? RAMUniquePtr<uint8_t[]>() : MeterCalibration::file_buffer_();
+  }
 };
 
 // The YAML's calibration, which the meter runs without a record: apart from every value the
