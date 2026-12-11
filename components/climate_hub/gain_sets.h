@@ -123,7 +123,10 @@ enum class GainSetRewrite : uint8_t { DONE, NOT_FOUND, FAILED };
 /// Writes the file again beside itself and renames it over the old one, without the set `n`, or
 /// with `name` as its name: every other line as it was, one that is no set too. A removed set
 /// whose number was the highest leaves a line that keeps it. `changed` gets the set as it is now.
-GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed);
+/// FAILED leaves the file as it was: a write that fails, or a heap with no room to read a line or
+/// to take the name.
+GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed,
+                                 ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 
 /// A thermostat's sets, one at a time in file order, for a listing on the web server's task. The
 /// hub counts the open ones in `open` and writes nothing to the file while there are any.

@@ -353,6 +353,32 @@ TEST_F(GainSets, ADeleteHandsBackTheSetItRemoved) {
   EXPECT_EQ(std::vector<uint32_t>{2}, numbers(id));
 }
 
+// A heap that runs out leaves the file as it was and says the rewrite failed: never a set written
+// with a null name, which the next read would drop, and never "not found" for a set it could not
+// read.
+TEST_F(GainSets, ARewriteTheHeapCannotHoldLeavesTheFileAsItWas) {
+  const std::string id = this->start();
+  const std::string text = line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(2, "Spring")) + "\n";
+  this->put_sets(id, text);
+  const std::string name = "Весенний тёплый пол";
+  // The set renamed is the last line, so taking its name is the last thing the rewrite allocates.
+  CountdownAllocator plenty(1000);
+  ASSERT_EQ(GainSetRewrite::DONE, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &plenty));
+  const int needed = 1000 - plenty.left();
+  this->put_sets(id, text);
+
+  CountdownAllocator short_of_the_name(needed - 1);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &short_of_the_name));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+
+  CountdownAllocator none(0);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr, &none));
+  CountdownAllocator none_for_a_delete(0);
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, nullptr, nullptr, &none_for_a_delete));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+  EXPECT_FALSE(file_exists(this->sets_of(id) + ".tmp"));
+}
+
 // A power cut in the middle of an append leaves half a line at the end: it is no set, and the
 // next one goes on a line of its own.
 TEST_F(GainSets, ATornLastLineStaysALineOfItsOwn) {

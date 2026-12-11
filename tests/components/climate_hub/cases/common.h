@@ -108,6 +108,8 @@ class CountdownAllocator : public ArduinoJson::Allocator {
   void *reallocate(void *ptr, size_t new_size) override {
     return this->budget_-- > 0 ? realloc(ptr, new_size) : nullptr;
   }
+  // What is left of the budget: a run with plenty counts what it took.
+  int left() const { return this->budget_; }
 
  protected:
   int budget_;
