@@ -242,6 +242,7 @@ class Broker:
         """Registers a session past CONNECT. An older one with its client ID is closed and its
         will sent first, all in one step: two CONNECTs racing for one ID cannot interleave, so a
         stale will never lands after the newest session's messages."""
+        # Printing waits outside the lock: a stdout that blocks must not hold up every CONNECT.
         with self.takeover_lock:
             with self.lock:
                 older = self.sessions.get(session.client_id)
@@ -251,15 +252,11 @@ class Broker:
             # The will first: once ended, the older session's own thread would send it, late.
             stale = older.take_will()
             older.end()
-            log(
-                "TAKE", f"{session.name()} connected again; the older session is closed"
-            )
             if stale:
-                log(
-                    "WILL",
-                    f"{session.name()} -> {printable(stale[0])} {shown(stale[1])}",
-                )
                 self.dispatch(*stale)
+        log("TAKE", f"{session.name()} connected again; the older session is closed")
+        if stale:
+            log("WILL", f"{session.name()} -> {printable(stale[0])} {shown(stale[1])}")
 
     def fresh_id(self):
         """A client ID no connected session has, for a client that sent an empty one."""
@@ -333,9 +330,9 @@ class Session(socketserver.BaseRequestHandler):
             self.broker.remove(self)
             will = self.take_will()
             if will:
-                topic, payload, retain = will
-                log("WILL", f"{self.name()} -> {printable(topic)} {shown(payload)}")
-                self.broker.dispatch(topic, payload, retain)
+                self.broker.dispatch(*will)
+        if will:
+            log("WILL", f"{self.name()} -> {printable(will[0])} {shown(will[1])}")
 
     def name(self):
         return printable(self.client_id) if self.client_id else "?"
