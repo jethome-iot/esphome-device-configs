@@ -29,6 +29,15 @@ static constexpr size_t HEAP_FLOOR = 16 * 1024;
 static constexpr size_t ANSWER_INTERNAL = 8 * 1024;
 // The answer's document where PSRAM does not take it, a slot's stored strings at their longest.
 static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1024;
+// What a write takes besides the copy of the slots, as measured on the host (test_memory.cpp):
+// the document holds the slots' strings by reference, a pool page and a node per field (about a
+// quarter of the file); the text grows by doubling to about twice the file, the block before it
+// still held while it moves; the stream fopen() opens keeps a buffer.
+static constexpr size_t WRITE_DOCUMENT_FIXED = 4 * 1024;
+static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
+// One slot's entry in the file with every field at its limit and every character escaped,
+// rounded up: what a save may add to the file it read.
+static constexpr size_t SLOT_TEXT_MAX = 1024;
 
 MqttSubscriptions *global_mqtt_subscriptions = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -381,6 +390,20 @@ bool MqttSubscriptions::room_to_read_(size_t size) const {
   return heap.largest >= size + 1 && heap.free >= need + HEAP_FLOOR;
 }
 
+size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
+  // The copy of the slots post() changes, with their strings, lives through the write. The
+  // document, where PSRAM does not take it, goes before the file is opened; the text stays.
+  const size_t copy = this->max_slots_ * sizeof(SlotConfig) + size;
+  const size_t document = psram ? 0 : WRITE_DOCUMENT_FIXED + size / 4;
+  return copy + std::max(document + 3 * size, 2 * size + WRITE_STREAM_BUFFER);
+}
+
+bool MqttSubscriptions::room_to_write_(size_t size) const {
+  const Heap heap = this->heap_();
+  // The text's last block is up to twice the file, in one piece.
+  return heap.largest >= 2 * size + 1 && heap.free >= this->write_need_(size, heap.psram) + HEAP_FLOOR;
+}
+
 bool MqttSubscriptions::room_to_answer() const {
   const Heap heap = this->heap_();
   const size_t need = ANSWER_INTERNAL + (heap.psram ? 0 : this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT);
@@ -643,6 +666,12 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
   this->take_saved_(file);
   if (file.status == SlotFile::Status::NEWER)
     return answer(Result::NEWER_FILE, "The subscriptions file was written by newer firmware; it is left as it is");
+  // The write copies the slots and builds the whole text: put it off rather than run out.
+  const size_t estimate = (this->seen_.exists ? static_cast<size_t>(this->seen_.size) : 0) + SLOT_TEXT_MAX;
+  if (!this->room_to_write_(estimate)) {
+    ESP_LOGW(TAG, "Slot %u not saved now: too little memory to write the file", static_cast<unsigned>(index + 1));
+    return answer(Result::LOW_MEMORY, LOW_MEMORY);
+  }
 
   std::vector<SlotConfig> next = this->saved_;
   if (!clear) {
