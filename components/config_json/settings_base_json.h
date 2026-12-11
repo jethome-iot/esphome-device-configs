@@ -7,6 +7,7 @@
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 namespace esphome::config_json {
@@ -42,6 +43,10 @@ class SettingsBaseJson : public config_base::SettingsBaseCommon {
   bool save_to_file(filesystem_storage_abstract::FilesystemStorageAbstract *storage, const std::string &dir_path);
 
  protected:
+  // What a load reads the file into: RAMAllocator answers an empty pointer on a heap that cannot
+  // spare it, where new aborts the firmware on ESP-IDF. Virtual for the tests.
+  virtual RAMUniquePtr<uint8_t[]> read_buffer_(size_t size);
+
   std::string conflict_;
 };
 
