@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <ctime>
 #include <memory>
+#include <new>
 
 #include "esphome/core/log.h"
 
@@ -61,8 +62,12 @@ Outcome MeterCalibration::read_(std::string &reason) {
       reason = "the EEPROM does not answer";
       return Outcome::UNREADABLE;
   }
-  // Heap, not the loop task's stack: read once, at boot.
-  std::unique_ptr<uint8_t[]> data(new uint8_t[MAX_FILE_SIZE]);
+  // Heap, not the loop task's stack: read once, at boot. Without it the YAML's calibration runs.
+  std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[MAX_FILE_SIZE]);
+  if (!data) {
+    reason = "no memory to read it";
+    return Outcome::UNREADABLE;
+  }
   uint16_t size = 0;
   switch (this->board_->read_file(FILE_NAME, data.get(), MAX_FILE_SIZE, &size)) {
     case ReadStatus::OK:

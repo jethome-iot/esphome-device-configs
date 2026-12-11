@@ -1,7 +1,20 @@
 // What reaches the meter: the record's registers after a good read, the YAML's after anything
 // else, and what is logged on the way.
 
+#include <new>
+
 #include "common.h"
+
+// Set by a case to have the next nothrow array new fail, as a heap without the block would.
+static bool refuse_next_nothrow_array = false;
+
+void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
+  if (refuse_next_nothrow_array) {
+    refuse_next_nothrow_array = false;
+    return nullptr;
+  }
+  return ::operator new[](size);
+}
 
 namespace esphome::meter_calibration::testing {
 namespace {
@@ -90,6 +103,19 @@ TEST(Unusable, AnEepromThatStopsAnsweringIsUnreadable) {
   rig.calibration.setup();
   EXPECT_EQ(rig.calibration.get_outcome(), Outcome::UNREADABLE);
   EXPECT_TRUE(log().has_warning("meter.cal could not be read (the EEPROM stopped answering)"));
+  EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
+}
+
+TEST(Unusable, NoHeapForTheFileIsUnreadable) {
+  Rig rig(vector_file("images/ok_full.bin"));
+  rig.meter.setup();
+  rig.eeprom.setup();
+  rig.board.setup();
+  refuse_next_nothrow_array = true;
+  rig.calibration.setup();
+  refuse_next_nothrow_array = false;
+  EXPECT_EQ(rig.calibration.get_outcome(), Outcome::UNREADABLE);
+  EXPECT_TRUE(log().has_warning("meter.cal could not be read (no memory to read it)"));
   EXPECT_EQ(rig.reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
 }
 
