@@ -110,7 +110,10 @@ class LineReader {
 
 /// The highest `n` in the file, of a set or of any line that carries one, 0 for none: the next
 /// set takes the one after.
-uint32_t max_gain_set_n(const std::string &path);
+/// False when a line could not be read, the heap having no room for it or the read failing: `max`
+/// is then no number to count on.
+bool max_gain_set_n(const std::string &path, uint32_t *max,
+                    ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 
 /// The first set with `n`; false when there is none.
 bool find_gain_set(const std::string &path, uint32_t n, GainSet *out);

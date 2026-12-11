@@ -1180,7 +1180,12 @@ bool ClimateHub::append_set_(const std::string &id, const std::string &name, con
     return false;
   }
   const std::string path = this->gain_sets_path_(id);
-  uint32_t last = max_gain_set_n(path);
+  uint32_t last;
+  if (!max_gain_set_n(path, &last)) {
+    ESP_LOGE(TAG, "Cannot read '%s' to the end: no set is numbered", path.c_str());
+    *result = failure(500, SETS_NOT_WRITTEN);
+    return false;
+  }
   for (const PendingSets &pending : this->pending_sets_) {
     if (pending.id == id)
       last = pending.drop ? 0 : std::max(last, pending.set.n);

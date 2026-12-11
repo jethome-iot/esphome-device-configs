@@ -379,6 +379,21 @@ TEST_F(GainSets, ARewriteTheHeapCannotHoldLeavesTheFileAsItWas) {
   EXPECT_FALSE(file_exists(this->sets_of(id) + ".tmp"));
 }
 
+// The next number comes after the highest one only when every line was read: a line the heap had
+// no room for may hold it, and the number after the rest could be one the file already gives.
+TEST_F(GainSets, TheHighestNumberIsOnlyGivenFromAFileReadToTheEnd) {
+  const std::string id = this->start();
+  uint32_t max = 99;
+  EXPECT_TRUE(max_gain_set_n(this->sets_of(id), &max));
+  EXPECT_EQ(0u, max);
+  this->put_sets(id, line_of(calibrated(1, "Winter")) + "\n" + line_of(calibrated(5, "Spring")) + "\n" +
+                         line_of(calibrated(2, "Summer")) + "\n");
+  EXPECT_TRUE(max_gain_set_n(this->sets_of(id), &max));
+  EXPECT_EQ(5u, max);
+  CountdownAllocator none(0);
+  EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &none));
+}
+
 // A power cut in the middle of an append leaves half a line at the end: it is no set, and the
 // next one goes on a line of its own.
 TEST_F(GainSets, ATornLastLineStaysALineOfItsOwn) {

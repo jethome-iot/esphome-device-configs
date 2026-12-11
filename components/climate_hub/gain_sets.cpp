@@ -304,21 +304,27 @@ bool LineReader::rest(const std::function<bool(const char *, size_t)> &sink) {
 
 // --- The file ---
 
-uint32_t max_gain_set_n(const std::string &path) {
+bool max_gain_set_n(const std::string &path, uint32_t *max, ArduinoJson::Allocator *allocator) {
+  *max = 0;
   FILE *file = fopen(path.c_str(), "r");
   if (file == nullptr)
-    return 0;
+    return true;
   LineReader lines(file, GAIN_SET_LINE_MAX_BYTES);
   std::string line;
   bool whole;
-  uint32_t max = 0;
-  while (lines.next(&line, &whole)) {
-    JsonDocument doc;
-    if (whole && parse_line(line, &doc))
-      max = std::max(max, number_of(doc.as<JsonObjectConst>()).n);
+  bool read = true;
+  while (read && lines.next(&line, &whole)) {
+    JsonDocument doc(allocator);
+    bool no_memory = false;
+    if (whole && parse_line(line, &doc, &no_memory))
+      *max = std::max(*max, number_of(doc.as<JsonObjectConst>()).n);
+    // The line the heap had no room for may hold the highest number: one after the rest would be
+    // a number the file already gives.
+    read = !no_memory;
   }
+  read = read && !lines.failed();
   fclose(file);
-  return max;
+  return read;
 }
 
 bool find_gain_set(const std::string &path, uint32_t n, GainSet *out) {
