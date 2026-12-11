@@ -1,4 +1,5 @@
 #include "common.h"
+#include <cstdint>
 #include <map>
 #include "esphome/components/switch_hold/switch_hold.h"
 #include <dirent.h>
@@ -1791,6 +1792,345 @@ TEST_F(Storage, ARelayAThermostatLetsGoTakesTheCurrentResult) {
   EXPECT_EQ(e.relay1.writes, 1);
   EXPECT_EQ(e.boiler.writes, boiler);
   EXPECT_EQ(e.relay2.writes, relay2);
+}
+
+// --- The heap floor (#403) ---
+
+// A save takes the config, the rule built from it and the document its file is written from, and
+// leaves SAVE_HEAP_KEEP_BYTES besides: a heap one byte short of that is refused with the reason.
+TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
+  boot();
+  AutomationConfig first = this->rule(PRESS_RELAY_1);
+  const size_t need = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * first.heap_bytes();
+  size_t free = need - 1;
+  size_t largest = SIZE_MAX;
+  this->engine->heap = [&]() { return HeapRoom{free, largest}; };
+
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(std::move(first), &error), 0u);
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->engine->configs().size(), 0u);
+
+  free = need;
+  const uint32_t id = this->engine->add_automation(this->rule(PRESS_RELAY_1));
+  ASSERT_GT(id, 0u);
+  const std::string written = this->read("input_press.json");
+
+  // An update that grows the rule is weighed the same way, the rule and its file left as they were.
+  free = SAVE_HEAP_KEEP_BYTES;
+  AutomationConfig grown = this->rule(PRESS_RELAY_1);
+  grown.actions.resize(8);
+  error.clear();
+  EXPECT_FALSE(this->engine->update_automation(id, std::move(grown), &error));
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(this->read("input_press.json"), written);
+  // One that holds no more than the rule it replaces takes no room, as for a schedule.
+  AutomationConfig off = this->rule(PRESS_RELAY_1);
+  off.enabled = false;
+  EXPECT_TRUE(this->engine->update_automation(id, std::move(off), &error)) << error;
+  EXPECT_EQ(this->names(), std::vector<std::string>{"Input press"});
+  // What the rule it replaces frees is counted: one that grows a little goes through on a heap where
+  // an add of its size would not, and one byte less refuses it.
+  auto bigger = [this]() {
+    AutomationConfig config = this->rule(PRESS_RELAY_1);
+    config.actions.assign(6, config.actions.front());
+    return config;
+  };
+  const size_t stored = this->config("Input press")->heap_bytes();
+  ASSERT_GT(bigger().heap_bytes(), stored);
+  free = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * bigger().heap_bytes() - stored - 1;
+  error.clear();
+  EXPECT_FALSE(this->engine->update_automation(id, bigger(), &error));
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  free++;
+  EXPECT_TRUE(this->engine->update_automation(id, bigger(), &error)) << error;
+  // A heap with no end, as the host's reads, takes one that grows: what the replaced rule frees is
+  // added to it without wrapping.
+  free = SIZE_MAX;
+  AutomationConfig more = this->rule(PRESS_RELAY_1);
+  more.actions.assign(16, more.actions.front());
+  ASSERT_GT(more.heap_bytes(), this->config("Input press")->heap_bytes());
+  EXPECT_TRUE(this->engine->update_automation(id, std::move(more), &error)) << error;
+
+  // A name no block can hold is refused whatever the total: the longest string a save holds.
+  free = SIZE_MAX;
+  const std::string long_name(NAME_MAX_LENGTH - 8, 'n');
+  auto named = [this, &long_name]() {
+    AutomationConfig config = this->rule(PRESS_RELAY_1);
+    config.name = long_name;
+    return config;
+  };
+  largest = long_name.size();
+  error.clear();
+  EXPECT_EQ(this->engine->add_automation(named(), &error), 0u);
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(this->engine->configs().size(), 1u);
+  largest++;
+  EXPECT_GT(this->engine->add_automation(named(), &error), 0u) << error;
+}
+
+// Past the floor the boot leaves the rest of the files on flash, unread and unchanged: their names
+// are listed, and an add is refused while any waits, since it would take a place before some of
+// them at the next boot. A boot with the room loads them all.
+TEST_F(Storage, TheBootLeavesWhatTheHeapCannotTakeOnFlash) {
+  static const char *const LATER =
+      R"({"id":3,"name":"Later","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  static const char *const LAST =
+      R"({"id":4,"name":"Last","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write(
+      "b_click.json",
+      R"({"id":2,"name":"B click","triggers":[{"source":"input","type":"click","object_id":"in_1"}],"actions":[]})");
+  // Not the file its name maps to: a loaded rule would move, one left on flash stays put.
+  this->write("c Later.json", LATER);
+  this->write("d_last.json", LAST);
+  // Two checks a loaded file, before and after: the fifth, before the third file, finds the heap short;
+  // the next would find it free again.
+  int checks = 0;
+  this->engine->heap = [&]() {
+    checks++;
+    return checks == 5 ? HeapRoom{LOAD_HEAP_FLOOR_BYTES, SIZE_MAX} : HeapRoom{SIZE_MAX, SIZE_MAX};
+  };
+
+  boot();
+  EXPECT_EQ(checks, 5);
+  EXPECT_EQ(this->names(), (std::vector<std::string>{"Input press", "B click"}));
+  EXPECT_TRUE(this->built("Input press"));
+  // Once the heap ran short the rest stay on flash too, so which rules run does not depend on size.
+  EXPECT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"c Later.json", "d_last.json"}));
+  EXPECT_EQ(this->read("c Later.json"), LATER);
+  EXPECT_EQ(this->read("d_last.json"), LAST);
+  EXPECT_TRUE(log().has(log().warnings, "'c Later.json' left on flash"));
+
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error),
+            0u);
+  EXPECT_EQ(error, this->engine->files_wait_reason());
+  EXPECT_EQ(error, "2 saved rules were not loaded for lack of memory; delete them, or make room and restart, before "
+                   "adding or renaming a rule");
+  // The rules that run are changed and deleted as before, but for a rename to another file: past the
+  // files that wait, the next boot would leave the rule on flash and load one of them in its stead.
+  const uint32_t press = this->id_of("Input press");
+  AutomationConfig renamed = this->rule(PRESS_RELAY_1);
+  renamed.name = "Zone press";
+  error.clear();
+  EXPECT_FALSE(this->engine->update_automation(press, std::move(renamed), &error));
+  EXPECT_EQ(error, this->engine->files_wait_reason());
+  AutomationConfig edited = this->rule(PRESS_RELAY_1);
+  edited.actions.clear();
+  EXPECT_TRUE(this->engine->update_automation(press, std::move(edited), &error)) << error;
+  EXPECT_TRUE(this->engine->set_enable_automation(this->id_of("B click"), false));
+  EXPECT_TRUE(this->engine->remove_automation(this->id_of("B click")));
+  // A rule loaded from a file named after something else stays in it meanwhile, for the same reason.
+  EXPECT_EQ(this->files(), (std::vector<std::string>{"a_press.json", "c Later.json", "d_last.json"}));
+  this->engine->dump_config();
+  EXPECT_TRUE(log().has(log().lines, "Left on flash for lack of memory: 2"));
+
+  reboot();
+  EXPECT_EQ(this->engine->configs().size(), 3u);
+  EXPECT_TRUE(this->engine->left_on_flash().empty());
+  EXPECT_TRUE(this->built("Later"));
+  EXPECT_EQ(this->files(), (std::vector<std::string>{"input_press.json", "last.json", "later.json"}));
+}
+
+// The file API deletes a file that waits, or moves it out of the folder, without the engine: what
+// waits follows the folder, in its order, and once none does an add goes through without a restart.
+TEST_F(Storage, AFileThatWaitsDroppedOverTheFileApiHoldsNoAddBack) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write("b_click.json", R"({"id":2,"name":"B click","triggers":[{"source":"startup"}],"actions":[]})");
+  this->write("c_last.json", R"({"id":3,"name":"Last","triggers":[{"source":"startup"}],"actions":[]})");
+  this->engine->heap = []() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX}; };
+  boot();
+  ASSERT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"a_press.json", "b_click.json", "c_last.json"}));
+  this->engine->heap = nullptr;
+
+  ASSERT_EQ(remove((this->rules() + "/b_click.json").c_str()), 0);
+  EXPECT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"a_press.json", "c_last.json"}));
+  ASSERT_EQ(rename((this->rules() + "/a_press.json").c_str(), (this->backend.path + "/a_press.json").c_str()), 0);
+  EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"c_last.json"});
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error),
+            0u);
+  EXPECT_EQ(error, "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before "
+                   "adding or renaming a rule");
+
+  ASSERT_EQ(remove((this->rules() + "/c_last.json").c_str()), 0);
+  EXPECT_TRUE(this->engine->files_wait_reason().empty());
+  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error), 0u)
+      << error;
+  remove((this->backend.path + "/a_press.json").c_str());
+}
+
+// The file API deletes a folder with what is in it: nothing waits in a folder that is gone.
+TEST_F(Storage, AFolderDeletedOverTheFileApiTakesWhatWaitedInIt) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->engine->heap = []() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX}; };
+  boot();
+  ASSERT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
+  ASSERT_EQ(remove((this->rules() + "/a_press.json").c_str()), 0);
+  ASSERT_EQ(rmdir(this->rules().c_str()), 0);
+  EXPECT_TRUE(this->engine->left_on_flash().empty());
+  EXPECT_TRUE(this->engine->files_wait_reason().empty());
+}
+
+// A folder there but unreadable says nothing of what waits in it: the list stays as it was.
+TEST_F(Storage, AFolderThatCannotBeReadKeepsWhatWaits) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root reads anywhere";
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->engine->heap = []() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX}; };
+  boot();
+  ASSERT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
+  chmod(this->rules().c_str(), 0000);
+  EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
+  EXPECT_FALSE(this->engine->files_wait_reason().empty());
+  chmod(this->rules().c_str(), 0755);
+}
+
+// A reset removes every rule, those the boot left on flash too: they would come back at the next boot.
+TEST_F(Storage, AResetRemovesTheRulesLeftOnFlashToo) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write("b_click.json", R"({"id":2,"name":"B click","triggers":[{"source":"startup"}],"actions":[]})");
+  // The first file's two checks pass; the second's first finds the heap short.
+  int checks = 0;
+  this->engine->heap = [&]() {
+    checks++;
+    return checks == 3 ? HeapRoom{LOAD_HEAP_FLOOR_BYTES, SIZE_MAX} : HeapRoom{SIZE_MAX, SIZE_MAX};
+  };
+  boot();
+  ASSERT_EQ(this->names(), std::vector<std::string>{"Input press"});
+  ASSERT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"b_click.json"});
+
+  this->engine->reset_all();
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_TRUE(this->engine->left_on_flash().empty());
+  EXPECT_GT(this->engine->add_automation(this->rule(PRESS_RELAY_1)), 0u);
+}
+
+// The files left on flash count toward the rule limit, as the rules loaded do: past it the boot
+// reads no further.
+TEST_F(Storage, TheFilesLeftOnFlashCountTowardTheLimit) {
+  static constexpr unsigned RULE_LIMIT = 255;
+  for (unsigned i = 0; i <= RULE_LIMIT; i++) {
+    char name[16];
+    snprintf(name, sizeof(name), "r%03u.json", i);
+    this->write(name, PRESS_RELAY_1);
+  }
+  this->engine->heap = []() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX}; };
+  boot();
+  EXPECT_EQ(this->engine->left_on_flash().size(), RULE_LIMIT);
+  EXPECT_TRUE(log().has(log().errors, "ignoring 'r255.json'"));
+}
+
+// The boot's 40 KiB block, which holds the largest file it reads: short of it, a file is left on
+// flash however much is free.
+TEST_F(Storage, AFileNoBlockCanHoldIsLeftOnFlash) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->engine->heap = []() { return HeapRoom{SIZE_MAX, LOAD_HEAP_FLOOR_BLOCK - 1}; };
+  boot();
+  EXPECT_EQ(this->engine->configs().size(), 0u);
+  EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
+  EXPECT_EQ(this->read("a_press.json"), PRESS_RELAY_1);
+}
+
+// What the heap looks like at boot on the bench with no rules: enough for the floor and a few
+// dozen small rules, in blocks of up to 108 KiB.
+static constexpr size_t BENCH_BOOT_FREE = 188 * 1024;
+static constexpr size_t BENCH_BOOT_BLOCK = 108 * 1024;
+// The engine's ceiling on a rule file, which a save also keeps to.
+static constexpr size_t RULE_FILE_BYTES = 16384;
+
+// A file the loader refuses whole by its size is not read, so it costs the heap nothing: it holds
+// back none of the files after it, and it stays as it is for its author.
+TEST_F(Storage, AnOversizedFileHoldsBackNoOtherRule) {
+  // A backup or an export copied into the folder: larger than any block the heap has.
+  const std::string big(BENCH_BOOT_BLOCK + 4000, ' ');
+  this->write("a_backup.json", big);
+  this->write("b_press.json", PRESS_RELAY_1);
+  this->engine->heap = []() { return HeapRoom{BENCH_BOOT_FREE, BENCH_BOOT_BLOCK}; };
+  boot();
+  EXPECT_TRUE(this->built("Input press"));
+  EXPECT_TRUE(this->engine->left_on_flash().empty());
+  EXPECT_EQ(this->read("a_backup.json"), big);
+  EXPECT_TRUE(log().has(log().warnings, "Invalid file size"));
+}
+
+// A file refused by its size, empty or over the ceiling, holds no rule: past the floor it is refused
+// as it is before it, and holds no add back.
+TEST_F(Storage, AFileRefusedByItsSizeIsNoRuleLeftOnFlash) {
+  const std::string big(RULE_FILE_BYTES + 1, ' ');
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write("b_blank.json", "");
+  this->write("c_backup.json", big);
+  this->engine->heap = []() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX}; };
+  boot();
+  EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
+  EXPECT_EQ(log().count(log().warnings, "Invalid file size"), 2u);
+  EXPECT_EQ(this->read("b_blank.json"), "");
+  EXPECT_EQ(this->read("c_backup.json"), big);
+}
+
+// A rule as large as a save takes loads on a heap with room for what it keeps: what its file's
+// text and parse take goes before the services start.
+TEST_F(Storage, ARuleAsLargeAsASaveTakesLoads) {
+  std::string rule = R"({"id":1,"name":"Many steps","triggers":[{"source":"startup"}],"actions":[)";
+  while (rule.size() < RULE_FILE_BYTES - 1000)
+    rule += R"({"source":"delay","delay_ms":1000},)";
+  rule += R"({"source":"delay","delay_ms":1000}]})";
+  ASSERT_LE(rule.size(), RULE_FILE_BYTES);
+  this->write("many_steps.json", rule);
+  this->engine->heap = []() { return HeapRoom{BENCH_BOOT_FREE, BENCH_BOOT_BLOCK}; };
+  boot();
+  EXPECT_TRUE(this->built("Many steps"));
+  EXPECT_TRUE(this->engine->left_on_flash().empty());
+}
+
+// The rules are built after every file is read: the floor is kept above what the ones loaded so far
+// will take, so the services find it when the builds are done.
+TEST_F(Storage, TheFloorCountsTheBuildsStillToCome) {
+  std::vector<std::string> texts;
+  for (int i = 1; i <= 4; i++) {
+    texts.push_back(R"({"id":)" + std::to_string(i) + R"(,"name":"Rule )" + std::to_string(i) +
+                    R"(","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})");
+    this->write("r" + std::to_string(i) + ".json", texts.back());
+  }
+  AutomationConfig one = this->rule(
+      R"({"name":"Rule 1","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})");
+  one.file = "r1.json";
+  const size_t built = one.heap_bytes();
+  // Room for two rules' builds above the floor, not three.
+  this->engine->heap = [built]() { return HeapRoom{LOAD_HEAP_FLOOR_BYTES + 2 * built + built / 2, SIZE_MAX}; };
+  boot();
+  EXPECT_EQ(this->names(), (std::vector<std::string>{"Rule 1", "Rule 2"}));
+  EXPECT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"r3.json", "r4.json"}));
+  // The third was read and let go once its build did not fit: its file is as it was, as the fourth's.
+  EXPECT_EQ(this->read("r3.json"), texts[2]);
+  EXPECT_EQ(this->read("r4.json"), texts[3]);
+}
+
+// The floors are kept on what heap_bytes counts: each part a rule holds on the heap adds to it.
+TEST_F(Storage, HeapBytesCountsEveryPartOfARule) {
+  const size_t base = this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"actions":[]})").heap_bytes();
+  EXPECT_GE(base, sizeof(AutomationConfig) + sizeof(TriggerConfig));
+  const std::string named = R"({"name":")" + std::string(40, 'n') + R"(","triggers":[{"source":"startup"}]})";
+  EXPECT_GE(this->rule(named.c_str()).heap_bytes(), base + 40);
+  EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"cron","cron":"*/2 * * * * *","cron_preset":"custom"}],
+                           "actions":[]})")
+                .heap_bytes(),
+            base + 30);
+  EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[
+                           {"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_2"}]},"actions":[]})")
+                .heap_bytes(),
+            base + 2 * sizeof(ConditionConfig));
+  EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"actions":[],
+                           "else_actions":[{"source":"delay","delay_ms":1000}]})")
+                .heap_bytes(),
+            base + sizeof(ActionConfig));
+  EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"actions":[
+                           {"source":"climate","type":"set_preset","climate":"living-room","preset":"eco"}]})")
+                .heap_bytes(),
+            base + sizeof(ActionConfig) + sizeof(ClimateActionConfig));
 }
 
 }  // namespace esphome::automations::testing

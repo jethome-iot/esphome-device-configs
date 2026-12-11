@@ -22,6 +22,10 @@ export interface AutomationSummary {
 
 export interface AutomationListResponse {
   automations: AutomationSummary[]
+  /** The files the boot left on flash for lack of memory, less those deleted or moved out of the
+   *  folder since: their rules do not run, and an add or a rename is refused (507) while any
+   *  waits. [] when none; absent from older firmware. */
+  not_loaded?: string[]
 }
 
 export interface AutomationTrigger {
@@ -139,4 +143,6 @@ export interface AutomationSchema {
 export interface AutomationExport {
   version: 1
   automations: AutomationConfig[]
+  /** The files the boot left on flash, whose rules are not in `automations`: as in the list. */
+  not_loaded?: string[]
 }

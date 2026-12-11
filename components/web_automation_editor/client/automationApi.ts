@@ -8,7 +8,9 @@
 //  - save, delete, run and reboot answer POST only, the rest GET only; any
 //    other method is 405 with an Allow header;
 //  - get/save/delete/run return HTTP 400/404 with a {success:false,error} body,
-//    a save body over 16 KiB 413, a run the device cannot start 409;
+//    a save body over 16 KiB 413, a run the device cannot start 409, a save
+//    the device has no memory for, or an add or a rename while files wait on
+//    flash, 507;
 //  - /ping returns {status:"ok"} (NOT the {success:true} envelope).
 import type {
   AutomationListResponse,

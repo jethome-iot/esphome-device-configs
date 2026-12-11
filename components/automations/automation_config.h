@@ -155,6 +155,8 @@ struct AutomationConfig {
 
   void serialize(JsonObject &obj) const;
   bool deserialize(const JsonObject &obj);
+  /// About what the config holds on the heap: itself, its strings and its vectors.
+  size_t heap_bytes() const;
 };
 
 /// The rules' configs in order, read as configs: each sits in a block of its own.

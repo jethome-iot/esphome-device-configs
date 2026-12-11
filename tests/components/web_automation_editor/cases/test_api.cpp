@@ -1,5 +1,6 @@
 #include "common.h"
 #include <sys/stat.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -45,8 +46,8 @@ TEST_F(Editor, MutatingRoutesArePostOnlyAndTheRestGetOnly) {
 }
 
 TEST_F(Editor, AnEmptyEngineListsNothing) {
-  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
-  EXPECT_EQ(this->get("export").body, R"({"version":1,"automations":[]})");
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+  EXPECT_EQ(this->get("export").body, R"({"version":1,"automations":[],"not_loaded":[]})");
 }
 
 TEST_F(Editor, SaveCreatesARuleTheOtherRoutesThenSee) {
@@ -208,7 +209,7 @@ TEST_F(Editor, ABodyTheHeapCannotHoldIsRefused) {
   EXPECT_EQ(reply.code, 503);
   EXPECT_EQ(reply.error(), "Device is low on memory; try again");
   EXPECT_TRUE(this->files().empty());
-  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
   // The refusal leaves nothing behind for the next request.
   EXPECT_GT(this->create(PORCH_LIGHT), 0u);
 }
@@ -271,6 +272,101 @@ TEST_F(Editor, ALongNameFromBeforeTheLimitWaitsForARename) {
   EXPECT_EQ(this->post("save", renamed).code, 200);
 }
 
+// A save the heap cannot take leaves the room the rest of the device needs: refused before the
+// names are compared, which copies the name twice, and nothing written.
+TEST_F(Editor, ASaveTheHeapCannotTakeIsRefused) {
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  Reply reply = this->post("save", PORCH_LIGHT);
+  EXPECT_EQ(reply.code, 507);
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+  this->engine->heap = nullptr;
+  EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+  // Before the names are compared: a name another rule owns is not what a short heap answers.
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  reply = this->post("save", PORCH_LIGHT);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+}
+
+// An update that holds no more than the rule it replaces takes no room: a device at its floor can
+// still switch a rule off or rename it short, as for a schedule. One that grows is refused.
+TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  std::string off = PORCH_LIGHT;
+  off.replace(off.find("\"enabled\":true"), 14, "\"enabled\":false");
+  off.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  Reply reply = this->post("save", off);
+  EXPECT_EQ(reply.code, 200) << reply.body;
+  const Reply before = this->get("get?id=" + std::to_string(id));
+  ASSERT_EQ(before.code, 200);
+  std::string grown = off;
+  grown.replace(grown.find("\"actions\":["), 11,
+                R"("actions":[{"source":"delay","delay_ms":1000},{"source":"delay","delay_ms":2000},)");
+  reply = this->post("save", grown);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+  this->engine->heap = nullptr;
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, before.body);
+}
+
+// The files the boot left on flash are named in the list and the export, so a client shows them
+// without the log; while any waits an add or a rename is refused, as the engine refuses it, and
+// nothing is written. The file API drops them without the editor: the names follow the folder.
+TEST_F(Editor, TheFilesLeftOnFlashAreListedAndHoldAddsBack) {
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  // Names a person wrote over the file API, escaped as any other string.
+  const std::vector<std::string> waiting{"hall \"x\\y\".json", "свет.json"};
+  for (const std::string &name : waiting) {
+    std::ofstream file(this->rules() + "/" + name);
+    file << PORCH_LIGHT;
+    this->engine->leave_on_flash(name);
+  }
+  for (const char *route : {"list", "export"}) {
+    Reply reply = this->get(route);
+    ASSERT_EQ(reply.code, 200) << route;
+    EXPECT_EQ(reply.json["automations"].size(), 1u) << route;
+    ASSERT_EQ(reply.json["not_loaded"].size(), 2u) << reply.body;
+    EXPECT_EQ(reply.json["not_loaded"][0].as<std::string>(), waiting[0]);
+    EXPECT_EQ(reply.json["not_loaded"][1].as<std::string>(), waiting[1]);
+  }
+  const std::vector<std::string> files = this->files();
+
+  Reply saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "2 saved rules were not loaded for lack of memory; delete them, or make room and restart, before "
+            "adding or renaming a rule");
+  // A rename moves the rule to another file, which the next boot could leave on flash in its stead.
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(renamed.find("Porch light"), 11, "Zone light");
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  saved = this->post("save", renamed);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(), this->engine->files_wait_reason());
+  EXPECT_EQ(this->files(), files);
+  // One that keeps its file goes through.
+  std::string off = PORCH_LIGHT;
+  off.replace(off.find("\"enabled\":true"), 14, "\"enabled\":false");
+  off.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  EXPECT_EQ(this->post("save", off).code, 200);
+
+  ASSERT_EQ(remove((this->rules() + "/" + waiting[0]).c_str()), 0);
+  EXPECT_EQ(this->get("list").json["not_loaded"].size(), 1u);
+  saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before "
+            "adding or renaming a rule");
+  ASSERT_EQ(remove((this->rules() + "/" + waiting[1]).c_str()), 0);
+  EXPECT_EQ(this->post("save", FAN).code, 200);
+  EXPECT_EQ(this->post("save", renamed).code, 200);
+}
+
 // web_server_idf never reaches handleRequest when the receive fails midway, so the buffer
 // outlives that request; the next one must not read it as its own.
 TEST_F(Editor, ABodyLeftByAFailedReceiveIsNotTheNextRequests) {
@@ -297,7 +393,7 @@ TEST_F(Editor, DeleteRemovesTheRuleAndItsFile) {
   EXPECT_EQ(reply.code, 200) << reply.body;
   EXPECT_EQ(reply.message(), "Automation deleted");
   EXPECT_TRUE(this->files().empty());
-  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
 
   reply = this->post("delete?id=" + std::to_string(id));
   EXPECT_EQ(reply.code, 404);

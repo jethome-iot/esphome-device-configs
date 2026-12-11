@@ -37,6 +37,32 @@ enum class RunResult : uint8_t {
 /// a rule had before the limit still loads; a save of that rule is refused until it is shortened.
 static constexpr size_t NAME_MAX_LENGTH = 48;
 
+// The rules live in internal RAM: malloc and new never reach PSRAM in this firmware. These keep the
+// room the rest of the device needs; about 120 KB of rules left too little, and every boot after it
+// aborted once the network came up (#403).
+/// Internal RAM the boot keeps after each rule it loads, and the builds of those loaded, for the
+/// services that set up after the rules: the network, the web server, the API and the update
+/// check's TLS session (the figures schedules measured for its documents without PSRAM).
+static constexpr size_t LOAD_HEAP_FLOOR_BYTES = 130 * 1024;
+static constexpr size_t LOAD_HEAP_FLOOR_BLOCK = 40 * 1024;
+/// Internal RAM a save leaves: what the services leave after a boot that loaded rules up to its
+/// floor (on the bench, about 98 KiB after 54 rules of 339 bytes), so what a save keeps the next
+/// boot loads.
+static constexpr size_t SAVE_HEAP_KEEP_BYTES = 98 * 1024;
+/// A save holds the config, the rule built from it and the document its file is written from.
+static constexpr size_t SAVE_HEAP_FACTOR = 3;
+
+/// The reason a save the heap cannot take is refused with.
+extern const char *const NO_MEMORY_TO_SAVE;
+/// How the reason an add or a rename is refused with while files wait on flash ends.
+extern const char *const FILES_WAIT_REASON_END;
+
+/// Internal RAM as heap_caps reports it.
+struct HeapRoom {
+  size_t free{0};
+  size_t largest_block{0};
+};
+
 // Loads the rules from <storage>/<folder>/*.json, runs them, and edits them at run time.
 // The mutators may be called from any task: they execute on the loop task and block the caller.
 // From inside a rule's own action they refuse, the rule being driven would go away under it.
@@ -64,6 +90,16 @@ class AutomationStorage : public Component {
   /// Plays the rule's actions now, skipping its triggers and its condition, enabled or not, as
   /// its mode allows; a rule with a condition trigger plays the branch its condition gives.
   RunResult run_automation(uint32_t id);
+  /// Whether the internal heap takes a save of `config` and keeps SAVE_HEAP_KEEP_BYTES, counting
+  /// what `replaced`, the rule an update replaces, frees; an update that holds no more than that
+  /// rule takes no room. Asked before the names are compared, which copies the name twice.
+  bool has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced = nullptr) const;
+  /// The files the boot left on flash for lack of memory, unread, less those deleted or moved out
+  /// of the folder since: none of their rules runs, and an add or a rename is refused while any
+  /// waits. Loop task: it looks at the folder.
+  const std::vector<std::string> &left_on_flash();
+  /// Why an add or a rename is refused while files wait on flash, "" when none does. Loop task.
+  std::string files_wait_reason();
   /// Names collide by their key, the file name before it is cut to fit; `exclude_id` never
   /// blocks itself.
   bool is_name_taken(const std::string &name, uint32_t exclude_id = 0) const;
@@ -136,6 +172,11 @@ class AutomationStorage : public Component {
   void dispatch_sensor_(sensor::Sensor *entity, float value);
 
  protected:
+  // Internal RAM that new and std::string draw on. A seam: the tests stand in a heap that runs short.
+  virtual HeapRoom heap_() const;
+  // Before a file is read and after: the floor above what the rules loaded so far will build.
+  bool has_room_to_load_(size_t to_build) const;
+  void leave_on_flash_(const std::string &filename);
   // Both take the config out of what they are given once its checks pass.
   uint32_t add_automation_(AutomationConfig &config, std::string *error);
   bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error);
@@ -184,7 +225,8 @@ class AutomationStorage : public Component {
   std::string filename_for_(const std::string &name, uint32_t id) const;
   uint32_t allocate_id_();
   bool ensure_directory_exists_(const std::string &path);
-  bool load_automation_from_file_(const std::string &filepath);
+  // `no_memory` says the parse ran out of heap, which leaves the file for a later boot.
+  bool load_automation_from_file_(const std::string &filepath, bool *no_memory = nullptr);
   bool fits_a_file_(const AutomationConfig &config) const;
   bool save_automation_to_file_(const AutomationConfig &config);
   void delete_file_(const std::string &filename);
@@ -201,6 +243,7 @@ class AutomationStorage : public Component {
   // Index-aligned with config_storage_; a config that failed to build keeps a nullptr slot.
   std::vector<std::unique_ptr<RuntimeAutomation>> automations_;
   AutomationConfigStorage config_storage_;
+  std::vector<std::string> left_on_flash_;
   uint32_t next_id_{1};
   time::RealTimeClock *rtc_{nullptr};
   optional<ESPTime> last_check_;
