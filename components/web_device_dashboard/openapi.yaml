@@ -403,8 +403,8 @@ paths:
       description: >-
         Every slot from 1 to `max_slots`, an empty one with `topic: ""`. The
         record fields are the saved slot; `entity` and `status` describe what
-        runs this boot, and `pending` says the two differ, so the slot changes
-        at the next restart. The file is read again when it changed since the
+        runs this boot, and `pending` says the next restart changes what the
+        slot runs. The file is read again when it changed since the
         last look (its size or its time), on the device's main loop, so `503`
         when that does not get to it, or when the device has too little memory
         left to answer. Only on a firmware with an `mqtt_subscriptions`; without
@@ -456,10 +456,10 @@ paths:
         "action": "clear"}` empties it. The keys a read answers with that are
         not slot fields (`pending`, `status`, `entity`) are ignored, so a slot
         can be sent back as read. Reading the file, judging the slot and writing
-        the file are one step on the device's main loop: on a `503` nothing was
-        written. A saved slot applies after a restart, which `reboot_required`
-        says here and on `/status`. The request must say
-        `Content-Type: application/json`.
+        the file are one step on the device's main loop: on a `503` no slot was
+        saved, though a broken file the read found may have been set aside as
+        `subscriptions.json.bad`. A saved slot applies after a restart. The
+        request must say `Content-Type: application/json`.
       requestBody:
         required: true
         content:
@@ -3012,7 +3012,11 @@ components:
               minimum: 1
             pending:
               type: boolean
-              description: The saved slot differs from what runs; it changes at the next restart.
+              description: >-
+                The next restart changes what the slot runs: it is saved
+                enabled and differs from what runs, or its entity runs now and
+                the saved slot differs. A slot that runs nothing and is saved
+                disabled is never pending, whatever else it saves.
             entity:
               oneOf:
                 - type: object
@@ -3039,8 +3043,9 @@ components:
                 raw:
                   type: string
                   description: >-
-                    The first 64 bytes of the last message, stray bytes and
-                    control characters as `?`.
+                    The start of the last message, at most 64 bytes of whole
+                    characters: tabs and line breaks as spaces, other control
+                    characters and stray bytes as `?`.
                 error:
                   type: [string, "null"]
                   description: >-
@@ -3065,8 +3070,8 @@ components:
         reboot_required:
           type: boolean
           description: >-
-            A saved slot differs from what runs, or the slots are suspended and a
-            restart retries them.
+            A slot is `pending`, or the slots are suspended and a restart
+            retries them. `/status` adds what else waits for a restart.
         suspended:
           type: boolean
           description: >-
@@ -3075,12 +3080,15 @@ components:
         file_error:
           type: [string, "null"]
           description: >-
-            `newer_firmware`: the file was written by newer firmware, no slot runs
-            and saves are refused. `unreadable`: the file was read and is broken;
-            the next save sets it aside. `unreadable: renamed to
-            subscriptions.json.bad`: it was set aside at boot. `unavailable`: the
-            storage is not mounted, or the file could not be read just now; it is
-            left as it is and read again later.
+            `newer_firmware`: the file was written by newer firmware and saves are
+            refused; a boot that finds it runs no slot, while slots that ran when
+            it appeared run on until the restart. `unreadable`: the file was read
+            and is broken; the next save or restart sets it aside. `unreadable:
+            renamed to subscriptions.json.bad`: it was set aside at boot.
+            `unavailable`: the storage is not mounted, or the file could not be
+            read just now; it is left as it is and read again later, and the
+            slots are those of the last read (empty when there was none), so read
+            them again before sending one back.
         units:
           type: array
           description: The units a `sensor` slot may take.
@@ -3151,11 +3159,15 @@ components:
                 - Cleared; its entity goes after a reboot
                 - Cleared
               description: >-
-                `Saved` is a save back to what runs; `Cleared` empties a slot that
-                runs nothing this boot.
+                `Saved`: the restart changes nothing the slot runs (a save back
+                to what runs, or of a slot that stays disabled). `Cleared`
+                empties a slot that runs nothing this boot.
             reboot_required:
               type: boolean
-              description: Something waits for a restart now; `/status` reports it too.
+              description: >-
+                The slots wait for a restart now, as GET's `reboot_required`
+                says; `/status` adds what else waits for one, such as the broker
+                settings.
 
     ConnectionType:
       type: string

@@ -61,17 +61,20 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
 ```
 
 - Only configured slots are listed. `kind` is `sensor`, `binary_sensor` or `text_sensor`.
-- A file restored from a backup or written by hand is read again within 30 seconds, and its
-  changes, like any other, apply after a reboot. A slot in it that breaks a rule does not run,
-  and the device API says why. An entry that cannot be read as a slot at all (no slot number,
-  one past `max_slots` or listed twice, a field of the wrong type) is dropped with a line in the
-  log, and the next save leaves it out of the file.
-- A file that is not valid is renamed to `subscriptions.json.bad` at boot, and the slots start
-  empty. One that could not be read just now (the storage, or too little memory left to read it)
-  is left as it is: no slot runs, a save is refused, and the next look tries again.
+- A file restored from a backup or written by hand is looked at every 30 seconds and read again
+  once its size or its time (to the second) changed; one rewritten keeping both is seen at the
+  next save or reboot. Its changes, like any other, apply after a reboot. A slot in it that
+  breaks a rule does not run, and the device API says why. An entry that cannot be read as a
+  slot at all (no slot number, one past `max_slots` or listed twice, a field of the wrong type)
+  is dropped with a line in the log, and the next save leaves it out of the file.
+- A file that is not valid is renamed to `subscriptions.json.bad` at boot or at the next save,
+  and the slots start empty. One that could not be read just now (the storage, or too little
+  memory left to read it) is left as it is: a save is refused and the next look tries again. At
+  boot that means no slot runs; later, the slots that run go on until the reboot.
 - A read of the slots looks at the file and reads it again only when its size or time changed. It
   is refused with a `503` when the device has too little internal memory left to answer.
-- A file written by newer firmware is left as it is: no slot runs and saves are refused.
+- A file written by newer firmware is left as it is and saves are refused. A boot that finds it
+  runs no slot; slots that ran when it appeared go on until the reboot.
 - A factory reset formats the storage, so the slots go with it.
 
 ## Tests

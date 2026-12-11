@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -188,8 +189,11 @@ inline JsonDocument parse(const std::string &text) {
   return doc;
 }
 
+// Both fail the test when the file cannot be opened or written whole: a check against a file
+// that was never there would pass on nothing.
 inline std::string read_text(const std::string &path) {
   std::ifstream in(path, std::ios::binary);
+  EXPECT_TRUE(in.is_open()) << "cannot read " << path;
   std::stringstream buffer;
   buffer << in.rdbuf();
   return buffer.str();
@@ -198,6 +202,8 @@ inline std::string read_text(const std::string &path) {
 inline void write_text(const std::string &path, const std::string &text) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << text;
+  out.close();
+  EXPECT_FALSE(out.fail()) << "cannot write " << path;
 }
 
 inline bool exists(const std::string &path) {
@@ -232,21 +238,25 @@ class SlotsTest : public ::testing::Test {
   void SetUp() override {
     name_the_node();
     entities();
+    this->mark = std::make_unique<esphome::testing::EntityTableMark>();
     LogCapture::instance().clear();
     // mqtt_config makes a preference at setup, though nothing is stored in it here.
     host::setup_preferences();
     mkdir(".storage", 0755);
     char folder[] = ".storage/XXXXXX";
     ASSERT_NE(mkdtemp(folder), nullptr);
+    this->folder_made = folder;
     this->storage.set_base_path(folder);
     this->storage.setup();
     ASSERT_TRUE(this->storage.is_mounted());
-    this->mark = std::make_unique<esphome::testing::EntityTableMark>();
   }
+  // Also after a SetUp an ASSERT cut short: only what it made is undone.
   void TearDown() override {
     this->shutdown();
-    this->mark->restore();
-    remove_tree(this->storage.get_base_path());
+    if (this->mark)
+      this->mark->restore();
+    if (!this->folder_made.empty())
+      remove_tree(this->folder_made);
   }
 
   TestSubscriptions &boot(const std::function<void(TestSubscriptions &)> &before_setup = nullptr) {
@@ -310,7 +320,8 @@ class SlotsTest : public ::testing::Test {
     this->plant_text(text);
   }
   void plant_text(const std::string &text) {
-    mkdir(this->folder().c_str(), 0755);
+    if (mkdir(this->folder().c_str(), 0755) != 0)
+      ASSERT_EQ(errno, EEXIST) << "cannot make " << this->folder();
     write_text(this->file(), text);
   }
 
@@ -340,6 +351,7 @@ class SlotsTest : public ::testing::Test {
 
   Board board;
   dir_storage::DirStorage storage;
+  std::string folder_made;
   std::unique_ptr<esphome::testing::EntityTableMark> mark;
   std::unique_ptr<mqtt::MQTTClientComponent> client;
   std::unique_ptr<GuardConfig> config;

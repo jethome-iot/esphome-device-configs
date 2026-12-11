@@ -1,6 +1,7 @@
 // The firmware's MQTT settings rules (mqtt_config's validate() and parse_patch(), and the
 // messages a save answers with), with its messages verbatim, so a form can refuse what the
 // device would before the round trip. The device stays the authority: keep the two in step.
+import { JsonNumber, JsonObject, nodeOf } from './deviceJson'
 import type { MqttDiscoveryCleanup, MqttReservedNames, MqttSettingsUpdate, MqttSlotFields, MqttSlotKind } from './types'
 
 /** Size limits in UTF-8 bytes. broker and client_id take ASCII only, so their bytes are characters. */
@@ -273,8 +274,10 @@ const SM = SLOT_MESSAGES
 // ASCII only, as the device compares.
 const asciiLower = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
 const ASCII_SPACE = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g
-// int64_t on the device: a JSON integer it can hold.
-const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) < 2 ** 63
+// int64_t on the device: a whole number it can hold.
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= -(2 ** 63) && v < 2 ** 63
+// is<int64_t>() on a body's value: an integer as written, so 1.0 is not one.
+const int64Of = (v: unknown): number | null => (v instanceof JsonNumber && v.isInt64() ? v.value : null)
 
 /** EntityBase's object id: per UTF-8 byte, A–Z lowered, a space and every byte outside
  *  [a-z0-9_-] made `_`, so two Cyrillic names of the same byte length come out alike. */
@@ -412,19 +415,22 @@ export type SlotBodyResult =
 /**
  * post() up to the file, on a body already known to be a JSON object: the slot number, then
  * `action`, then read_slot()'s types in the body's key order (an unknown key refused, the keys
- * a GET answers with skipped), then validate_slot(). The fields come back normalized.
+ * a GET answers with skipped), then validate_slot(). The fields come back normalized. A
+ * JsonObject from readJson() keeps the body's key order and its numbers' kinds; a plain object
+ * is read as the device would have read it.
  */
-export function parseSlotBody(body: Record<string, unknown>, maxSlots: number, units: readonly string[]): SlotBodyResult {
+export function parseSlotBody(body: Record<string, unknown> | JsonObject, maxSlots: number, units: readonly string[]): SlotBodyResult {
   const B = SLOT_BODY_MESSAGES
-  const number = body.slot
-  if (!isWhole(number) || number < 1 || number > maxSlots) return { ok: false, error: B.slotRange(maxSlots) }
-  if (Object.prototype.hasOwnProperty.call(body, 'action')) {
-    return body.action === 'clear' ? { ok: true, slot: number, clear: true } : { ok: false, error: B.action }
+  const object = body instanceof JsonObject ? body : (nodeOf(body) as JsonObject)
+  const number = int64Of(object.get('slot'))
+  if (number === null || number < 1 || number > maxSlots) return { ok: false, error: B.slotRange(maxSlots) }
+  if (object.has('action')) {
+    return object.get('action') === 'clear' ? { ok: true, slot: number, clear: true } : { ok: false, error: B.action }
   }
   const fields: MqttSlotFields = { ...SLOT_DEFAULTS }
   let hasEnabled = false
   let hasKind = false
-  for (const [key, value] of Object.entries(body)) {
+  for (const [key, value] of object.members) {
     if (SLOT_ECHO_KEYS.has(key)) continue
     if (SLOT_STRING_KEYS.has(key)) {
       if (typeof value !== 'string') return { ok: false, error: B.notString(key as SlotStringKey) }
@@ -438,8 +444,9 @@ export function parseSlotBody(body: Record<string, unknown>, maxSlots: number, u
       fields.kind = value as MqttSlotKind
       hasKind = true
     } else if (key === 'decimals') {
-      if (!isWhole(value)) return { ok: false, error: SM.decimalsRange }
-      fields.decimals = value
+      const decimals = int64Of(value)
+      if (decimals === null) return { ok: false, error: SM.decimalsRange }
+      fields.decimals = decimals
     } else {
       return { ok: false, error: B.unknownKey(key) }
     }

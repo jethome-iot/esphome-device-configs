@@ -169,6 +169,9 @@ class MQTTClientComponent : public Component {
       subscription.removed = true;
     this->erase_removed_subscriptions_();
   }
+  // The entries own their copied topics and boxed callbacks: one owner only.
+  MQTTClientComponent(const MQTTClientComponent &) = delete;
+  MQTTClientComponent &operator=(const MQTTClientComponent &) = delete;
 
   void set_last_will(MQTTMessage &&message) {
     this->last_will_ = std::move(message);
@@ -260,13 +263,18 @@ class MQTTClientComponent : public Component {
         },
         qos);
   }
-  // As upstream: every entry of the topic goes, a command topic's too.
+  // As upstream: every entry of the topic goes, a command topic's too. A callback may be
+  // running; the outermost delivery erases them once it returns.
   void unsubscribe(const std::string &topic) {
     for (MQTTSubscription &subscription : this->subscriptions_) {
       if (topic_of(subscription) == topic)
         subscription.removed = true;
     }
-    this->erase_removed_subscriptions_();
+    if (this->dispatching_) {
+      this->removed_while_dispatching_ = true;
+    } else {
+      this->erase_removed_subscriptions_();
+    }
   }
 
   // As upstream: nothing goes out while disconnected, and the caller is told so.
@@ -274,9 +282,10 @@ class MQTTClientComponent : public Component {
     if (!this->is_connected() || this->fail_publishes)
       return false;
     this->published.push_back(Published{topic, std::string(payload, payload_length), qos, retain});
-    // A broker hands a client its own message on a topic it subscribes to.
+    // A broker hands a client its own message on a topic it subscribes to: one whose SUBSCRIBE
+    // went out, and that was not taken back.
     for (const auto &subscription : this->subscriptions_) {
-      if (topic_match(topic, topic_of(subscription).c_str())) {
+      if (subscription.subscribed && !subscription.removed && topic_match(topic, topic_of(subscription).c_str())) {
         this->echoes_.push_back(this->published.back());
         break;
       }
@@ -389,7 +398,8 @@ class MQTTClientComponent : public Component {
     return subscribe_fits(this->subscribes_sent_, this->subacks_received_, MQTT_EVENT_POOL_SIZE);
   }
   // A message on `topic`, to every subscription that matches it. As upstream, indexed with the
-  // count taken up front: a callback may subscribe, and the new entry waits for the next message.
+  // count taken up front: a callback may subscribe, and the new entry waits for the next message;
+  // one may unsubscribe, and the outermost delivery erases the entry after the last callback.
   // One over max_payload_size reaches none: upstream's message hook in setup() drops it before
   // on_message() and only logs.
   void deliver_for_test(const std::string &topic, const std::string &payload) {
@@ -399,11 +409,20 @@ class MQTTClientComponent : public Component {
       return;
     }
 #endif
+    const bool outermost = !this->dispatching_;
+    this->dispatching_ = true;
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
       MQTTSubscription &subscription = this->subscriptions_[i];
       if (!subscription.removed && topic_match(topic.c_str(), topic_of(subscription).c_str()))
         subscription.callback.call(topic, payload);
+    }
+    if (!outermost)
+      return;
+    this->dispatching_ = false;
+    if (this->removed_while_dispatching_) {
+      this->removed_while_dispatching_ = false;
+      this->erase_removed_subscriptions_();
     }
   }
   // The echoes the broker owes, delivered as the loop delivers inbound messages. Returns how many.
@@ -505,6 +524,8 @@ class MQTTClientComponent : public Component {
   bool enable_on_boot_{true};
   bool enabled_{false};
   bool connected_{false};
+  bool dispatching_{false};
+  bool removed_while_dispatching_{false};
   uint16_t subscribes_sent_{0};  // on this connection
   uint16_t subacks_received_{0};
   bool publish_nan_as_none_{false};

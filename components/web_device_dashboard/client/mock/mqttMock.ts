@@ -7,9 +7,12 @@
 // Behaviour follows mqtt_config: the first enable in a boot connects at once unless the
 // effective topic prefix differs from the one this boot started with, later changes wait for
 // reboot(), and turning discovery off while it runs removes the Home Assistant entries without
-// one. Slots follow mqtt_subscriptions: a save waits for reboot(), and what runs reads what
-// deliver() publishes while connected, the retained message again on every connect. A number
-// reads as strtof() reads it, except a hexadecimal one with a fraction or an exponent.
+// one. Slots follow mqtt_subscriptions: a save waits for reboot(), a boot holds each slot to the
+// rules a save does, and what runs reads what deliver() publishes while connected, the retained
+// message of the broker it runs against again on every connect. A message is text or bytes, and
+// a stray byte in it is a stray byte, as on the device. JSON reads as ArduinoJson reads it
+// (deviceJson.ts). A number reads as strtof() reads it, except a hexadecimal one with a fraction
+// or an exponent.
 // `fileError` puts the slots' file in one of the states GET's `file_error` names
 // (MQTT_MOCK_FILE_ERRORS), with the saves and boots the device answers it with. Time moves only
 // on tick(now): a dev server calls it with Date.now() before each request, a test when it wants
@@ -39,11 +42,13 @@ import {
   sameSlot,
   saveMessage,
   slotNameConflict,
+  validateSlot,
   slotPending,
   utf8Bytes,
   validateSettings,
   type SlotNamedEntity
 } from '../device/mqttRules'
+import { JsonNumber, JsonObject, plainJson, readJson, writeJson, type JsonNode } from '../device/deviceJson'
 
 /** How long a connection attempt takes, in tick() time. */
 export const MQTT_MOCK_CONNECT_MS = 1500
@@ -139,9 +144,10 @@ export interface MqttMockStore {
   rebootRequired(): boolean
   /** The keys this store adds to /capabilities. */
   capabilities(): { mqtt?: true; mqtt_subscriptions?: { max_slots: number } }
-  /** A message from the broker; `retain` keeps it for every later connect. Read only while
-   *  connected, as on the device. */
-  deliver(topic: string, payload: string, retain?: boolean): void
+  /** A message from the broker the client runs against, as text or as the bytes it came as;
+   *  `retain` keeps it there for every later connect. Read only while connected, as on the
+   *  device. */
+  deliver(topic: string, payload: string | Uint8Array, retain?: boolean): void
   /** The running slots' entities, for the dev server's entity list and /events. */
   slotEntities(): MqttSlotEntityState[]
   /** Moves the clock; an attempt ends MQTT_MOCK_CONNECT_MS after it began. */
@@ -215,31 +221,65 @@ function cutBytes(text: string, max: number): string {
   return out
 }
 
-function locate(payload: string, path: string): { json: boolean; value: unknown } | { error: string } {
+function locate(payload: string, path: string): { json: boolean; value: JsonNode } | { error: string } {
   if (path === '') return { json: false, value: trimAscii(payload) }
-  let node: unknown
-  try {
-    node = JSON.parse(payload)
-  } catch {
-    return { error: 'not JSON' }
-  }
+  let node = readJson(payload)
+  if (node === undefined) return { error: 'not JSON' }
   for (const key of path.split('.')) {
-    if (Array.isArray(node) && /^[0-9]{1,9}$/.test(key) && Number(key) < node.length) node = node[Number(key)]
-    else if (node !== null && typeof node === 'object' && !Array.isArray(node) && Object.prototype.hasOwnProperty.call(node, key))
-      node = (node as Record<string, unknown>)[key]
-    else return { error: `key '${path}' not found` }
+    let next: JsonNode | undefined
+    if (Array.isArray(node)) next = /^[0-9]{1,9}$/.test(key) ? node[Number(key)] : undefined
+    else if (node instanceof JsonObject) next = node.get(key)
+    if (next === undefined) return { error: `key '${path}' not found` }
+    node = next
   }
   return { json: true, value: node }
 }
+
+// A stray byte of a message given as bytes, kept as Python's surrogateescape keeps it: U+DC80
+// plus the byte. Well-formed UTF-8 never decodes to one.
+const STRAY = /[\udc80-\udcff]/
+const STRAY_ALL = /[\udc80-\udcff]/g
+const strict = new TextDecoder('utf-8', { fatal: true })
+
+/** A message's bytes as the mock's text: its UTF-8, and each byte of a malformed sequence, an
+ *  overlong form, a surrogate or a code point past U+10FFFF as a stray byte. */
+function payloadText(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i]!
+    const len = b < 0x80 ? 1 : b >= 0xc2 && b <= 0xdf ? 2 : b >= 0xe0 && b <= 0xef ? 3 : b >= 0xf0 && b <= 0xf4 ? 4 : 0
+    if (len > 0 && i + len <= bytes.length) {
+      try {
+        out += strict.decode(bytes.subarray(i, i + len))
+        i += len
+        continue
+      } catch {
+        // a stray byte, below
+      }
+    }
+    out += String.fromCharCode(0xdc00 + b)
+    i++
+  }
+  return out
+}
+
+// TextEncoder writes a stray byte as U+FFFD, three bytes; it was one.
+const payloadBytes = (payload: string): number => utf8Bytes(payload) - 2 * (payload.match(STRAY_ALL)?.length ?? 0)
 
 // strtof() takes infinities and NaN in any case, and no 0b or 0o; Number() the other way round.
 const STRTOF_NOT_FINITE = /^[+-]?(inf|infinity|nan(\([0-9a-z_]*\))?)$/i
 const NOT_STRTOF = /^[+-]?0[bo]/i
 
+// A whole hexadecimal integer, signed or not: strtof() reads the sign, Number() refuses it.
+const SIGNED_HEX = /^([+-])(0x[0-9a-f]+)$/i
+
 function numberFrom(text: string): SlotReading {
   const t = trimAscii(text)
   if (NULL_LIKE.has(lowerAscii(t)) || STRTOF_NOT_FINITE.test(t)) return { value: null, error: null }
-  const n = NOT_STRTOF.test(t) ? Number.NaN : Number(t)
+  // Number() also skips Unicode blanks at the ends, where strtof() stops and leaves text unread.
+  if (t !== t.trim() || NOT_STRTOF.test(t)) return { value: null, error: 'not a number' }
+  const hex = SIGNED_HEX.exec(t)
+  const n = hex ? (hex[1] === '-' ? -1 : 1) * Number(hex[2]) : Number(t)
   if (Number.isNaN(n)) return { value: null, error: 'not a number' }
   return asFloat(n)
 }
@@ -262,7 +302,7 @@ function floatJson(f: number): number {
 function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
   const keep = slot.kind === 'text_sensor' ? undefined : null
   // As payload.cpp, for a client without the cap; dispatch() drops a larger message first.
-  if (utf8Bytes(payload) > PAYLOAD_MAX) return { value: keep, error: 'message over 2 KiB' }
+  if (payloadBytes(payload) > PAYLOAD_MAX) return { value: keep, error: 'message over 2 KiB' }
   if (payload === '') return { value: slot.kind === 'text_sensor' ? '' : null, error: null }
   const at = locate(payload, slot.json_path)
   if ('error' in at) return { value: keep, error: at.error }
@@ -271,7 +311,7 @@ function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
     if (!at.json) return numberFrom(v as string)
     if (v === null) return { value: null, error: null }
     if (typeof v === 'boolean') return { value: v ? 1 : 0, error: null }
-    if (typeof v === 'number') return asFloat(v)
+    if (v instanceof JsonNumber) return asFloat(v.value)
     if (typeof v === 'string') return numberFrom(v)
     return { value: null, error: 'not a number' }
   }
@@ -280,7 +320,7 @@ function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
     // A whole message as sent first, as the device: a payload with a space at an end matches only so.
     if (!at.json && lowerAscii(payload) === lowerAscii(slot.payload_on)) return { value: true, error: null }
     if (!at.json && lowerAscii(payload) === lowerAscii(slot.payload_off)) return { value: false, error: null }
-    const text = typeof v === 'string' ? v : JSON.stringify(v)
+    const text = typeof v === 'string' ? v : writeJson(v)
     if (lowerAscii(text) === lowerAscii(slot.payload_on)) return { value: true, error: null }
     if (lowerAscii(text) === lowerAscii(slot.payload_off)) return { value: false, error: null }
     // A JSON bool, or a bare payload of one; a string at a JSON path is text.
@@ -288,12 +328,16 @@ function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
     if (v === false || (!at.json && text === 'false')) return { value: false, error: null }
     return { value: null, error: 'neither ON nor OFF' }
   }
-  return { value: cutBytes(typeof v === 'string' ? v : JSON.stringify(v), TEXT_MAX), error: null }
+  const text = typeof v === 'string' ? v : writeJson(v)
+  if (STRAY.test(text)) return { value: keep, error: 'not UTF-8' }
+  return { value: cutBytes(text, TEXT_MAX), error: null }
 }
 
 /** What a slot read last, this boot. */
 interface SlotRun {
   has: boolean
+  /** Read at construction, before the clock was first set. */
+  seeded?: boolean
   at: number
   raw: string
   error: string | null
@@ -348,7 +392,17 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
   let savedSlots: MqttSlotFields[] = Array.from({ length: maxSlots }, () => ({ ...SLOT_DEFAULTS }))
   let runningSlots: MqttSlotFields[] = savedSlots.map((slot) => ({ ...slot }))
   let runs: SlotRun[] = runningSlots.map(freshRun)
-  const retained = new Map<string, string>()
+  /** Why each slot that is set up does not run this boot (`invalid: <rule>`), null when it runs. */
+  let offReasons: Array<string | null> = runningSlots.map(() => null)
+  /** Each broker's retained messages by topic, keyed by broker and port: they outlive a reboot,
+   *  and a client pointed at another broker finds that one's. */
+  const retainedBy = new Map<string, Map<string, string>>()
+  const retainedAt = (r: MqttRecord): Map<string, string> => {
+    const key = `${r.broker}:${r.port}`
+    let topics = retainedBy.get(key)
+    if (!topics) retainedBy.set(key, (topics = new Map()))
+    return topics
+  }
 
   function endAttempt(): void {
     attemptSince = null
@@ -357,22 +411,23 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     else lastError = applied.broker.endsWith(MQTT_MOCK_DNS_FAIL_SUFFIX) ? 'dns' : null
     connected = lastError === null
     // Every connect subscribes afresh, and the broker hands over what it retained.
-    if (connected) for (const [topic, payload] of retained) dispatch(topic, payload)
+    if (connected) for (const [topic, payload] of retainedAt(applied)) dispatch(topic, payload)
   }
 
-  const slotRuns = (i: number): boolean => runningSlots[i]!.enabled && runningSlots[i]!.topic !== ''
+  const slotRuns = (i: number): boolean => runningSlots[i]!.enabled && runningSlots[i]!.topic !== '' && offReasons[i] === null
 
   function dispatch(topic: string, payload: string): void {
     if (slotsSuspended) return  // nothing is subscribed
     // The client drops a larger message unread (max_payload_size): no slot hears of it.
-    if (utf8Bytes(payload) > PAYLOAD_MAX) return
+    if (payloadBytes(payload) > PAYLOAD_MAX) return
     runningSlots.forEach((slot, i) => {
       if (!slotRuns(i) || slot.topic !== topic) return
       const reading = readSlot(slot, payload)
       const run = runs[i]!
       run.has = true
+      run.seeded = false
       run.at = clock
-      run.raw = cutBytes(payload.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '?'), RAW_MAX)
+      run.raw = cutBytes(payload.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\udc80-\udcff]/g, '?'), RAW_MAX)
       run.error = reading.error
       if (reading.value !== undefined) run.value = reading.value
       if (typeof reading.value === 'boolean') run.level = reading.value
@@ -418,7 +473,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
             state: slotState(i),
             value: slotValueText(i),
             raw: runs[i]!.raw,
-            error: slotRuns(i) ? runs[i]!.error : null,
+            error: slotRuns(i) ? runs[i]!.error : offReasons[i]!,
             age_s: runs[i]!.has ? Math.max(0, Math.floor((clock - runs[i]!.at) / 1000)) : null
           }
         })
@@ -426,7 +481,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     }
   }
 
-  function saveSlotBody(parsed: Record<string, unknown>): MqttMockResult {
+  function saveSlotBody(parsed: JsonObject): MqttMockResult {
     const body = parseSlotBody(parsed, maxSlots, units)
     if (!body.ok) return err(400, body.error)
     if (fileError === 'unavailable') return err(503, SLOT_STORAGE_UNAVAILABLE)
@@ -452,9 +507,20 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     return answer(pendingAt(i) ? M.savedForReboot : M.saved)
   }
 
+  // A boot holds each slot to the rules a save does, as the file may have been restored or the
+  // other entities changed since; of two alike, the first to run keeps its name.
   function bootSlots(): void {
     runningSlots = savedSlots.map((slot) => ({ ...slot }))
     runs = runningSlots.map(freshRun)
+    offReasons = runningSlots.map(() => null)
+    const earlier: MqttSlotFields[] = runningSlots.map(() => ({ ...SLOT_DEFAULTS }))
+    runningSlots.forEach((slot, i) => {
+      if (!slot.enabled || slot.topic === '') return
+      const error =
+        validateSlot(slot, units) ?? slotNameConflict(i, slot, earlier, otherEntities(), reservedNames, virtualInputs)
+      if (error) offReasons[i] = `invalid: ${error}`
+      else earlier[i] = slot
+    })
   }
 
   // A boot sets a broken file aside, and finds the one it set aside gone the boot after.
@@ -608,21 +674,16 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     if (m !== 'POST') return err(405, 'Method not allowed')
     if (!saysJson(contentType)) return err(415, 'Expected Content-Type: application/json')
     if (utf8Bytes(body) > MAX_BODY_BYTES) return err(413, 'Request body over 4 KiB')
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(body)
-    } catch {
-      parsed = undefined
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return err(400, 'Invalid JSON')
-    if (slots) return saveSlotBody(parsed as Record<string, unknown>)
-    const patch = parseMqttPatch(parsed as Record<string, unknown>)
+    const parsed = readJson(body)
+    if (!(parsed instanceof JsonObject)) return err(400, 'Invalid JSON')
+    if (slots) return saveSlotBody(parsed)
+    const patch = parseMqttPatch(plainJson(parsed) as Record<string, unknown>)
     return patch.ok ? update(patch.patch) : err(400, patch.error)
   }
 
   function tick(now: number): void {
     // The seeded messages came in before the clock was first set: they are as old as that.
-    if (!ticked) for (const run of runs) if (run.has) run.at = now
+    if (!ticked) for (const run of runs) if (run.seeded) run.at = now
     ticked = true
     clock = now
     if (attemptSince !== null && now - attemptSince >= MQTT_MOCK_CONNECT_MS) endAttempt()
@@ -654,6 +715,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
       payload_off: 'true'
     }
     savedSlots[2] = { ...SLOT_DEFAULTS, enabled: true, name: 'Weather', topic: 'weather/summary', kind: 'text_sensor' }
+    const retained = retainedAt(stored)
     retained.set('zigbee2mqtt/outdoor', '{"battery":97,"temperature":21.4,"humidity":48}')
     retained.set('zigbee2mqtt/garage_door', '{"battery":100,"contact":true}')
     retained.set('weather/summary', 'Light rain, 9 °C')
@@ -667,6 +729,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
   boot()
   // A seeded device has been up a while: its first attempt is over.
   if (attemptSince !== null) endAttempt()
+  for (const run of runs) run.seeded = run.has
 
   return {
     handle,
@@ -680,11 +743,12 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
       return slotsServed ? { mqtt: true, mqtt_subscriptions: { max_slots: maxSlots } } : { mqtt: true }
     },
     deliver(topic, payload, retain = false) {
+      const text = typeof payload === 'string' ? payload : payloadText(payload)
       if (retain) {
-        if (payload === '') retained.delete(topic)
-        else retained.set(topic, payload)
+        if (text === '') retainedAt(applied).delete(topic)
+        else retainedAt(applied).set(topic, text)
       }
-      if (connected) dispatch(topic, payload)
+      if (connected) dispatch(topic, text)
     },
     slotEntities() {
       const out: MqttSlotEntityState[] = []
