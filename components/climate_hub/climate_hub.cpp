@@ -1313,15 +1313,15 @@ void ClimateHub::save_calibration_(const std::string &id, AutotuneRun *run) {
 }
 
 void ClimateHub::drop_gain_sets_(const std::string &id) {
+  // What still waits under the id belongs to the sets being deleted: written later, before the delete
+  // or after it, it would bring the file back for whatever thermostat gets the id next.
+  this->pending_sets_.erase(std::remove_if(this->pending_sets_.begin(), this->pending_sets_.end(),
+                                           [&id](const PendingSets &pending) { return pending.id == id; }),
+                            this->pending_sets_.end());
   if (this->gain_readers_.load() != 0) {
     this->pending_sets_.push_back(PendingSets{id, true, GainSet{}});
     return;
   }
-  // What still waits under the id belongs to the sets being deleted: written after the delete, it
-  // would bring the file back for whatever thermostat gets the id next.
-  this->pending_sets_.erase(std::remove_if(this->pending_sets_.begin(), this->pending_sets_.end(),
-                                           [&id](const PendingSets &pending) { return pending.id == id; }),
-                            this->pending_sets_.end());
   this->delete_gain_file_(id);
 }
 
