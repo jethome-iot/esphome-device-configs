@@ -143,14 +143,19 @@ inline std::string add_thermostat(const char *name) {
   return created.id;
 }
 
-// The editor with the reboot held back: App.safe_reboot() would end the process.
+// The editor with the reboot held back: App.safe_reboot() would end the process. `allocator`, when
+// set, is what the body and its parse draw on.
 class TestEditor : public WebAutomationEditor {
  public:
   using WebAutomationEditor::WebAutomationEditor;
   int reboots{0};
+  ArduinoJson::Allocator *allocator{nullptr};
 
  protected:
   void reboot_() override { this->reboots++; }
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->allocator != nullptr ? this->allocator : WebAutomationEditor::json_allocator_();
+  }
 };
 
 // One answered request: whether a handler claimed it, and what it said.

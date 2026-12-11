@@ -56,7 +56,7 @@ Every route that touches the rules, and `entities` for the thermostats, reads an
 the loop task, which owns them, and answers `503 Service Unavailable` when the loop does not get to
 it within five seconds. Nothing was read or written then, and the call can
 simply be made again. A `get` whose answer did not fit the free memory is `503` too, `Device is
-low on memory; try again`.
+low on memory; try again`, and so is a `save` whose body, or the parse of it, did not fit.
 
 Answers go out 512 bytes at a time, so none needs a block of memory its own size, however many
 rules there are. `list` and `export` read the rules a few at a time, so neither holds all of them in

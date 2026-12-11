@@ -77,6 +77,9 @@ class WebAutomationEditor : public AsyncWebHandler, public Component {
   void send_status_(AsyncWebServerRequest *request, const char *status, const char *allow, const char *body);
   // A seam: the tests cannot survive App.safe_reboot().
   virtual void reboot_();
+  // What the body and its parse draw on: PSRAM first where the firmware has it, then the internal
+  // heap. A seam for the tests, which hand it an allocator that runs out.
+  virtual ArduinoJson::Allocator *json_allocator_() const;
 
   web_server_base::WebServerBase *base_;
   automations::AutomationStorage *storage_;
@@ -86,10 +89,12 @@ class WebAutomationEditor : public AsyncWebHandler, public Component {
   // The server handles one request at a time, so one body buffer is enough. body_total_ is
   // the Content-Length the buffer belongs to: a receive that failed midway never reaches
   // handleRequest, so the next request checks it against its own before trusting the buffer.
-  std::string body_;
+  // Taken whole at the first chunk, or not at all (body_no_memory_).
+  char *body_{nullptr};
   size_t body_total_{0};
   size_t body_received_{0};
   bool body_too_large_{false};
+  bool body_no_memory_{false};
   // What an answer goes out through, a chunk at a time: one request at a time, as the body.
   char out_[512];
 };
