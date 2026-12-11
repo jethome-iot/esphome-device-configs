@@ -92,7 +92,8 @@ TEST_F(SlotsDriveTest, AnOnOffSlotIsABoundInput) {
   this->plant({slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR)});
   this->boot();
   this->online();
-  static auto *bindings = new bindings::BindingsManager();
+  // One per boot, as on the device, and never freed: this boot's Door keeps a callback into it.
+  auto *bindings = new bindings::BindingsManager();
   bindings->set_binding(fnv1_hash("relay_2"), fnv1_hash("door"), bindings::BindingMode::FOLLOW);
   bindings->setup();
   // Follow takes the first value too: it is the state the relay should be in.
