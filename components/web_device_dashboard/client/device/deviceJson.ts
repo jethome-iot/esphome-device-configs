@@ -151,9 +151,14 @@ export function plainJson(node: JsonNode): unknown {
   return node
 }
 
-/** A plain value as the device would have read it: a whole number an integer. */
+/** A plain value as the device would have read it: a whole number an integer while it fits an
+ *  int64_t or a uint64_t, as JSON.stringify() writes it; a larger one a float. */
 export function nodeOf(value: unknown): JsonNode {
-  if (typeof value === 'number') return new JsonNumber(value, String(value), Number.isInteger(value))
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) return new JsonNumber(value, String(value), false)
+    const n = BigInt(value)
+    return new JsonNumber(value, n.toString(), n >= -(2n ** 63n) && n < 2n ** 64n)
+  }
   if (Array.isArray(value)) return value.map(nodeOf)
   if (value !== null && typeof value === 'object') {
     return new JsonObject(Object.entries(value).map(([k, v]) => [k, nodeOf(v)]))

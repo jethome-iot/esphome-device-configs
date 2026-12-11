@@ -236,10 +236,12 @@ function locate(payload: string, path: string): { json: boolean; value: JsonNode
 }
 
 // A stray byte of a message given as bytes, kept as Python's surrogateescape keeps it: U+DC80
-// plus the byte. Well-formed UTF-8 never decodes to one.
-const STRAY = /[\udc80-\udcff]/
-const STRAY_ALL = /[\udc80-\udcff]/g
-const strict = new TextDecoder('utf-8', { fatal: true })
+// plus the byte, a lone surrogate. Well-formed UTF-8 never decodes to one; with the `u` flag the
+// low half of a pair (an emoji's) is no match.
+const STRAY = /[\udc80-\udcff]/u
+const STRAY_ALL = /[\udc80-\udcff]/gu
+// Each character is decoded on its own, so a U+FEFF inside the message is no leading BOM.
+const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** A message's bytes as the mock's text: its UTF-8, and each byte of a malformed sequence, an
  *  overlong form, a surrogate or a code point past U+10FFFF as a stray byte. */
@@ -427,7 +429,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
       run.has = true
       run.seeded = false
       run.at = clock
-      run.raw = cutBytes(payload.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\udc80-\udcff]/g, '?'), RAW_MAX)
+      run.raw = cutBytes(payload.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\udc80-\udcff]/gu, '?'), RAW_MAX)
       run.error = reading.error
       if (reading.value !== undefined) run.value = reading.value
       if (typeof reading.value === 'boolean') run.level = reading.value
