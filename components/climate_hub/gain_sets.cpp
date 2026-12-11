@@ -422,6 +422,11 @@ GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std:
       }
       line.clear();
       serializeJson(doc, line);
+      // A longer name can take a line past what a read takes whole, and the set would be cut off.
+      if (line.size() > GAIN_SET_LINE_MAX_BYTES) {
+        ok = false;
+        break;
+      }
       set.name = *name;
       if (changed != nullptr)
         *changed = std::move(set);

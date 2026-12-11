@@ -394,6 +394,23 @@ TEST_F(GainSets, TheHighestNumberIsOnlyGivenFromAFileReadToTheEnd) {
   EXPECT_FALSE(max_gain_set_n(this->sets_of(id), &max, &none));
 }
 
+// A name that takes its line past what a read takes whole is refused: the set would be cut off at
+// the next read and its number given again.
+TEST_F(GainSets, ARenameThatWouldOverfillItsLineLeavesTheFileAsItWas) {
+  const std::string id = this->start();
+  std::string line = R"({"n":2,"name":"S","direction":"heat","source":"manual","kp":1,"ki":0.001,"kd":0,"note":")";
+  line += std::string(GAIN_SET_LINE_MAX_BYTES - 20 - line.size(), 'z') + R"("})";
+  ASSERT_LE(line.size(), GAIN_SET_LINE_MAX_BYTES);
+  const std::string text = line_of(calibrated(1, "Winter")) + "\n" + line + "\n";
+  this->put_sets(id, text);
+  ASSERT_EQ((std::vector<uint32_t>{1, 2}), numbers(id));
+  const std::string name = "Тёплый пол в детской и в коридоре";
+  EXPECT_EQ(GainSetRewrite::FAILED, rewrite_gain_sets(this->sets_of(id), 2, &name, nullptr));
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+  EXPECT_EQ(500, hub().rename_gain_set(id, 2, name).code);
+  EXPECT_EQ(text, read_file(this->sets_of(id)));
+}
+
 // A power cut in the middle of an append leaves half a line at the end: it is no set, and the
 // next one goes on a line of its own.
 TEST_F(GainSets, ATornLastLineStaysALineOfItsOwn) {
