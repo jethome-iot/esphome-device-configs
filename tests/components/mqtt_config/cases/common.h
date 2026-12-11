@@ -68,13 +68,24 @@ class FakeSwitch : public switch_::Switch {
   void write_state(bool state) override { this->publish_state(state); }
 };
 
+// A named entity of one test's own, outside App's lists, for a component that keeps a state
+// callback on it for good: the next test, or the next run of this one, gets a fresh entity
+// instead of one that still calls into every component an earlier run left behind.
+class NamedSwitch : public FakeSwitch {
+ public:
+  NamedSwitch(const char *name, const char *object_id) { this->configure_entity_(name, fnv1_hash(object_id), 0); }
+};
+class NamedSensor : public sensor::Sensor {
+ public:
+  NamedSensor(const char *name, const char *object_id) { this->configure_entity_(name, fnv1_hash(object_id), 0); }
+};
+
 // The entities the walk covers. Registered once: App keeps the pointers for the process.
 struct Entities {
   FakeSwitch relay1;
   FakeSwitch relay2;
   FakeSwitch hidden;
   binary_sensor::BinarySensor input;
-  sensor::Sensor temp3;
 };
 
 inline Entities &entities() {
@@ -84,7 +95,6 @@ inline Entities &entities() {
     App.register_switch(&e->relay2, "Relay 2", fnv1_hash("relay_2"), 0);
     App.register_switch(&e->hidden, "Hidden", fnv1_hash("hidden"), 0);
     App.register_binary_sensor(&e->input, "Input 1", fnv1_hash("input_1"), 0);
-    App.register_sensor(&e->temp3, "Temp 3", fnv1_hash("temp_3"), 0);
     return e;
   }();
   return *instance;
@@ -234,13 +244,14 @@ class MqttTest : public ::testing::Test {
     c.set_shutdown_template("offline", 0, true);
 
     Entities &e = entities();
-    this->relay1 = std::make_unique<mqtt::MQTTSwitchComponent>(&e.relay1);
+    FakeSwitch &relay1 = this->relay1_entity != nullptr ? *this->relay1_entity : e.relay1;
+    this->relay1 = std::make_unique<mqtt::MQTTSwitchComponent>(&relay1);
     this->relay2 = std::make_unique<mqtt::MQTTSwitchComponent>(&e.relay2);
     this->hidden = std::make_unique<mqtt::MQTTSwitchComponent>(&e.hidden);
     this->hidden->set_custom_state_topic("");  // state_topic: null
     this->input = std::make_unique<mqtt::MQTTBinarySensorComponent>(&e.input);
     c.reserve_entities(4);
-    c.add_entity(this->relay1.get(), &e.relay1);
+    c.add_entity(this->relay1.get(), &relay1);
     c.add_entity(this->relay2.get(), &e.relay2);
     c.add_entity(this->hidden.get(), &e.hidden);
     c.add_entity(this->input.get(), &e.input);
@@ -299,6 +310,8 @@ class MqttTest : public ::testing::Test {
   Board board;
   std::unique_ptr<mqtt::MQTTClientComponent> client;
   std::unique_ptr<TestConfig> config;
+  // Relay 1 as the walk sees it: the process-wide one unless a test gives its own.
+  FakeSwitch *relay1_entity{nullptr};
   std::unique_ptr<mqtt::MQTTSwitchComponent> relay1;
   std::unique_ptr<mqtt::MQTTSwitchComponent> relay2;
   std::unique_ptr<mqtt::MQTTSwitchComponent> hidden;

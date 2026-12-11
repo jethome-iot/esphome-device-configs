@@ -9,6 +9,7 @@
 
 #ifdef USE_MQTT
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -33,6 +34,8 @@ struct MQTTSubscription {
   std::string topic;
   uint8_t qos;
   mqtt_callback_t callback;
+  // Unsubscribed during a delivery: skipped, and erased once the outermost delivery returns.
+  bool removed{false};
 };
 
 struct MQTTCredentials {
@@ -190,9 +193,17 @@ class MQTTClientComponent : public Component {
         },
         qos);
   }
+  // As upstream: every entry of the topic goes; a callback may be running, and then the
+  // outermost delivery erases them once it returns.
   void unsubscribe(const std::string &topic) {
-    for (auto it = this->subscriptions_.begin(); it != this->subscriptions_.end();) {
-      it = it->topic == topic ? this->subscriptions_.erase(it) : it + 1;
+    for (MQTTSubscription &subscription : this->subscriptions_) {
+      if (subscription.topic == topic)
+        subscription.removed = true;
+    }
+    if (this->dispatching_) {
+      this->removed_while_dispatching_ = true;
+    } else {
+      this->erase_removed_subscriptions_();
     }
   }
 
@@ -203,7 +214,7 @@ class MQTTClientComponent : public Component {
     this->published.push_back(Published{topic, std::string(payload, payload_length), qos, retain});
     // A broker hands a client its own message on a topic it subscribes to.
     for (const auto &subscription : this->subscriptions_) {
-      if (topic_match(topic, subscription.topic.c_str())) {
+      if (!subscription.removed && topic_match(topic, subscription.topic.c_str())) {
         this->echoes_.push_back(this->published.back());
         break;
       }
@@ -278,10 +289,33 @@ class MQTTClientComponent : public Component {
       callback(reason);
   }
   // A message on `topic`, to every subscription that matches it.
+  // As upstream, indexed with the count taken up front: a callback may subscribe, and the new
+  // entry waits for the next message; one may unsubscribe, and the entry stays until the
+  // outermost delivery returns. Each callback runs from a copy, so a subscribe that moves the
+  // list leaves the running one whole. One over max_payload_size reaches none: upstream's
+  // message hook drops it before on_message() and only logs.
   void deliver_for_test(const std::string &topic, const std::string &payload) {
-    for (auto &subscription : this->subscriptions_) {
-      if (topic_match(topic.c_str(), subscription.topic.c_str()))
-        subscription.callback(topic, payload);
+#ifdef MQTT_MAX_PAYLOAD_SIZE
+    if (payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
+      this->dropped_for_test++;
+      return;
+    }
+#endif
+    const bool outermost = !this->dispatching_;
+    this->dispatching_ = true;
+    const size_t count = this->subscriptions_.size();
+    for (size_t i = 0; i < count; i++) {
+      if (this->subscriptions_[i].removed || !topic_match(topic.c_str(), this->subscriptions_[i].topic.c_str()))
+        continue;
+      const mqtt_callback_t callback = this->subscriptions_[i].callback;
+      callback(topic, payload);
+    }
+    if (!outermost)
+      return;
+    this->dispatching_ = false;
+    if (this->removed_while_dispatching_) {
+      this->removed_while_dispatching_ = false;
+      this->erase_removed_subscriptions_();
     }
   }
   // The echoes the broker owes, delivered as the loop delivers inbound messages. Returns how many.
@@ -317,8 +351,15 @@ class MQTTClientComponent : public Component {
   std::vector<Published> published;
   // Makes every publish fail, as a full outbox does.
   bool fail_publishes{false};
+  // Messages dropped for being over max_payload_size.
+  int dropped_for_test{0};
 
  protected:
+  void erase_removed_subscriptions_() {
+    this->subscriptions_.erase(std::remove_if(this->subscriptions_.begin(), this->subscriptions_.end(),
+                                              [](const MQTTSubscription &s) { return s.removed; }),
+                               this->subscriptions_.end());
+  }
   void recalculate_availability_() {
     if (this->birth_message_.topic.empty() || this->birth_message_.topic != this->last_will_.topic) {
       this->availability_.topic = "";
@@ -353,6 +394,8 @@ class MQTTClientComponent : public Component {
   bool enable_on_boot_{true};
   bool enabled_{false};
   bool connected_{false};
+  bool dispatching_{false};
+  bool removed_while_dispatching_{false};
   bool publish_nan_as_none_{false};
   bool wait_for_connection_{false};
   size_t discovery_info_calls_{0};

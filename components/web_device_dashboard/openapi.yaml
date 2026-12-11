@@ -274,14 +274,18 @@ paths:
       description: >-
         A partial update: a key left out keeps its value, and `password: ""`
         clears the stored password. The first save in a boot that turns MQTT on
-        connects at once (`started`), unless the effective topic prefix differs
-        from the one this boot started with, whether this save or an earlier one
-        changed it; every other change is stored and applies after a restart, which
-        `reboot_required` says here and on `/status`. Turning Home Assistant
-        discovery off applies at once: the device removes its retained entries
-        from the broker, now when it is connected (`discovery_cleanup: running`)
-        or on its next connect (`pending`). Turning MQTT off while the broker
-        cannot be reached leaves them there, and the answer says so. Like
+        connects at once (`started`), unless the client is held back after
+        repeated crashes (`last_error: crash_guard`) or the effective topic
+        prefix differs from the one this boot started with, whether this save or
+        an earlier one changed it; every other change is stored and applies after
+        a restart, which `reboot_required` says here and on `/status`. While Home
+        Assistant discovery runs, a save that turns it off, turns MQTT off, or
+        moves to another broker or port applies at once: the device removes its
+        retained entries from the broker it runs against, now when it is
+        connected (`discovery_cleanup: running`) or on its next connect
+        (`pending`), and discovery stays off until the restart, even when a later
+        save puts the old values back. Turning MQTT off while the broker cannot
+        be reached leaves them there, and the answer says so. Like
         `/auth`, it takes no confirmation. The settings are stored from the
         device's main loop: on a `503` nothing was stored. The request must say
         `Content-Type: application/json`.
@@ -2471,9 +2475,11 @@ components:
       enum: [none, running, pending]
       description: >-
         Removing this device's retained Home Assistant entries from the broker:
-        `running` while they go out, `pending` while one is due and the broker
-        is not connected — including after MQTT was turned off before it
-        finished, until MQTT is next on with discovery off.
+        `running` while they go out; `pending` while one is due and has not
+        finished, whether the broker is connected or not: it waits for a
+        connect, MQTT was turned off before it finished (until MQTT is next on
+        with discovery off), or it finished but storing that failed, and the
+        next boot repeats it.
 
     MqttLiveStatus:
       type: object
@@ -2512,7 +2518,11 @@ components:
           type: string
         status_topic:
           type: string
-          description: "`<topic_prefix>/status`: `online` while connected, `offline` otherwise."
+          description: >-
+            `<topic_prefix>/status`, where the birth, will and shutdown messages
+            go: `online` while connected and `offline` otherwise as
+            `features/mqtt.yaml` sets them; a configuration may change or drop
+            them, and the topic is named all the same.
         discovery:
           type: boolean
 
@@ -2633,8 +2643,8 @@ components:
           type: string
           maxLength: 128
           description: >-
-            A host name or an IPv4 address, without a scheme or a port. Required
-            to turn MQTT on.
+            A host name or an IPv4 address, or an IPv6 one on a build with IPv6,
+            without a scheme or a port. Required to turn MQTT on.
         port:
           type: integer
           minimum: 1

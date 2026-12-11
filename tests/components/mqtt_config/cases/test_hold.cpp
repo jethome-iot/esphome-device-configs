@@ -13,25 +13,27 @@ class OneHolder : public switch_hold::SwitchHolder {
   const switch_::Switch *held{nullptr};
 };
 
-// Relay 1's commands go through a HoldAwareSwitch, as codegen wires every visible switch.
+// Relay 1's commands go through a HoldAwareSwitch, as codegen wires every visible switch. Each
+// test has a Relay 1 of its own, left allocated with the HoldAwareSwitch whose state callback
+// stays on it: one shared by every test would publish through each one an earlier test left.
 class HoldTest : public MqttTest {
  protected:
   void SetUp() override {
     MqttTest::SetUp();
     switch_hold::set_holder(&this->holder);
-    entities().relay1.turn_off();
+    this->relay = new NamedSwitch("Relay 1", "relay_1");  // NOLINT(cppcoreguidelines-owning-memory)
+    this->relay1_entity = this->relay;
   }
   void TearDown() override {
     switch_hold::set_holder(nullptr);
     MqttTest::TearDown();
   }
 
-  // Left allocated, as the config is: its state callback stays on the process-wide switch.
+  // Left allocated, as the config is: its state callback stays on the test's relay.
   TestConfig &boot_held() {
-    Entities &e = entities();
-    this->held = new HoldAwareSwitch(&e.relay1);  // NOLINT(cppcoreguidelines-owning-memory)
+    this->held = new HoldAwareSwitch(this->relay);  // NOLINT(cppcoreguidelines-owning-memory)
     TestConfig &c =
-        this->boot([this, &e](TestConfig &config) { config.hold_switch(this->relay1.get(), this->held, &e.relay1); });
+        this->boot([this](TestConfig &config) { config.hold_switch(this->relay1.get(), this->held, this->relay); });
     this->held->call_setup();
     this->client->connect_for_test();
     this->settle();
@@ -52,6 +54,7 @@ class HoldTest : public MqttTest {
   }
 
   OneHolder holder;
+  NamedSwitch *relay{nullptr};
   HoldAwareSwitch *held{nullptr};
 };
 
@@ -71,35 +74,32 @@ TEST_F(HoldTest, UpstreamsComponentGoesQuietAndTheHeldOneTakesItsTopics) {
 
 // Upstream's component is silenced, so this is the one path a relay's state takes to the broker.
 TEST_F(HoldTest, TheStateGoesOutOnConnectAndOnEveryChange) {
-  Entities &e = entities();
-  this->held = new HoldAwareSwitch(&e.relay1);  // NOLINT(cppcoreguidelines-owning-memory)
-  this->boot([this, &e](TestConfig &c) { c.hold_switch(this->relay1.get(), this->held, &e.relay1); });
+  this->held = new HoldAwareSwitch(this->relay);  // NOLINT(cppcoreguidelines-owning-memory)
+  this->boot([this](TestConfig &c) { c.hold_switch(this->relay1.get(), this->held, this->relay); });
   this->held->call_setup();
   this->client->connect_for_test();
   this->settle();
   EXPECT_EQ(this->states_published(), std::vector<std::string>{"OFF"});
   this->client->published.clear();
-  e.relay1.turn_on();
+  this->relay->turn_on();
   App.scheduler.call(millis());  // the publish is deferred to the loop, as upstream's is
-  const std::vector<std::string> states = this->states_published();
-  ASSERT_FALSE(states.empty());
-  EXPECT_EQ(std::count(states.begin(), states.end(), "OFF"), 0);
+  EXPECT_EQ(this->states_published(), std::vector<std::string>{"ON"});
 }
 
 TEST_F(HoldTest, ACommandMovesASwitchNobodyHolds) {
   this->boot_held();
   this->command("ON");
-  EXPECT_TRUE(entities().relay1.state);
+  EXPECT_TRUE(this->relay->state);
   this->command("toggle");
-  EXPECT_FALSE(entities().relay1.state);
+  EXPECT_FALSE(this->relay->state);
   EXPECT_FALSE(LogCapture::instance().has("refused"));
 }
 
 TEST_F(HoldTest, ACommandThatWouldMoveAHeldSwitchIsRefused) {
   this->boot_held();
-  this->holder.held = &entities().relay1;
+  this->holder.held = this->relay;
   this->command("ON");
-  EXPECT_FALSE(entities().relay1.state);
+  EXPECT_FALSE(this->relay->state);
   EXPECT_TRUE(LogCapture::instance().has("'Relay 1' is driven by thermostat 'Hall'; the MQTT command is refused"));
   // A client that assumed the change hears the state the switch kept.
   EXPECT_EQ(this->states_published(), std::vector<std::string>{"OFF"});
@@ -107,20 +107,20 @@ TEST_F(HoldTest, ACommandThatWouldMoveAHeldSwitchIsRefused) {
 
 TEST_F(HoldTest, AToggleOfAHeldSwitchIsRefused) {
   this->boot_held();
-  entities().relay1.turn_on();
-  this->holder.held = &entities().relay1;
+  this->relay->turn_on();
+  this->holder.held = this->relay;
   this->client->published.clear();
   this->command("TOGGLE");
-  EXPECT_TRUE(entities().relay1.state);
+  EXPECT_TRUE(this->relay->state);
   EXPECT_EQ(this->states_published(), std::vector<std::string>{"ON"});
 }
 
 // As a Modbus write of the state a held relay already has: nothing moves, so nothing is refused.
 TEST_F(HoldTest, TheStateAHeldSwitchAlreadyHasIsTaken) {
   this->boot_held();
-  this->holder.held = &entities().relay1;
+  this->holder.held = this->relay;
   this->command("OFF");
-  EXPECT_FALSE(entities().relay1.state);
+  EXPECT_FALSE(this->relay->state);
   EXPECT_FALSE(LogCapture::instance().has("refused"));
 }
 
@@ -128,13 +128,13 @@ TEST_F(HoldTest, AnotherSwitchHeldLeavesThisOneFree) {
   this->boot_held();
   this->holder.held = &entities().relay2;
   this->command("ON");
-  EXPECT_TRUE(entities().relay1.state);
+  EXPECT_TRUE(this->relay->state);
 }
 
 TEST_F(HoldTest, AnUnknownPayloadChangesNothing) {
   this->boot_held();
   this->command("maybe");
-  EXPECT_FALSE(entities().relay1.state);
+  EXPECT_FALSE(this->relay->state);
   EXPECT_TRUE(LogCapture::instance().has("'Relay 1': Received unknown status payload: maybe"));
   EXPECT_TRUE(this->states_published().empty());
 }
@@ -160,9 +160,8 @@ TEST_F(HoldTest, TheHeldSwitchIsAnnouncedAndCleanedInPlaceOfUpstreams) {
   MqttRecord stored = enabled_record();
   stored.discovery = true;
   this->plant(stored);
-  Entities &e = entities();
-  this->held = new HoldAwareSwitch(&e.relay1);  // NOLINT(cppcoreguidelines-owning-memory)
-  this->boot([this, &e](TestConfig &c) { c.hold_switch(this->relay1.get(), this->held, &e.relay1); });
+  this->held = new HoldAwareSwitch(this->relay);  // NOLINT(cppcoreguidelines-owning-memory)
+  this->boot([this](TestConfig &c) { c.hold_switch(this->relay1.get(), this->held, this->relay); });
   this->held->call_setup();
   this->connect_and_settle();
   // Relay 1 (the held one), Relay 2 and Input 1; Hidden stays off.

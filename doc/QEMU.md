@@ -227,6 +227,7 @@ scripts/mqtt-sink.py serve                       # on the host, 127.0.0.1:1883
 A='--digest -u admin:admin'
 curl -s $A -H 'Content-Type: application/json' -d '{"enabled": true, "broker": "10.0.2.2"}' \
   http://127.0.0.1:8080/api/device/mqtt
+# once the sink prints the device's `SUB … switch/relay_1/command` line:
 scripts/mqtt-sink.py pub jxd-r6-e1eth-lcd-qemu/switch/relay_1/command ON   # Relay 1 on
 scripts/mqtt-sink.py sub 'homeassistant/#'       # the retained discovery entries, if any
 ```
@@ -241,13 +242,14 @@ falls over on those (below). Settings → MQTT in the dashboard does the same as
 | `serve --port <p>` | listen on another port; set the same `port` on the device |
 | `serve --login USER:PASSWORD` | let in only those credentials and refuse the rest as "not authorized", as mosquitto 2 does |
 | `serve --refuse <code>` | refuse every connection with that CONNACK code: 4 is a bad username or password, 5 not authorized |
-| `serve --stall` | stop reading from a client once it is connected, so what it sends backs up |
+| `serve --stall` | stop reading from a client once it is connected, so what it sends backs up; the session ends when the client connects again or, on Linux, closes the connection |
 | `serve --topic <filter>` | print only the messages matching the filter; repeatable |
 | `pub --retain`, `--size <n>`, `--file <path>` | keep the message on the sink; send `n` bytes, or a file, as the payload |
 | `sub --wait <s>`, `--count <n>` | how long to listen, or how many messages to wait for |
 
 The sink keeps retained messages until it stops, so `sub` shows what Home Assistant would find
-there. The device has no MAC here (see below) and no MAC suffix in its name, so the topic prefix
+there. A device that connects again with its client ID replaces its older session, whose will
+goes out first. The device has no MAC here (see below) and no MAC suffix in its name, so the topic prefix
 is `jxd-r6-e1eth-lcd-qemu`, the client ID `jxd-r6-e1eth-lcd-qemu-000000000000`, and every
 emulated device announces the same unique IDs to Home Assistant.
 

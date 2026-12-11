@@ -18,14 +18,19 @@ with; a later change waits for a restart.
 It is a broker only as deep as those checks go: it routes publishes to subscribers (`+` and `#`
 included), keeps retained messages and replays them on subscribe, and delivers a client's will
 when the connection drops without a DISCONNECT, including when the client goes silent, since
-the keep-alive is enforced. Everything is delivered at QoS 0 and SUBACK grants 0 to say so; an
-inbound QoS 2 publish is dispatched at once, so at least once rather than exactly once; there
-are no persistent sessions. It listens on the loopback only, which the emulator reaches; do not
-`--bind` it to a network you do not own.
+the keep-alive is enforced per packet. A client must CONNECT first, and a CONNECT with a client
+ID already connected closes the older session first, its will included, as MQTT-3.1.4-2 asks.
+Each client gets its packets in order from a queue of its own, and one that stops reading is
+dropped instead of holding up the client that publishes. Everything is delivered at QoS 0 and
+SUBACK grants 0 to say so; an inbound QoS 2 publish is dispatched at once, so at least once
+rather than exactly once; there are no persistent sessions. It listens on the loopback only,
+which the emulator reaches; do not `--bind` it to a network you do not own. What it prints
+shows control characters as escapes.
 
 `serve --login USER:PASSWORD` refuses any other credentials with CONNACK 5, as mosquitto 2
 does under MQTT 3.1.1; `--refuse CODE` refuses every connection with that code; `--stall`
-stops reading from a client once it is connected, so its socket fills up.
+stops reading from a client once it is connected, so its socket fills up; the session ends
+when the client connects again or, on Linux, closes the connection.
 
 `pub` publishes one message, `sub` prints what a filter receives, retained messages first:
 
@@ -36,11 +41,14 @@ stops reading from a client once it is connected, so its socket fills up.
 from __future__ import annotations
 
 import argparse
+import queue
+import select
 import socket
 import socketserver
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 CONNECT, CONNACK, PUBLISH, PUBACK = 1, 2, 3, 4
@@ -63,6 +71,16 @@ LOGIN_REFUSAL = 5
 STALL_RCVBUF = 4096
 # How much of a payload a log line shows.
 SHOWN_BYTES = 200
+# How long a new connection has to send its CONNECT.
+CONNECT_TIMEOUT = 10.0
+# A client that takes no packet for this long, or lets this many wait, is dropped: one that stops
+# reading must not hold up the client that publishes.
+SEND_TIMEOUT = 5.0
+OUTBOX_LIMIT = 1000
+# The one-shot clients' keep-alive; `sub` pings at half of it.
+CLIENT_KEEP_ALIVE = 60
+# Once a packet has begun, how long `sub` waits for the rest of it.
+PACKET_REST_TIMEOUT = 10.0
 
 STARTED = time.monotonic()
 PRINT_LOCK = threading.Lock()
@@ -73,8 +91,15 @@ def log(kind, message):
         print(f"[{time.monotonic() - STARTED:8.2f}] {kind:<4} {message}", flush=True)
 
 
+def printable(text):
+    """Text with every control character as an escape, so nothing it carries drives the terminal."""
+    return "".join(
+        f"\\x{ord(c):02x}" if c < " " or "\x7f" <= c <= "\x9f" else c for c in text
+    )
+
+
 def shown(payload):
-    text = payload[:SHOWN_BYTES].decode("utf-8", "replace")
+    text = printable(payload[:SHOWN_BYTES].decode("utf-8", "replace"))
     if len(payload) > SHOWN_BYTES:
         text += f"… ({len(payload)} bytes)"
     return text
@@ -98,11 +123,20 @@ def encode_str(value):
     return len(raw).to_bytes(2, "big") + raw
 
 
-def read_len(sock):
+def recv_by(sock, count, deadline):
+    """Up to `count` bytes, waiting until `deadline` (time.monotonic(); None: no limit) at most."""
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([sock], [], [], left)[0]:
+            raise TimeoutError
+    return sock.recv(count)
+
+
+def read_len(sock, deadline):
     """A remaining-length varint; None at the end of the stream."""
     multiplier, value = 1, 0
     for _ in range(4):
-        byte = sock.recv(1)
+        byte = recv_by(sock, 1, deadline)
         if not byte:
             return None
         value += (byte[0] & 0x7F) * multiplier
@@ -112,28 +146,46 @@ def read_len(sock):
     raise ValueError("malformed remaining length")
 
 
-def read_exact(sock, count):
+def read_exact(sock, count, deadline=None):
     buf = bytearray()
     while len(buf) < count:
-        chunk = sock.recv(count - len(buf))
+        chunk = recv_by(sock, count - len(buf), deadline)
         if not chunk:
             return None
         buf += chunk
     return bytes(buf)
 
 
-def read_packet(sock):
-    """(type, flags, body), or None at the end of the stream."""
-    header = sock.recv(1)
+def read_packet(sock, deadline=None, rest=None):
+    """(type, flags, body), or None at the end of the stream. The whole packet must be in by
+    `deadline`; with `rest`, only its first byte, and the others within `rest` seconds of it.
+    TimeoutError when nothing came; ValueError when a packet was cut short, after which the
+    stream cannot be read on."""
+    header = recv_by(sock, 1, deadline)
     if not header:
         return None
-    length = read_len(sock)
-    if length is None:
-        return None
-    body = read_exact(sock, length) if length else b""
+    if rest is not None:
+        deadline = time.monotonic() + rest
+    try:
+        length = read_len(sock, deadline)
+        if length is None:
+            return None
+        body = read_exact(sock, length, deadline) if length else b""
+    except TimeoutError:
+        raise ValueError("a packet cut short") from None
     if body is None:
         return None
     return header[0] >> 4, header[0] & 0x0F, body
+
+
+def peer_gone(sock):
+    """Whether the peer closed or reset the connection, read or not what it sent. Linux only:
+    elsewhere False."""
+    if not hasattr(select, "POLLRDHUP"):
+        return False
+    poller = select.poll()
+    poller.register(sock, select.POLLRDHUP)
+    return bool(poller.poll(0))
 
 
 def take_str(body, offset):
@@ -175,20 +227,24 @@ class Broker:
         self.refuse = args.refuse
         self.stall = args.stall
         self.retained = {}
-        self.clients = []
+        # The sessions past CONNECT, by client ID.
+        self.sessions = {}
         self.lock = threading.Lock()
 
     def watching(self, topic):
         return not self.watched or any(topic_matches(f, topic) for f in self.watched)
 
-    def add(self, client):
+    def admit(self, session):
+        """Registers a session past CONNECT; returns the one with its client ID it replaces."""
         with self.lock:
-            self.clients.append(client)
+            older = self.sessions.get(session.client_id)
+            self.sessions[session.client_id] = session
+        return older
 
-    def remove(self, client):
+    def remove(self, session):
         with self.lock:
-            if client in self.clients:
-                self.clients.remove(client)
+            if self.sessions.get(session.client_id) is session:
+                del self.sessions[session.client_id]
 
     def refusal(self, username, password):
         """The CONNACK return code for these credentials; 0 lets the client in."""
@@ -199,67 +255,141 @@ class Broker:
         return 0
 
     def dispatch(self, topic, payload, retain):
+        packet = publish_packet(topic, payload)
+        # Queued under the lock, so a new subscription's retained messages and the publishes
+        # after it reach the subscriber in that order.
         with self.lock:
             if retain:
                 if payload:
                     self.retained[topic] = payload
                 else:
                     self.retained.pop(topic, None)
-            targets = list(self.clients)
-        packet = publish_packet(topic, payload)
-        for client in targets:
-            if client.subscribed_to(topic):
-                client.send(packet)
+            for session in self.sessions.values():
+                if session.subscribed_to(topic):
+                    session.queue(packet)
 
-    def replay_retained(self, client, pattern):
+    def subscribe(self, session, patterns, suback):
+        """The filters, then the SUBACK and the retained messages they match, in one step."""
         with self.lock:
-            matching = [
-                (t, p) for t, p in self.retained.items() if topic_matches(pattern, t)
-            ]
-        for topic, payload in matching:
-            client.send(publish_packet(topic, payload, retain=True))
+            session.filters.update(patterns)
+            session.queue(suback)
+            for pattern in patterns:
+                for topic, payload in self.retained.items():
+                    if topic_matches(pattern, topic):
+                        session.queue(publish_packet(topic, payload, retain=True))
+
+    def unsubscribe(self, session, patterns):
+        with self.lock:
+            session.filters.difference_update(patterns)
 
 
 class Session(socketserver.BaseRequestHandler):
     def setup(self):
         self.broker = self.server.broker
-        self.filters = []
+        # A set: subscribing to a filter again replaces it, and one UNSUBSCRIBE removes it.
+        self.filters = set()
         self.will = None
-        self.client_id = "?"
-        self.send_lock = threading.Lock()
-        self.broker.add(self)
+        self.will_lock = threading.Lock()
+        self.client_id = None
+        self.keep_alive = 0
+        self.connected = False
+        self.ended = threading.Event()
+        self.outbox = queue.Queue()
 
     def finish(self):
+        self.end()
         self.broker.remove(self)
-        if self.will:
-            topic, payload, retain = self.will
-            log("WILL", f"{self.client_id} -> {topic} {shown(payload)}")
+        will = self.take_will()
+        if will:
+            topic, payload, retain = will
+            log("WILL", f"{self.name()} -> {printable(topic)} {shown(payload)}")
             self.broker.dispatch(topic, payload, retain)
 
-    def send(self, packet):
+    def name(self):
+        return printable(self.client_id) if self.client_id is not None else "?"
+
+    def take_will(self):
+        with self.will_lock:
+            will, self.will = self.will, None
+        return will
+
+    def end(self):
+        """Ends the session from any thread: the writer stops and the reader wakes up."""
+        if self.ended.is_set():
+            return
+        self.ended.set()
+        self.outbox.put(None)
         try:
-            with self.send_lock:
-                self.request.sendall(packet)
+            self.request.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+
+    def queue(self, packet):
+        if self.outbox.qsize() >= OUTBOX_LIMIT:
+            log("DROP", f"{self.name()}: {OUTBOX_LIMIT} packets wait unread")
+            self.end()
+            return
+        self.outbox.put(packet)
+
+    def write(self, packet):
+        """The whole packet, or False when the client does not take it within SEND_TIMEOUT."""
+        deadline = time.monotonic() + SEND_TIMEOUT
+        view = memoryview(packet)
+        while view:
+            left = deadline - time.monotonic()
+            try:
+                if left <= 0 or not select.select([], [self.request], [], left)[1]:
+                    return False
+                view = view[self.request.send(view, socket.MSG_DONTWAIT) :]
+            except BlockingIOError:
+                continue
+            except OSError:
+                return False
+        return True
+
+    def write_loop(self):
+        while True:
+            packet = self.outbox.get()
+            if packet is None or self.ended.is_set():
+                return
+            if not self.write(packet):
+                log("DROP", f"{self.name()}: took no packet for {SEND_TIMEOUT:g} s")
+                self.end()
+                return
 
     def subscribed_to(self, topic):
         return any(topic_matches(f, topic) for f in self.filters)
 
     def handle(self):
-        while True:
+        while not self.ended.is_set():
+            # The keep-alive counts whole packets: one trickled in a byte at a time is late too.
+            if not self.connected:
+                deadline = time.monotonic() + CONNECT_TIMEOUT
+            elif self.keep_alive:
+                deadline = time.monotonic() + self.keep_alive * 1.5
+            else:
+                deadline = None
             try:
-                packet = read_packet(self.request)
+                packet = read_packet(self.request, deadline)
             except (OSError, ValueError):
-                # A reset peer is how an emulator usually goes away; the will still fires from
-                # finish(). A malformed packet ends the session.
+                # A reset peer is how an emulator usually goes away, and a silent one is timed
+                # out; the will still fires from finish(). A malformed packet ends the session.
                 return
             if packet is None or not self.handle_packet(*packet):
                 return
 
     def handle_packet(self, packet_type, flags, body):
+        if not self.connected:
+            if packet_type == CONNECT:
+                return self.on_connect(body)
+            log(
+                "DENY",
+                f"{self.client_address[0]}: packet type {packet_type} before CONNECT; closed",
+            )
+            return False
         if packet_type == CONNECT:
-            return self.on_connect(body)
+            log("DENY", f"{self.name()}: a second CONNECT; closed")
+            return False
         if packet_type == PUBLISH:
             self.on_publish(flags, body)
         elif packet_type == SUBSCRIBE:
@@ -267,12 +397,12 @@ class Session(socketserver.BaseRequestHandler):
         elif packet_type == UNSUBSCRIBE:
             self.on_unsubscribe(body)
         elif packet_type == PUBREL:
-            self.send(bytes([PUBCOMP << 4, 2]) + body[0:2])
+            self.queue(bytes([PUBCOMP << 4, 2]) + body[0:2])
         elif packet_type == PINGREQ:
-            self.send(bytes([PINGRESP << 4, 0]))
+            self.queue(bytes([PINGRESP << 4, 0]))
         elif packet_type == DISCONNECT:
-            self.will = None  # a clean disconnect discards the will
-            log("BYE", self.client_id)
+            self.take_will()  # a clean disconnect discards the will
+            log("BYE", self.name())
             return False
         return True
 
@@ -292,31 +422,43 @@ class Session(socketserver.BaseRequestHandler):
         if connect_flags & 0x40:
             password, offset = take_str(body, offset)
         described = (
-            f"{self.client_id} {protocol} level={level} keepalive={keep_alive}s"
+            f"{self.name()} {printable(protocol)} level={level} keepalive={keep_alive}s"
             f" clean={int(bool(connect_flags & 0x02))}"
-            f" will={will[0] if will else '-'}"
-            f" user={username if username is not None else '-'}"
+            f" will={printable(will[0]) if will else '-'}"
+            f" user={printable(username) if username is not None else '-'}"
             f" password={'set' if password is not None else '-'}"
         )
         code = self.broker.refusal(username, password)
         if code:
-            self.send(bytes([CONNACK << 4, 2, 0, code]))
+            self.write(bytes([CONNACK << 4, 2, 0, code]))
             log(
                 "DENY",
                 f"{described} -> CONNACK {code} ({REFUSALS.get(code, 'refused')})",
             )
             return False
         self.will = will
-        # Without it a half-open connection, which is what QEMU leaves when it is killed,
-        # would hold the session open for good and the will would never fire.
-        if keep_alive:
-            self.request.settimeout(keep_alive * 1.5)
-        self.send(bytes([CONNACK << 4, 2, 0, 0]))
+        self.keep_alive = keep_alive
+        self.connected = True
+        # The older session goes first, its will too, so its `offline` cannot land after this
+        # one's `online`.
+        older = self.broker.admit(self)
+        if older is not None:
+            # The will first: once ended, the older session's own thread would send it, late.
+            stale = older.take_will()
+            older.end()
+            log("TAKE", f"{self.name()} connected again; the older session is closed")
+            if stale:
+                log("WILL", f"{self.name()} -> {printable(stale[0])} {shown(stale[1])}")
+                self.broker.dispatch(*stale)
+        threading.Thread(target=self.write_loop, daemon=True).start()
+        self.queue(bytes([CONNACK << 4, 2, 0, 0]))
         log("CONN", described)
         if self.broker.stall:
-            log("STAL", f"{self.client_id}: no longer read")
-            while True:
-                time.sleep(3600)
+            log("STAL", f"{self.name()}: no longer read")
+            while not self.ended.wait(1.0):
+                if peer_gone(self.request):
+                    return False
+            return False
         return True
 
     def on_publish(self, flags, body):
@@ -328,41 +470,38 @@ class Session(socketserver.BaseRequestHandler):
             offset += 2
         payload = body[offset:]
         if self.broker.watching(topic):
-            log("PUB", f"retain={retain} qos={qos} {topic} {shown(payload)}")
+            log("PUB", f"retain={retain} qos={qos} {printable(topic)} {shown(payload)}")
         if qos == 1:
-            self.send(bytes([PUBACK << 4, 2]) + packet_id.to_bytes(2, "big"))
+            self.queue(bytes([PUBACK << 4, 2]) + packet_id.to_bytes(2, "big"))
         elif qos == 2:
             # PUBREC now and PUBCOMP on the PUBREL, but dispatched here: at least once.
-            self.send(bytes([PUBREC << 4, 2]) + packet_id.to_bytes(2, "big"))
+            self.queue(bytes([PUBREC << 4, 2]) + packet_id.to_bytes(2, "big"))
         self.broker.dispatch(topic, payload, bool(retain))
 
     def on_subscribe(self, body):
         packet_id, offset = int.from_bytes(body[0:2], "big"), 2
-        granted = bytearray()
         patterns = []
         while offset < len(body):
             pattern, offset = take_str(body, offset)
             offset += 1  # the requested QoS; everything goes out at 0
-            self.filters.append(pattern)
             patterns.append(pattern)
-            granted.append(0)
-            log("SUB", f"{self.client_id} {pattern}")
-        self.send(
+            log("SUB", f"{self.name()} {printable(pattern)}")
+        suback = (
             bytes([SUBACK << 4])
-            + encode_len(2 + len(granted))
+            + encode_len(2 + len(patterns))
             + packet_id.to_bytes(2, "big")
-            + granted
+            + bytes(len(patterns))
         )
-        for pattern in patterns:
-            self.broker.replay_retained(self, pattern)
+        self.broker.subscribe(self, patterns, suback)
 
     def on_unsubscribe(self, body):
         packet_id, offset = int.from_bytes(body[0:2], "big"), 2
+        patterns = []
         while offset < len(body):
             pattern, offset = take_str(body, offset)
-            if pattern in self.filters:
-                self.filters.remove(pattern)
-        self.send(bytes([UNSUBACK << 4, 2]) + packet_id.to_bytes(2, "big"))
+            patterns.append(pattern)
+        self.broker.unsubscribe(self, patterns)
+        self.queue(bytes([UNSUBACK << 4, 2]) + packet_id.to_bytes(2, "big"))
 
 
 class Server(socketserver.ThreadingTCPServer):
@@ -409,7 +548,10 @@ def serve(args):
 # --- one-shot clients ----------------------------------------------------------------------
 
 
-def connect(args, client_id):
+def connect(args, role):
+    """A connected socket; the client ID is this run's own, so two runs never replace each other
+    on a broker that enforces unique IDs."""
+    client_id = f"mqtt-sink-{role}-{uuid.uuid4().hex[:8]}"
     sock = socket.create_connection((args.host, args.port), timeout=5)
     flags = 0x02  # clean session
     payload = encode_str(client_id)
@@ -419,7 +561,12 @@ def connect(args, client_id):
     if args.password is not None:
         flags |= 0x40
         payload += encode_str(args.password)
-    body = encode_str("MQTT") + bytes([4, flags]) + (60).to_bytes(2, "big") + payload
+    body = (
+        encode_str("MQTT")
+        + bytes([4, flags])
+        + CLIENT_KEEP_ALIVE.to_bytes(2, "big")
+        + payload
+    )
     sock.sendall(bytes([CONNECT << 4]) + encode_len(len(body)) + body)
     connack = read_exact(sock, 4)
     if not connack:
@@ -440,28 +587,36 @@ def publish(args):
         payload = args.payload.encode()
     else:
         sys.exit("give a payload, --size or --file")
-    with connect(args, "mqtt-sink-pub") as sock:
+    with connect(args, "pub") as sock:
         sock.sendall(publish_packet(args.topic, payload, retain=args.retain))
         sock.sendall(bytes([DISCONNECT << 4, 0]))
     print(
-        f"published {len(payload)} bytes to {args.topic}{' (retained)' if args.retain else ''}"
+        f"published {len(payload)} bytes to {printable(args.topic)}{' (retained)' if args.retain else ''}"
     )
 
 
 def subscribe(args):
-    with connect(args, "mqtt-sink-sub") as sock:
+    with connect(args, "sub") as sock:
         body = (1).to_bytes(2, "big") + encode_str(args.filter) + bytes([0])
         sock.sendall(bytes([SUBSCRIBE << 4 | 0x02]) + encode_len(len(body)) + body)
         deadline = time.monotonic() + args.wait
+        # A ping within the keep-alive, or the broker drops a quiet subscription before --wait.
+        next_ping = time.monotonic() + CLIENT_KEEP_ALIVE / 2
         received = 0
         while args.count is None or received < args.count:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            now = time.monotonic()
+            if now >= deadline:
                 break
-            sock.settimeout(left)
+            if now >= next_ping:
+                sock.sendall(bytes([PINGREQ << 4, 0]))
+                next_ping = now + CLIENT_KEEP_ALIVE / 2
             try:
-                packet = read_packet(sock)
+                packet = read_packet(
+                    sock, min(deadline, next_ping), rest=PACKET_REST_TIMEOUT
+                )
             except TimeoutError:
+                continue
+            except (OSError, ValueError):
                 break
             if packet is None:
                 break
@@ -472,12 +627,12 @@ def subscribe(args):
             if (flags >> 1) & 0x03:
                 offset += 2
             print(
-                f"{'retained ' if flags & 0x01 else ''}{topic} {shown(data[offset:])}",
+                f"{'retained ' if flags & 0x01 else ''}{printable(topic)} {shown(data[offset:])}",
                 flush=True,
             )
             received += 1
         sock.sendall(bytes([DISCONNECT << 4, 0]))
-    print(f"{received} message(s) on {args.filter}", file=sys.stderr)
+    print(f"{received} message(s) on {printable(args.filter)}", file=sys.stderr)
 
 
 def login(value):

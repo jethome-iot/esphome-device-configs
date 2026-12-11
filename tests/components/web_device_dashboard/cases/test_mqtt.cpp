@@ -23,7 +23,9 @@ static const char *const NODE = "dashboard-test";
 static const char *const TURN_ON = R"({"enabled":true,"broker":"10.0.2.2"})";
 
 // NVS, RTC memory and the reset reason, which outlive one MqttConfig the way they outlive a
-// boot. NVS is a byte blob here: the host preferences keep nothing over 255 bytes.
+// boot. NVS is a byte blob here: the host preferences keep nothing over 255 bytes. Whether NVS
+// still holds it is a key in the host preferences, so global_preferences->reset(), which a
+// factory reset runs, takes the record with it as on a device.
 struct MqttBoard {
   std::vector<uint8_t> nvs;
   CrashGuardRecord rtc{};
@@ -42,7 +44,9 @@ class TestMqttConfig : public MqttConfig {
 
  protected:
   bool load_record_(StoredMqttV1 &out) override {
-    if (this->board_->nvs.size() != sizeof(StoredMqttV1))
+    uint8_t held = 0;
+    if (!global_preferences->make_preference<uint8_t>(NVS_HOLDS_RECORD).load(&held) ||
+        this->board_->nvs.size() != sizeof(StoredMqttV1))
       return false;
     std::memcpy(&out, this->board_->nvs.data(), sizeof(StoredMqttV1));
     return true;
@@ -52,13 +56,16 @@ class TestMqttConfig : public MqttConfig {
       return false;
     const auto *bytes = reinterpret_cast<const uint8_t *>(&stored);
     this->board_->nvs.assign(bytes, bytes + sizeof(StoredMqttV1));
-    return true;
+    const uint8_t held = 1;
+    return global_preferences->make_preference<uint8_t>(NVS_HOLDS_RECORD).save(&held);
   }
   bool panic_reset_() const override { return this->board_->panic; }
   CrashGuardRecord &guard_record_() override { return this->board_->rtc; }
   // The suite's own LogCapture holds the listener slot; the cases drive the client instead.
   void add_log_listener_() override {}
 
+  // A key no record of the suite uses.
+  static constexpr uint32_t NVS_HOLDS_RECORD = 0x4D515454U;
   MqttBoard *board_;
 };
 
@@ -159,6 +166,17 @@ class MqttDashboard : public Dashboard {
   }
 
   Reply post_mqtt(const std::string &body) { return this->post(MQTT, body); }
+
+  // The boot after a factory reset finds nothing stored: MQTT off, no broker, no password.
+  void expect_factory_settings_after_reboot() {
+    this->reboot_device();
+    Reply read = this->get(MQTT);
+    EXPECT_FALSE(read["enabled"].as<bool>());
+    EXPECT_EQ(read["broker"].as<std::string>(), "");
+    EXPECT_EQ(read["username"].as<std::string>(), "");
+    EXPECT_FALSE(read["password_set"].as<bool>());
+    EXPECT_FALSE(this->client->enabled());
+  }
 
   MqttBoard mqtt_board;
   std::unique_ptr<mqtt::MQTTClientComponent> client;
@@ -616,16 +634,19 @@ TEST_F(MqttDashboard, AFactoryResetRemovesTheEntriesFirst) {
   advance(150);
   EXPECT_EQ(this->dashboard->restarts, 1);
   EXPECT_EQ(this->storage.format_requests, 1);
+  this->expect_factory_settings_after_reboot();
 }
 
 TEST_F(MqttDashboard, AFactoryResetWithoutDiscoveryWipesAtOnce) {
-  ASSERT_EQ(this->post_mqtt(TURN_ON).code, 200);
+  ASSERT_EQ(this->post_mqtt(R"({"enabled":true,"broker":"10.0.2.2","username":"jxd","password":"secret"})").code, 200);
+  ASSERT_TRUE(this->get(MQTT)["password_set"].as<bool>());
   this->connect_and_settle();
   ASSERT_EQ(this->post(FACTORY_RESET, this->confirmation()).code, 200);
   Dashboard::loop();
   EXPECT_EQ(this->dashboard->restarts, 1);
   EXPECT_EQ(this->storage.format_requests, 1);
   EXPECT_EQ(this->removals(), 0u);
+  this->expect_factory_settings_after_reboot();
 }
 
 // --- a firmware whose component did not come up ---
