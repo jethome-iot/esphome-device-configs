@@ -112,8 +112,8 @@ class MQTTComponent : public Component {
   bool publish(const std::string &topic, const char *payload) {
     return global_mqtt_client->publish(topic, payload, std::strlen(payload), this->qos_, this->retain_);
   }
-  void subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos = 0) {
-    global_mqtt_client->subscribe(topic, std::move(callback), qos);
+  template<typename T, typename F> void subscribe(T &&topic, F &&callback, uint8_t qos = 0) {
+    global_mqtt_client->subscribe(std::forward<T>(topic), std::forward<F>(callback), qos);
   }
 
   bool is_internal() const { return this->is_internal_; }
@@ -325,12 +325,13 @@ class MQTTSensorComponent final : public MQTTEntityComponent<sensor::Sensor> {
 #endif
 
 // Upstream calls the callbacks from its backend while its state is still CONNECTING;
-// check_connected() then sets CONNECTED and schedules the resends in one go.
-inline void MQTTClientComponent::connect_for_test(bool session_present) {
-  this->connected_ = false;
-  for (auto &callback : this->on_connect_)
-    callback(session_present);
+// check_connected() then sets CONNECTED, sends the subscriptions the pool has room for, the rest
+// waiting for later loop passes, and schedules the resends, in one go. The counts start over
+// with the connection.
+inline void MQTTClientComponent::take_connection_for_test() {
   this->connected_ = true;
+  this->subscribes_sent_ = this->subacks_received_ = 0;
+  this->resubscribe_for_test();
   for (MQTTComponent *child : this->children_)
     child->schedule_resend_state();
 }
