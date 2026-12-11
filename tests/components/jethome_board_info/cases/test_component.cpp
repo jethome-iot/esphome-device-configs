@@ -17,7 +17,7 @@ TEST(BoardInfo, AV4BoardPublishesItsHeaderAndItsRecord) {
   EXPECT_EQ(board.info.get_boardname(), "JetHub-D2");
   EXPECT_EQ(board.info.get_boardversion(), "2.1");
   EXPECT_EQ(board.info.get_board_serial(), "BS-2026-00001");
-  EXPECT_EQ(board.info.get_usid(), "JXD6E101002601012026000042ABCD");
+  EXPECT_EQ(board.info.get_usid(), "0123456789ABCDEF");
   EXPECT_EQ(board.info.get_cpuid(), "F0:57:8D:10:20:30");
   EXPECT_EQ(board.info.get_mac_str(), "F0:57:8D:10:20:30");
   EXPECT_EQ(board.info.get_timestamp(), 0);
@@ -25,8 +25,6 @@ TEST(BoardInfo, AV4BoardPublishesItsHeaderAndItsRecord) {
   EXPECT_EQ(board.info.get_device_model(), "JetHub-D2");
   EXPECT_EQ(board.info.get_hw_revision(), "1.2a");
   EXPECT_EQ(board.info.get_device_serial(), "DSN-2026-000042");
-  EXPECT_TRUE(board.info.has_serial_check());
-  EXPECT_TRUE(board.info.serial_matches_usid());
   EXPECT_TRUE(board.log().errors.empty());
   EXPECT_TRUE(board.log().warnings.empty());
   // The header, the one file header and the record: nothing is read twice.
@@ -65,7 +63,6 @@ TEST(BoardInfo, AV3BoardTakesTheSerialAndTheSignatureFromTheHeader) {
   EXPECT_EQ(board.info.get_cpuid(), "AA:BB:CC:DD:EE:FF");
   EXPECT_EQ(board.info.get_mac_str(), "F0:57:8D:AA:BB:CC");
   EXPECT_FALSE(board.info.has_device_identity());
-  EXPECT_FALSE(board.info.has_serial_check());
   EXPECT_EQ(board.info.get_device_model(), "");
   EXPECT_EQ(board.info.get_hw_revision(), "");
 
@@ -215,20 +212,26 @@ TEST(BoardInfo, AnEmptyRecordSerialIsNoSerial) {
 
   EXPECT_TRUE(board.info.has_device_identity());
   EXPECT_EQ(board.info.get_device_serial(), "");
-  EXPECT_FALSE(board.info.has_serial_check());
 }
 
-TEST(BoardInfo, ARecordSerialTheUsidDoesNotEncodeIsReported) {
+// A record is valid by its own checks: any serial the record carries is the device's.
+TEST(BoardInfo, TheRecordSerialIsTakenAsItIs) {
   RecordBuf record = signed_record(0xAB);
   put_field(record.data(), REC_OFF_DEVICE_SERIAL, 32, "DSN-2026-000043");
   seal_record(record);
-  Board board(v4_image(record));
+  std::vector<uint8_t> image = v4_image(record);
+  // A full-length USID with nothing in common with the serial, so a comparison of the two would
+  // have something to compare and complain.
+  put_field(image.data(), HDR_OFF_USID, 32, "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
+  reseal_header(image);
+  Board board(image);
   board.boot();
 
+  EXPECT_TRUE(board.info.has_device_identity());
+  EXPECT_EQ(board.info.get_usid(), "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
   EXPECT_EQ(board.info.get_device_serial(), "DSN-2026-000043");
-  EXPECT_TRUE(board.info.has_serial_check());
-  EXPECT_FALSE(board.info.serial_matches_usid());
-  EXPECT_TRUE(board.log().has_warning("serial 'DSN-2026-000043' disagrees with the USID"));
+  EXPECT_TRUE(board.log().errors.empty());
+  EXPECT_TRUE(board.log().warnings.empty());
 }
 
 TEST(BoardInfo, ReadFileReturnsAFileAndChecksItsCrc) {

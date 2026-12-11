@@ -386,8 +386,6 @@ void WebDeviceDashboard::write_board_(JsonObject root) {
     identity["model"] = board->get_device_model();
     identity["serial"] = board->get_device_serial();
     identity["hw_revision"] = board->get_hw_revision();
-    if (board->has_serial_check())
-      identity["serial_matches_usid"] = board->serial_matches_usid();
   } else {
     out["identity"] = nullptr;
   }

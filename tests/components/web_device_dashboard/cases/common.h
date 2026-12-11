@@ -291,7 +291,7 @@ class FakeBoard : public jethome_board_info::JetHomeBoardInfo {
     this->boardname_ = "JetHub D1";
     this->boardversion_ = "4";
     this->board_serial_ = "B0001";
-    this->usid_ = "JHD10014202301AA0000000042";
+    this->usid_ = "0123456789ABCDEF";
     this->cpuid_ = "0123456789abcdef";
   }
 
@@ -307,11 +307,6 @@ class FakeBoard : public jethome_board_info::JetHomeBoardInfo {
     this->data_.signature_version = version;
     memset(this->devid_.signature, 0xAB, jethome_board_info::SIGNATURE_SIZE);
     memset(this->data_.signature, 0xAB, jethome_board_info::SIGNATURE_SIZE);
-  }
-
-  void check_serial(bool matches) {
-    this->serial_checked_ = true;
-    this->serial_match_ = matches;
   }
 };
 

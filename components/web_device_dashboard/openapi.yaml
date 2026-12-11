@@ -2063,7 +2063,7 @@ components:
           boardname: JXD-CPU-E1ETH
           boardversion: "1.3"
           board_serial: ""
-          usid: JXDR6E01012409012026000042A1B2
+          usid: 0123456789ABCDEF
           cpuid: "AA:BB:CC:DD:EE:FF"
           mac: F0578DAABBCC
           timestamp: 1700000000
@@ -2073,7 +2073,6 @@ components:
             model: JXD-R6-E1ETH-LCD
             serial: DSN-2026-000042
             hw_revision: 1.2a
-            serial_matches_usid: true
           efuse:
             factory_mac: "AA:BB:CC:DD:EE:FF"
             custom_mac: F0578DAABBCC
@@ -2134,11 +2133,6 @@ components:
           type: string
         hw_revision:
           type: string
-        serial_matches_usid:
-          type: boolean
-          description: >-
-            The record's serial agrees with the header's USID. Absent when there was
-            nothing to compare, so false always means a real mismatch.
 
     BoardEfuse:
       type: object

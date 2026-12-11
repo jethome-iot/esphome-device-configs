@@ -27,8 +27,6 @@ export interface BoardInfo {
     model: string
     serial: string
     hw_revision: string
-    /** Absent when there was nothing to compare, so false always means a real mismatch. */
-    serial_matches_usid?: boolean
   } | null
   /** The chip's eFuses, in the two formats above. Null when the eFuse could not be read. */
   efuse?: { factory_mac: string | null; custom_mac: string | null }

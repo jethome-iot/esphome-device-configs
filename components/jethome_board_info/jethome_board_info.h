@@ -26,9 +26,6 @@ class JetHomeBoardInfo : public Component {
   bool is_valid() const { return this->valid_; }
   bool is_crc_valid() const { return this->crc_valid_; }
   bool has_device_identity() const { return this->devid_valid_; }
-  // Cross-check of device.id against the header's USID.
-  bool has_serial_check() const { return this->serial_checked_; }
-  bool serial_matches_usid() const { return this->serial_match_; }
 
   const std::string &get_boardname() const { return this->boardname_; }
   const std::string &get_boardversion() const { return this->boardversion_; }
@@ -62,8 +59,6 @@ class JetHomeBoardInfo : public Component {
   bool valid_{false};
   bool crc_valid_{false};
   bool devid_valid_{false};
-  bool serial_checked_{false};
-  bool serial_match_{false};
 
   std::string boardname_;
   std::string boardversion_;
