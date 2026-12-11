@@ -50,7 +50,8 @@ class Routes : public Settings {
   Reply call(http_method method, const std::string &url, const std::string &body = "",
              const std::string &content_type = "application/json") {
     AsyncWebServerRequest request(method, url, body, content_type);
-    request.set_header("Host", "device.local");
+    // No Host: the suite runs no App.pre_setup(), so there is no node name for one to match, and
+    // web_origin_guard lets a request without Host through that step.
     EXPECT_TRUE(this->base.get_server()->dispatch(request));
     Reply reply;
     reply.code = request.response_code;
