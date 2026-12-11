@@ -126,8 +126,9 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
   let lastError: MqttError | null = null
   /** When the attempt in flight began; null when none is. */
   let attemptSince: number | null = null
-  /** A discovery cleanup is due: it runs while connected and waits otherwise. */
-  let cleanup = false
+  /** A discovery cleanup runs this boot: it goes out while connected and waits otherwise. One
+   *  due for a later boot is only `stored.clean_pending`. */
+  let cleanupActive = false
   let clock = 0
 
   function endAttempt(): void {
@@ -152,14 +153,17 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     connected = false
     lastError = null
     attemptSince = null
-    // With discovery on, the entries are announced again anyway.
-    cleanup = stored.clean_pending && !(stored.enabled && stored.discovery)
+    // With discovery on, the entries are announced again anyway; held back or off, the removal
+    // waits for a boot that starts.
+    const starts = stored.enabled && !heldBack
+    if (starts && stored.discovery) stored.clean_pending = false
+    cleanupActive = starts && stored.clean_pending
     if (stored.enabled && heldBack) lastError = 'crash_guard'
     else if (stored.enabled) start()
   }
 
   function finishCleanup(): void {
-    cleanup = false
+    cleanupActive = false
     stored.clean_pending = false
   }
 
@@ -169,9 +173,10 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     return lastError === null ? 'connecting' : 'disconnected'
   }
 
+  // As discovery_cleanup(): a running one by the connection, else one stored for a later boot.
   function cleanupState(): MqttDiscoveryCleanup {
-    if (!cleanup) return 'none'
-    return connected ? 'running' : 'pending'
+    if (cleanupActive) return connected ? 'running' : 'pending'
+    return stored.clean_pending ? 'pending' : 'none'
   }
 
   function rebootRequired(): boolean {
@@ -241,25 +246,26 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     // keeps what earlier boots announced: the next connect removes it.
     const leaves = (from: MqttRecord) =>
       !merged.discovery || !merged.enabled || merged.broker !== from.broker || merged.port !== from.port
-    if (started && applied.discovery && leaves(applied)) {
-      // Clean mode for the rest of the boot, as on the device: discovery no longer runs, so a
-      // save that keeps it on, or puts the broker back, still needs the reboot to announce again.
-      cleanup = true
-      applied.discovery = false
-    } else if (heldBack && stored.enabled && stored.discovery && leaves(stored) && !(merged.enabled && merged.discovery)) {
-      cleanup = true
-    }
+    const cleanNow = started && applied.discovery && leaves(applied)
+    const cleanLater = heldBack && stored.enabled && stored.discovery && leaves(stored)
     if (merged.enabled && merged.discovery) merged.clean_pending = false
-    else if (cleanup) merged.clean_pending = true
+    else if (cleanNow || cleanLater) merged.clean_pending = true
     stored = merged
     // The guard holds back a client that is on; with MQTT off it is no reason for anything.
     if (heldBack) lastError = merged.enabled ? 'crash_guard' : null
+    if (cleanNow) {
+      // Clean mode for the rest of the boot, as on the device: discovery no longer runs, so a
+      // save that keeps it on, or puts the broker back, still needs the reboot to announce again.
+      cleanupActive = true
+      applied.discovery = false
+    }
 
     // A changed prefix cannot start live: command topics were subscribed with the boot's.
     let didStart = false
     if (!started && !heldBack && merged.enabled && effPrefix(merged) === applied.topic_prefix) {
       start()
-      cleanup = merged.clean_pending && !merged.discovery
+      // Finishes what an earlier "MQTT off" left.
+      if (!merged.discovery && merged.clean_pending) cleanupActive = true
       didStart = true
     }
     const result = {
@@ -295,7 +301,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
   function tick(now: number): void {
     clock = now
     if (attemptSince !== null && now - attemptSince >= MQTT_MOCK_CONNECT_MS) endAttempt()
-    if (connected && cleanup) finishCleanup()
+    if (connected && cleanupActive) finishCleanup()
   }
 
   if (mode === 'connected' || mode === 'unreachable' || mode === 'refused') {
@@ -319,7 +325,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     },
     tick,
     reboot() {
-      if (connected && cleanup) finishCleanup()
+      if (connected && cleanupActive) finishCleanup()
       heldBack = false
       boot()
     },

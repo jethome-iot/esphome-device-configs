@@ -282,7 +282,9 @@ TEST_F(CleanupTest, AProbeThatCannotBeSentIsTriedOnTheNextPass) {
 // probe goes out again, with a warning once, and the cleanup goes on running.
 TEST_F(CleanupTest, AProbeTheBrokerNeverHandsBackIsSentAgainWithAWarning) {
   TestConfig &c = this->announced();
-  c.set_probe_retry_ms(30);
+  // The clock is the wall clock: a retry far past any stall between two statements, so "not
+  // yet" holds on a loaded runner too.
+  c.set_probe_retry_ms(500);
   this->save(patch_of([](MqttPatch &p) { p.discovery = false; }));
   this->settle();
   c.run_own_loop();
@@ -291,12 +293,12 @@ TEST_F(CleanupTest, AProbeTheBrokerNeverHandsBackIsSentAgainWithAWarning) {
   c.run_own_loop();
   EXPECT_EQ(probes(*this->client), 1u);
   LogCapture::instance().clear();
-  advance(40);
+  advance(550);
   c.run_own_loop();
   EXPECT_EQ(probes(*this->client), 2u);
   const std::string warning = "No echo of " + PROBE + " from the broker yet";
   EXPECT_TRUE(LogCapture::instance().has(warning.c_str()));
-  advance(40);
+  advance(550);
   c.run_own_loop();
   EXPECT_EQ(probes(*this->client), 3u);
   const auto &lines = LogCapture::instance().lines;
@@ -322,7 +324,10 @@ TEST_F(CleanupTest, AnotherDevicesProbeOnTheSamePrefixFinishesNothing) {
   const std::string mine = this->client->published.back().payload;
   const size_t dash = mine.find('-');
   ASSERT_NE(dash, std::string::npos);
-  this->client->deliver_for_test(PROBE, "00000001" + mine.substr(dash));
+  // Another token: this one's with its first digit changed, whatever the random draw gave.
+  std::string other = mine;
+  other[0] = other[0] == '0' ? '1' : '0';
+  this->client->deliver_for_test(PROBE, other);
   this->client->deliver_for_test(PROBE, mine.substr(dash + 1));
   EXPECT_EQ(c.discovery_cleanup(), DiscoveryCleanup::RUNNING);
   this->client->deliver_for_test(PROBE, mine);

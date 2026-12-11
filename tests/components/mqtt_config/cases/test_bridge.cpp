@@ -57,9 +57,9 @@ TEST_F(BridgeTest, NoSourceNoBridge) {
   EXPECT_EQ(c.walked(), 4u);
 }
 
-// The one test that uses the named, registered sensor: its bridge stays subscribed for good.
+// A named sensor of this run's own: its bridge stays subscribed to it for good.
 TEST_F(BridgeTest, ABridgedSensorPublishesUnderItsOwnName) {
-  sensor::Sensor &temp = entities().temp3;
+  auto &temp = *new NamedSensor("Temp 3", "temp_3");  // NOLINT(cppcoreguidelines-owning-memory)
   temp.set_accuracy_decimals(1);
   this->boot_with({&temp});
   this->client->connect_for_test();

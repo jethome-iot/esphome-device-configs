@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 
+#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
@@ -93,13 +94,20 @@ struct SendDiscoveryConfig {
 class MQTTComponent : public Component {
  public:
   // As upstream: the internal flag is decided once, here, and an internal component neither
-  // sets up nor registers with the client.
+  // sets up nor registers with the client. Set up while connected, it sends its discovery and
+  // its state at once, and a failed publish puts the resend back.
   void call_setup() override {
     this->is_internal_ = this->compute_is_internal_();
     if (this->is_internal_)
       return;
     this->setup();
     global_mqtt_client->register_mqtt_component(this);
+    if (!global_mqtt_client->is_connected())
+      return;
+    if (this->is_discovery_enabled() && !this->send_discovery_())
+      this->schedule_resend_state();
+    if (!this->send_initial_state())
+      this->schedule_resend_state();
   }
 
   virtual const char *component_type() const = 0;
@@ -108,9 +116,15 @@ class MQTTComponent : public Component {
   // What a component adds to its discovery payload; the stand-in's payload carries none of it.
   virtual void send_discovery(JsonObject root, SendDiscoveryConfig &config) {}
 
-  // As upstream's: with the component's QoS and retain flag, and a subscription on the client.
+  // As upstream's: with the component's QoS and retain flag, never to an empty topic; and a
+  // subscription on the client.
+  bool publish(const std::string &topic, const char *payload, size_t length) {
+    if (topic.empty())
+      return false;
+    return global_mqtt_client->publish(topic, payload, length, this->qos_, this->retain_);
+  }
   bool publish(const std::string &topic, const char *payload) {
-    return global_mqtt_client->publish(topic, payload, std::strlen(payload), this->qos_, this->retain_);
+    return this->publish(topic, payload, std::strlen(payload));
   }
   void subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos = 0) {
     global_mqtt_client->subscribe(topic, std::move(callback), qos);
@@ -125,8 +139,11 @@ class MQTTComponent : public Component {
   void disable_discovery() { this->discovery_enabled_ = false; }
   bool is_discovery_enabled() const { return this->discovery_enabled_ && global_mqtt_client->is_discovery_enabled(); }
   void set_subscribe_qos(uint8_t qos) { this->subscribe_qos_ = qos; }
-  template<typename T> void set_custom_state_topic(T &&topic) { this->custom_state_topic_ = std::string(topic); }
-  template<typename T> void set_custom_command_topic(T &&topic) { this->custom_command_topic_ = std::string(topic); }
+  // A string or, for a `!lambda` topic, the callable codegen hands over: upstream's type.
+  template<typename T> void set_custom_state_topic(T &&topic) { this->custom_state_topic_ = std::forward<T>(topic); }
+  template<typename T> void set_custom_command_topic(T &&topic) {
+    this->custom_command_topic_ = std::forward<T>(topic);
+  }
   void set_command_retain(bool command_retain) { this->command_retain_ = command_retain; }
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
   void set_availability(std::string topic, std::string payload_available, std::string payload_not_available) {
@@ -150,8 +167,8 @@ class MQTTComponent : public Component {
   }
 
   // Read-backs.
-  const optional<std::string> &custom_state_topic() const { return this->custom_state_topic_; }
-  const optional<std::string> &custom_command_topic() const { return this->custom_command_topic_; }
+  optional<std::string> custom_state_topic() const { return custom_topic_(this->custom_state_topic_); }
+  optional<std::string> custom_command_topic() const { return custom_topic_(this->custom_command_topic_); }
   // `<prefix>/<type>/<node>/<object_id>/config`, as upstream builds it.
   std::string discovery_topic() const {
     char node[ESPHOME_DEVICE_NAME_MAX_LEN + 1];
@@ -159,18 +176,19 @@ class MQTTComponent : public Component {
     return global_mqtt_client->get_discovery_info().prefix + "/" + this->component_type() + "/" + node + "/" +
            this->object_id_() + "/config";
   }
-  // `<topic prefix>/<type>/<object_id>/state` unless a custom one is set.
+  // `<topic prefix>/<type>/<object_id>/state` unless a custom one is set; none, "", with an
+  // empty prefix.
   std::string state_topic() const {
     if (this->custom_state_topic_.has_value())
-      return *this->custom_state_topic_;
-    return global_mqtt_client->get_topic_prefix() + "/" + this->component_type() + "/" + this->object_id_() + "/state";
+      return this->custom_state_topic_.value();
+    return this->default_topic_("state");
   }
-  // `<topic prefix>/<type>/<object_id>/command` unless a custom one is set.
+  // `<topic prefix>/<type>/<object_id>/command` unless a custom one is set; none with an empty
+  // prefix.
   std::string command_topic() const {
     if (this->custom_command_topic_.has_value())
-      return *this->custom_command_topic_;
-    return global_mqtt_client->get_topic_prefix() + "/" + this->component_type() + "/" + this->object_id_() +
-           "/command";
+      return this->custom_command_topic_.value();
+    return this->default_topic_("command");
   }
 
  protected:
@@ -180,6 +198,18 @@ class MQTTComponent : public Component {
   virtual const EntityBase *get_entity() const = 0;
   std::string get_state_topic_() const { return this->state_topic(); }
   std::string get_command_topic_() const { return this->command_topic(); }
+
+  std::string default_topic_(const char *suffix) const {
+    const std::string &prefix = global_mqtt_client->get_topic_prefix();
+    if (prefix.empty())
+      return "";
+    return prefix + "/" + this->component_type() + "/" + this->object_id_() + "/" + suffix;
+  }
+  static optional<std::string> custom_topic_(const TemplatableValue<std::string> &topic) {
+    if (!topic.has_value())
+      return {};
+    return topic.value();
+  }
 
   std::string object_id_() const {
     char buf[OBJECT_ID_MAX_LEN];
@@ -199,16 +229,16 @@ class MQTTComponent : public Component {
   // otherwise an empty prefix or the entity's own flag decides.
   bool compute_is_internal_() {
     if (this->custom_state_topic_.has_value())
-      return this->custom_state_topic_->empty();
+      return this->custom_state_topic_.is_empty();
     if (this->custom_command_topic_.has_value())
-      return this->custom_command_topic_->empty();
+      return this->custom_command_topic_.is_empty();
     if (global_mqtt_client->get_topic_prefix().empty())
       return true;
     return this->get_entity()->is_internal();
   }
 
-  optional<std::string> custom_state_topic_{};
-  optional<std::string> custom_command_topic_{};
+  TemplatableValue<std::string> custom_state_topic_{};
+  TemplatableValue<std::string> custom_command_topic_{};
   optional<Availability> availability_{};
   uint8_t qos_{0};
   uint8_t subscribe_qos_{0};
@@ -311,10 +341,13 @@ class MQTTSensorComponent final : public MQTTEntityComponent<sensor::Sensor> {
   bool send_initial_state() override {
     return !this->entity_->has_state() || this->publish_state(this->entity_->state);
   }
+  // As upstream's publish_float_(): NaN as `None` when the client says so.
   bool publish_state(float value) {
+    if (global_mqtt_client->is_publish_nan_as_none() && std::isnan(value))
+      return this->publish(this->state_topic(), "None", 4);
     char buf[VALUE_ACCURACY_MAX_LEN];
     const size_t len = value_accuracy_to_buf(buf, value, this->entity_->get_accuracy_decimals());
-    return global_mqtt_client->publish(this->state_topic(), std::string(buf, len), this->qos_, this->retain_);
+    return this->publish(this->state_topic(), buf, len);
   }
   void set_expire_after(uint32_t expire_after) { this->expire_after_ = expire_after; }
   void disable_expire_after() { this->expire_after_ = 0; }
@@ -335,8 +368,11 @@ inline void MQTTClientComponent::connect_for_test(bool session_present) {
     child->schedule_resend_state();
 }
 
+// As upstream's loop: the resends wait for a connection and keep their flags until then.
 inline size_t MQTTClientComponent::process_resends_for_test() {
   const size_t echoed = this->deliver_echoes_for_test();
+  if (!this->is_connected())
+    return echoed;
   size_t count = 0;
   for (MQTTComponent *child : this->children_) {
     if (!child->is_resend_pending())
