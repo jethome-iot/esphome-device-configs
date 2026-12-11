@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 #include "esphome/components/config_base/config_keeper_base.h"
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
 #include "esphome/core/component.h"
@@ -30,6 +31,11 @@ class ConfigJsonKeeper : public config_base::ConfigKeeperBase<ConfigJsonKeeper, 
   const char *get_settings_key(SettingsBaseJson *settings) const { return settings->get_key(); }
   void load_one(SettingsBaseJson *settings);
   void save_one(SettingsBaseJson *settings);
+  // False when the type's file was there at boot and did not load: a write would replace every
+  // record the file holds with the few in RAM, so none is made until a boot reads it.
+  bool file_loaded(SettingsBaseJson *settings) const;
+  // A reset asks for every file to be written empty, one that did not load too.
+  void reset_all();
   // For a file kept outside the settings list: the folder may have been removed since setup.
   bool ensure_config_dir() { return this->ensure_directory_exists_(); }
 
@@ -37,6 +43,7 @@ class ConfigJsonKeeper : public config_base::ConfigKeeperBase<ConfigJsonKeeper, 
   bool ensure_directory_exists_();
 
   std::string config_dir_{"config"};
+  std::vector<SettingsBaseJson *> unreadable_;
   filesystem_storage_abstract::FilesystemStorageAbstract *storage_backend_{nullptr};
 };
 
