@@ -113,7 +113,8 @@ TEST(ChipQuantities, DrainingBetweenUpdatesKeepsEnergyTheRegisterCouldNotHold) {
   access.component.set_total_forward_active_energy_sensor(&total);
   access.chip.set(ATM90E32_REGISTER_METEREN, 1);
 
-  // Two seconds' worth each at about 69 kW: together more than the 16-bit register holds.
+  // 60000 counts are 187.5 Wh, about ten seconds at 69 kW: two of them are more than the 16-bit
+  // register holds.
   access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
   access.drain_energy();
   access.chip.set(ATM90E32_REGISTER_APENERGYT, 60000);
@@ -198,6 +199,13 @@ TEST(ChipQuantities, EachDrainedRegisterFeedsItsOwnEnergy) {
   }
 
   access.drain_energy();
+  // Clear on read: each register the drain took is empty again, so the next read adds nothing twice.
+  for (auto &phase : phase_rows) {
+    for (auto &row : phase)
+      EXPECT_EQ(access.chip.reg(row.a_register), 0) << row.a_register;
+  }
+  for (auto &row : chip_rows)
+    EXPECT_EQ(access.chip.reg(row.a_register), 0) << row.a_register;
   for (uint8_t phase = 0; phase < 3; ++phase)
     access.update_phase(phase);
   access.update_chip();

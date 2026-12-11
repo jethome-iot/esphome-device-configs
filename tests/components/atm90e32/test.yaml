@@ -108,3 +108,23 @@ binary_sensor:
       name: Configuration CRC Error
     warning:
       name: Meter Warning
+
+# Upstream's number and text_sensor platforms, so their code is compiled and their codegen run.
+number:
+  - platform: atm90e32
+    id: meter
+    reference_voltage:
+      phase_a:
+        name: Reference Voltage L1
+    reference_current:
+      phase_a:
+        name: Reference Current L1
+
+text_sensor:
+  - platform: atm90e32
+    id: meter
+    phase_status:
+      phase_a:
+        name: Status L1
+    frequency_status:
+      name: Frequency Status
