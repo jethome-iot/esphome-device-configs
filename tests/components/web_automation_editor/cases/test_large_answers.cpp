@@ -306,6 +306,24 @@ TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
   }
 }
 
+// Each rule's config sits in a block of its own. One array of the configs themselves doubled at the
+// 129th rule, to a block of 256 configs while the one of 128 was still held, and the board aborted
+// there (#403).
+TEST_F(SaveFootprint, The129thRuleTakesNoBlockForAllOfThem) {
+  for (int n = 0; n < 128; n++) {
+    const std::string rule =
+        R"({"name":"Rule )" + std::to_string(n) +
+        R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+    ASSERT_GT(this->create(rule.c_str()), 0u) << n;
+  }
+  this->save(
+      R"({"name":"Rule 128","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})",
+      200);
+  std::printf("POST save, the 129th rule: largest block %zu (an array of 128 configs is %zu)\n", largest_block.load(),
+              128 * sizeof(automations::AutomationConfig));
+  EXPECT_LT(largest_block.load(), 128 * sizeof(automations::AutomationConfig));
+}
+
 // The body is taken in one block of its size as its first chunk lands. Grown a chunk at a time, a
 // string of 16 KB needed a block of 23 361 bytes in web_server_idf's full chunks of 1 460, while the one
 // of 11 681 before it was still held, and the board aborted there on a heap that had no such block

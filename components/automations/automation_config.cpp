@@ -717,11 +717,13 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
   return true;
 }
 
-void AutomationConfigStorage::add_config(AutomationConfig config) { configs_.push_back(std::move(config)); }
+void AutomationConfigStorage::add_config(AutomationConfig config) {
+  configs_.push_back(std::make_unique<AutomationConfig>(std::move(config)));
+}
 
 void AutomationConfigStorage::update_config(uint8_t index, AutomationConfig config) {
   if (index < configs_.size()) {
-    configs_[index] = std::move(config);
+    *configs_[index] = std::move(config);
   }
 }
 
@@ -735,14 +737,16 @@ bool AutomationConfigStorage::remove_config(uint8_t index) {
 
 AutomationConfig *AutomationConfigStorage::get_config(uint8_t index) {
   if (index < configs_.size()) {
-    return &(configs_[index]);
+    return configs_[index].get();
   }
   return nullptr;
 }
 
 void AutomationConfigStorage::sort_by_id() {
   std::sort(configs_.begin(), configs_.end(),
-            [](const AutomationConfig &a, const AutomationConfig &b) { return a.id < b.id; });
+            [](const std::unique_ptr<AutomationConfig> &a, const std::unique_ptr<AutomationConfig> &b) {
+              return a->id < b->id;
+            });
 }
 
 }  // namespace esphome::automations
