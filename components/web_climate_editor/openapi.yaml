@@ -1428,8 +1428,8 @@ components:
         not fit the free memory (`Device is low on memory; try again`); or
         `/gains/rename` or `/gains/delete` came while the gain sets of any
         thermostat were open for a reading, a `/gains` listing still going out
-        among them (`The gain sets are being read; try again`). Nothing was read
-        or written; ask again.
+        among them (`The gain sets are being read; try again`). Nothing was
+        changed; ask again.
       content:
         application/json:
           schema:
