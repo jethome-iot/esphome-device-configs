@@ -138,9 +138,12 @@ class TestSubscriptions : public MqttSubscriptions {
   bool fail_serialize{false};
   // Internal RAM as the device would report it; the host's default has no limit.
   using MqttSubscriptions::Heap;
+  using MqttSubscriptions::write_need_;
   Heap heap{};
   // Reads of the file's bytes, so a case can tell a look from a read.
   mutable size_t reads{0};
+  // Called at every look at the heap: where a room check stands in the code.
+  std::function<void()> on_heap;
 
   void forget_schedule() { this->cancel_interval("mqtt-subs-check"); }
   void set_check_interval(uint32_t ms) { this->check_interval_ms_ = ms; }
@@ -168,7 +171,11 @@ class TestSubscriptions : public MqttSubscriptions {
     this->reads++;
     return !this->fail_reads && MqttSubscriptions::read_bytes_(path, size, out);
   }
-  Heap heap_() const override { return this->heap; }
+  Heap heap_() const override {
+    if (this->on_heap)
+      this->on_heap();
+    return this->heap;
+  }
   bool serialize_(const std::vector<SlotConfig> &slots, std::string &out) const override {
     return !this->fail_serialize && MqttSubscriptions::serialize_(slots, out);
   }

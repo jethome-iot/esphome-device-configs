@@ -72,7 +72,8 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
   memory left to read it) is left as it is: a save is refused and the next look tries again. At
   boot that means no slot runs; later, the slots that run go on until the reboot.
 - A read of the slots looks at the file and reads it again only when its size or time changed. It
-  is refused with a `503` when the device has too little internal memory left to answer.
+  is refused with a `503` when the device has too little internal memory left to answer, and so
+  is a save that would leave too little to write the file anew.
 - A file written by newer firmware is left as it is and saves are refused. A boot that finds it
   runs no slot; slots that ran when it appeared go on until the reboot.
 - A factory reset formats the storage, so the slots go with it.

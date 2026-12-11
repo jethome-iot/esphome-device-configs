@@ -506,6 +506,30 @@ TEST_F(ComponentTest, ASaveShortOfMemoryAsksToTryAgain) {
   EXPECT_EQ(MqttSubscriptions::http_status(answer.result), 503);
 }
 
+// The read fits but the write would not: the copy, the document and the text come on top.
+TEST_F(ComponentTest, ASaveWhoseWriteWouldRunShortOfMemoryIsPutOff) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  const std::string before = read_text(this->file());
+  s.heap.free = 16 * 1024 + 4 * 1024;  // the floor and enough to read this file, not to write it
+  const Answer answer = this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})");
+  EXPECT_EQ(answer.result, Result::LOW_MEMORY);
+  EXPECT_EQ(answer.message, "Device is low on memory; try again");
+  EXPECT_EQ(read_text(this->file()), before);
+  EXPECT_EQ(LogCapture::instance().count("not saved now: too little memory"), 1u);
+  s.heap = {};
+  EXPECT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result, Result::OK);
+}
+
+// The text's last block, about twice the file, has to fit in one piece.
+TEST_F(ComponentTest, ASaveNeedsOneBlockForTheWholeText) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  s.heap.largest = 2 * 1024;
+  EXPECT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result,
+            Result::LOW_MEMORY);
+}
+
 // Room for an answer: 16 KiB left over beyond its own 8 KiB, and its document where PSRAM does
 // not take it (1 KiB a slot, 4 slots here).
 TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {

@@ -131,6 +131,10 @@ class MqttSubscriptions : public Component {
   virtual Heap heap_() const;
   // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device.
   bool room_to_read_(size_t size) const;
+  // So does a write of a file of about `size` bytes: the slots copied once more, the document
+  // the file is built in and its whole text. write_need_() is what that takes beyond the floor.
+  bool room_to_write_(size_t size) const;
+  size_t write_need_(size_t size, bool psram) const;
   // Reads and parses the file; a broken one is renamed to .bad when `rename_bad`. One that
   // could not be read now (FAILED: the filesystem, or too little memory to read it) is left
   // alone, and so is what was last seen of it.
