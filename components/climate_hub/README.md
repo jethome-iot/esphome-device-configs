@@ -288,8 +288,9 @@ held whole in RAM:
   is the thermostat's again. The boot never reads the folder, and leaves the file of a
   thermostat it refused alone.
 - While a listing reads the file on another task, nothing is written to it: a new set waits in
-  RAM until the reader is closed, and is written at shutdown at the latest, and a rename or a
-  delete is refused with 503.
+  RAM until the reader is closed, and is written at shutdown at the latest — unless its
+  thermostat is removed first, when it goes with the file — and a rename or a delete is refused
+  with 503.
 
 ## Relays
 

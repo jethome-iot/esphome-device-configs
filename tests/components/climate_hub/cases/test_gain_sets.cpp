@@ -469,6 +469,40 @@ TEST_F(GainSets, ASetThatWaitsGoesWithItsThermostatWhileTheListingIsOpen) {
   EXPECT_FALSE(file_exists(this->sets_of(id)));
 }
 
+// The listing closes in the middle of an add, after it looked at the readers: the add still goes
+// behind the waiting drop, and is the one set the file holds once the drop is done.
+TEST_F(GainSets, AListingThatClosesDuringAnAddDoesNotLoseIt) {
+  const std::string id = this->start();
+  add(id);
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  ASSERT_TRUE(hub().remove(id).ok);
+  ASSERT_EQ(id, this->start()) << "the same id again";
+  hub().on_storage_info = [&reader] { reader.reset(); };
+  EXPECT_EQ(1u, add(id).n);
+  hub().on_storage_info = nullptr;
+  ASSERT_EQ(0u, hub().open_readers());
+  hub().loop();
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
+// What waits is written before the free space is looked at: an add refused for space leaves
+// nothing waiting behind it.
+TEST_F(GainSets, WhatWaitsIsWrittenBeforeAnAddIsRefusedForSpace) {
+  const std::string id = this->start();
+  Result result;
+  auto reader = hub().open_gain_sets(id, &result);
+  ASSERT_NE(nullptr, reader);
+  add(id);
+  ASSERT_EQ(1u, hub().pending_sets());
+  reader.reset();
+  hub().free_bytes = GAIN_SET_MIN_FREE_BYTES - 1;
+  EXPECT_EQ(507, hub().add_gain_set(id, nullopt, "").code);
+  EXPECT_EQ(0u, hub().pending_sets());
+  EXPECT_EQ(std::vector<uint32_t>{1}, numbers(id));
+}
+
 // A set that waited for a listing to close goes with its thermostat when the thermostat is deleted
 // after the listing closed and before it was written: it does not bring the file back.
 TEST_F(GainSets, ASetThatWaitedGoesWithItsThermostat) {
