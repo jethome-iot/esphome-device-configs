@@ -63,12 +63,17 @@ export const PM380_PHASES: readonly MeterPhaseModel[] = (['A', 'B', 'C'] as cons
 const NOT_ALLOWED: MockReply = { status: 405, body: { success: false, error: 'Method not allowed' } }
 const PGA_CODES: Record<Exclude<MeterPga, 'auto'>, number> = { '1x': 0, '2x': 1, '4x': 2 }
 const isPga = (pga: string): boolean => pga === 'auto' || Object.prototype.hasOwnProperty.call(PGA_CODES, pga)
-// What the firmware's loader keeps of a meter.json record: one that sets something, each field valid.
-const loads = (record: Partial<MeterTransformer>): boolean =>
-  Object.keys(record).length > 0 &&
-  (record.turns === undefined || (Number.isFinite(record.turns) && record.turns > 0 && record.turns <= MAX_TURNS)) &&
-  (record.phase_shift === undefined || Number.isFinite(record.phase_shift)) &&
-  (record.pga === undefined || isPga(record.pga))
+// What the firmware's loader keeps of a meter.json record: one that sets something, each field valid
+// as the float it reads.
+const loads = (record: Partial<MeterTransformer>): boolean => {
+  const turns = record.turns === undefined ? undefined : Math.fround(record.turns)
+  return (
+    Object.keys(record).length > 0 &&
+    (turns === undefined || (Number.isFinite(turns) && turns > 0 && turns <= MAX_TURNS)) &&
+    (record.phase_shift === undefined || Number.isFinite(Math.fround(record.phase_shift))) &&
+    (record.pga === undefined || isPga(record.pga))
+  )
+}
 // The ADC takes 720 mV rms at its input.
 const ADC_INPUT_MAX_VRMS = 0.72
 
@@ -114,10 +119,13 @@ export function createMeterMock(options: MeterMockOptions) {
     for (const { phase, ...record } of options.stored ?? []) {
       const m = model(phase)
       if (!m || !loads(record)) continue
+      const kept = { ...record }
+      if (kept.turns !== undefined) kept.turns = Math.fround(kept.turns)
+      if (kept.phase_shift !== undefined) kept.phase_shift = Math.fround(kept.phase_shift)
       // Of two records for one phase the later wins, as in the firmware.
-      records.set(phase, record)
+      records.set(phase, kept)
       waiting.delete(phase)
-      if (!chipRuns(m, merge(m, record))) waiting.add(phase)
+      if (!chipRuns(m, merge(m, kept))) waiting.add(phase)
     }
   }
 

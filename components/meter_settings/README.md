@@ -71,9 +71,10 @@ dashboard and the entities show, and the whole setting becomes the record.
 
 A reset writes the YAML values to the chip the same way, and drops the record once the chip took
 them. If the chip does not take them, the phase keeps its setting and its record, and the reset can
-be tried again. The dashboard and the entities show what the chip runs as this component set it; a
-write by the meter's own `atm90e32.set_current_transformer` action goes past them. While the meter
-has failed its setup, they show the YAML values, and a stored record as not applied.
+be tried again. The dashboard shows what the chip runs. The entities follow the changes and resets
+made here, not a write by the meter's own `atm90e32.set_current_transformer` action, and neither
+does the record. While the meter has failed its setup, both show the YAML values, and a stored
+record as not applied.
 
 Polarity is not a setting: a transformer that faces the wrong way is turned round on the conductor.
 
