@@ -1015,9 +1015,10 @@ void WebClimateEditor::send_sets_(AsyncWebServerRequest *request, climate_hub::G
                                   uint32_t limit) {
 #ifdef USE_ESP32
   // A fixed buffer, as web_file_browser's listing: nothing reaches the wire until it first fills,
-  // so a short listing still goes out whole, as any other answer.
+  // so a short listing still goes out whole, as any other answer. RAMAllocator answers an empty
+  // pointer on a short heap, where new, nothrow or not, aborts the firmware on ESP-IDF.
   static const size_t OUT_CHUNK = 4096;
-  auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[OUT_CHUNK + 1]);
+  auto buffer = RAMAllocator<char>().make_unique_array_for_overwrite(OUT_CHUNK + 1);
   if (buffer == nullptr) {
     this->send_error_(request, "Out of memory", 500);
     return;

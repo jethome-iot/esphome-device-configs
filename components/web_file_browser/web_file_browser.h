@@ -2,6 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/components/web_server_base/web_server_base.h"
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
@@ -98,6 +99,10 @@ class WebFileBrowser : public AsyncWebHandler, public Component {
   // Closes the upload file and removes whatever was written of it.
   void discard_upload_();
   void send_json_error_(AsyncWebServerRequest *request, const std::string &message, int code = 400);
+  // Every request's buffer comes from here: RAMAllocator answers an empty pointer on a heap that
+  // cannot spare it, where new, nothrow or not, aborts the firmware on ESP-IDF. Virtual for the
+  // tests, which hand back none.
+  virtual RAMUniquePtr<char[]> buffer_(size_t size);
   void send_json_success_(AsyncWebServerRequest *request, const std::string &message = "success");
   std::string json_escape_(const std::string &str) const;
 };
