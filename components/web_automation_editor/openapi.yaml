@@ -433,8 +433,8 @@ components:
         The loop task, which owns the rules and the thermostats, did not take
         the request within five seconds (`Device busy`), or a get's answer, or a
         save's body or the parse of it, did not fit the free memory (`Device is
-        low on memory; try again`). Nothing was read or written; the call can be
-        made again.
+        low on memory; try again`). Nothing was changed; the call can be made
+        again.
       content:
         application/json:
           schema:
