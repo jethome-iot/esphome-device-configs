@@ -68,7 +68,8 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
   slot at all (no slot number, one past `max_slots` or listed twice, a field of the wrong type)
   is dropped with a line in the log, and the next save leaves it out of the file.
 - A file that is not valid is renamed to `subscriptions.json.bad` at boot or at the next save,
-  and the slots start empty. One that could not be read just now (the storage, or too little
+  and the slots start empty. One that cannot be renamed stays, runs nothing and refuses saves
+  until it is moved or replaced. One that could not be read just now (the storage, or too little
   memory left to read it) is left as it is: a save is refused and the next look tries again. At
   boot that means no slot runs; later, the slots that run go on until the reboot.
 - A read of the slots looks at the file and reads it again only when its size or time changed. It
