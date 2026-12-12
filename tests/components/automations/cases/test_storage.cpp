@@ -544,13 +544,61 @@ TEST_F(Storage, CaseFoldsInALongNameToo) {
   EXPECT_TRUE(engine->is_name_taken("pump"));
   EXPECT_EQ(engine->add_automation(rule(startup_rule("pump").c_str())), 0u);
 
-  ASSERT_EQ(
-      engine->add_automation(rule(startup_rule("Pump the basement dry every evening after the rain stops").c_str())),
-      2u);
-  EXPECT_TRUE(engine->is_name_taken("PUMP THE BASEMENT DRY EVERY EVENING AFTER THE RAIN STOPS"));
-  // Past the 48 bytes a file name holds, the rest of the name still tells two apart.
-  EXPECT_FALSE(engine->is_name_taken("Pump the basement dry every evening after the rain starts"));
-  EXPECT_EQ(files(), (std::vector<std::string>{"pump.json", "pump_the_basement_dry_every_evening_after_the-2.json"}));
+  // 40 characters, 75 bytes: within the name limit, past the 48 bytes a file name holds.
+  ASSERT_EQ(engine->add_automation(rule(startup_rule("Откачать подвал каждый вечер после дождя").c_str())), 2u);
+  EXPECT_TRUE(engine->is_name_taken("ОТКАЧАТЬ ПОДВАЛ КАЖДЫЙ ВЕЧЕР ПОСЛЕ ДОЖДЯ"));
+  // Past the cut, the rest of the name still tells two apart.
+  EXPECT_FALSE(engine->is_name_taken("Откачать подвал каждый вечер после ливня"));
+  EXPECT_EQ(files(), (std::vector<std::string>{"pump.json", "откачать_подвал_каждый_в-2.json"}));
+}
+
+// A name is at most 48 characters, counted as characters, as thermostats and schedules count
+// theirs: 48 Cyrillic letters are 96 bytes and pass, as do 48 of four bytes each.
+TEST_F(Storage, ANameIsAtMost48Characters) {
+  boot();
+  std::string cyrillic;
+  std::string four_bytes;
+  for (int i = 0; i < 48; i++) {
+    cyrillic += "ж";
+    four_bytes += "\U0001F600";
+  }
+  for (const std::string &name : {std::string(48, 'a'), cyrillic, four_bytes}) {
+    std::string error;
+    EXPECT_NE(engine->add_automation(rule(startup_rule(name.c_str()).c_str()), &error), 0u) << error;
+  }
+  for (const std::string &name : {std::string(49, 'b'), cyrillic + "ы", four_bytes + "b"}) {
+    std::string error;
+    EXPECT_EQ(engine->add_automation(rule(startup_rule(name.c_str()).c_str()), &error), 0u) << name;
+    EXPECT_EQ(error, "Name is longer than 48 characters") << name;
+  }
+  EXPECT_EQ(engine->configs().size(), 3u);
+}
+
+// A name an older firmware took past the limit still loads and runs; a save of the rule waits for
+// it to be shortened, and one with a shorter name goes through. Switching it on or off writes
+// the file without a save.
+TEST_F(Storage, ALongNameFromBeforeTheLimitLoadsAndWaitsForARename) {
+  const std::string long_name(60, 'p');
+  write(
+      "old.json",
+      R"({"id":1,"name":")" + long_name +
+          R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})");
+  boot();
+  ASSERT_TRUE(built(long_name));
+  press(e.in1);
+  EXPECT_TRUE(e.relay1.state);
+
+  std::string error;
+  AutomationConfig same = rule(PRESS_RELAY_1);
+  same.name = long_name;
+  EXPECT_FALSE(engine->update_automation(1, std::move(same), &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+  EXPECT_TRUE(engine->set_enable_automation(1, false));
+
+  AutomationConfig shorter = rule(PRESS_RELAY_1);
+  shorter.name = "Pump";
+  EXPECT_TRUE(engine->update_automation(1, std::move(shorter), &error)) << error;
+  EXPECT_EQ(names(), std::vector<std::string>{"Pump"});
 }
 
 // Latin, Greek and Cyrillic alike, and the file is named in the folded case.

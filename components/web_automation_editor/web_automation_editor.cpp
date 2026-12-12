@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "esphome/components/automations/entity_lookup.h"
@@ -323,6 +324,14 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     }
     if (error) {
       this->send_error_(request, std::string("JSON parse error: ") + error.c_str());
+      return;
+    }
+    // A name past the limit is refused before the config copies it onto the internal heap, where a
+    // long one was a block of its length held a few times over through the save.
+    const JsonString name = doc["name"].as<JsonString>();
+    std::string too_long;
+    if (!automations::AutomationStorage::name_fits(std::string_view(name.c_str(), name.size()), &too_long)) {
+      this->send_error_(request, too_long);
       return;
     }
     if (!config.deserialize(doc.as<JsonObject>())) {

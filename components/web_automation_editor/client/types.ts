@@ -85,6 +85,7 @@ export interface AutomationAction {
 
 export interface AutomationConfig {
   id: number
+  /** At most 48 characters on a save; a rule an older firmware saved may have a longer one. */
   name: string
   enabled: boolean
   mode: string // 'single' | 'restart' | 'parallel'

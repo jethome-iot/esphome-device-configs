@@ -522,6 +522,12 @@ components:
           description: Assigned by the device; absent or `0` on create.
         name:
           type: string
+          maxLength: 48
+          description: >-
+            At most 48 characters, counted as characters, not bytes; a longer
+            one is `400` `Name is longer than 48 characters`. A rule an older
+            firmware saved with a longer name still loads and is exported, and
+            a save of it is refused until the name is shortened.
         enabled:
           type: boolean
           default: true

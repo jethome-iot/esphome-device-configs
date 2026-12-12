@@ -1,7 +1,9 @@
 #include "common.h"
+#include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
@@ -215,23 +217,23 @@ TEST_F(LargeAnswers, GetOfALargeRuleLeavesInChunksWithNoBlockOfItsSize) {
   EXPECT_EQ(answer["actions"].size(), 270u);
 }
 
-// A name another rule owns is echoed in part: whole, the reason for a 16 KB name was put together
-// in a block of 32 KB and serialized into another.
-TEST_F(LargeAnswers, ARefusalEchoesALongNameInPart) {
-  const std::string name(16000, 'n');
+// A name of 16 000 bytes is refused from the parsed body, before a config copies it and before
+// the loop task sees it: through a save it was held a few times over, and the board aborted (#402's
+// bench).
+TEST_F(LargeAnswers, ALongNameIsRefusedBeforeTheEngineSeesIt) {
   const std::string body =
-      R"({"name":")" + name +
+      R"({"name":")" + std::string(16000, 'n') +
       R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
-  ASSERT_GT(this->create(body.c_str()), 0u);
+  this->engine->jobs = 0;
   AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
   this->fetch(request);
   ASSERT_EQ(request.response_code, 400);
-  std::printf("POST save, a 16000-byte name taken: %zu bytes; largest block %zu\n", request.response_body.size(),
+  std::printf("POST save, a 16000-byte name: %zu bytes; largest block %zu\n", request.response_body.size(),
               largest_block.load());
   JsonDocument answer;
   ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
-  EXPECT_EQ(answer["error"].as<std::string>(),
-            "An automation named \"" + std::string(64, 'n') + "\u2026\" already exists");
+  EXPECT_EQ(answer["error"].as<std::string>(), "Name is longer than 48 characters");
+  EXPECT_EQ(this->engine->jobs, 0);
   // The body is 16 KB and its name a block of that size; nothing twice that.
   EXPECT_LT(largest_block.load(), 30721u);
 }
@@ -239,9 +241,8 @@ TEST_F(LargeAnswers, ARefusalEchoesALongNameInPart) {
 // A save holds the rule a few times over at most: the body until it is parsed, the parsed config,
 // its name key, its document as the file is written. Before, it held the config four times and
 // each name key as four strings, with the body, the parse and a buffer of the file alongside: a
-// rule named by 15 800 bytes kept 160 KB alive on the host and aborted the board (#402's bench).
-// The figures are the host's, where the stand-in copies the body once more; the device's structures
-// are smaller.
+// rule of 270 actions kept 146 KB alive on the host. The figures are the host's, where the
+// stand-in copies the body once more; the device's structures are smaller.
 class SaveFootprint : public LargeAnswers {
  protected:
   size_t save(const std::string &body, int expect) {
@@ -252,17 +253,23 @@ class SaveFootprint : public LargeAnswers {
   }
 };
 
-// The bench's set: 28 rules named by 1 000 bytes. Built whole, the list's document held every row at
-// once, which left a device too little heap to take in packets (#402's bench). Read a few rules at a
+// The bench's set: 28 rules named by 1 000 bytes, as files an older firmware took before the name
+// limit, which the device still loads. Built whole, the list's document held every row at once,
+// which left a device too little heap to take in packets (#402's bench). Read a few rules at a
 // time, neither answer holds much more than a batch.
 TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
+  mkdir(this->rules().c_str(), 0755);
   for (int n = 0; n < 28; n++) {
     const std::string head = "Bench rule " + std::to_string(100 + n) + " ";
-    const std::string rule =
-        R"({"name":")" + head + std::string(1000 - head.size(), 'x') +
-        R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
-    ASSERT_GT(this->create(rule.c_str()), 0u) << n;
+    const std::string path = this->rules() + "/bench_" + std::to_string(n) + ".json";
+    {
+      std::ofstream file(path);
+      file << R"({"id":)" << n + 1 << R"(,"name":")" << head << std::string(1000 - head.size(), 'x')
+           << R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+    }
+    this->engine->load_file(path);
   }
+  ASSERT_EQ(this->engine->configs().size(), 28u);
   for (const char *route : {"list", "export"}) {
     AsyncWebServerRequest request(HTTP_GET, std::string("/automation-editor/api/") + route);
     this->fetch(request);
@@ -293,19 +300,9 @@ TEST_F(SaveFootprint, ABodyIsTakenInOneBlockOfItsSize) {
               largest_block.load(), peak_live);
   EXPECT_EQ(largest_block.load(), body.size());
   EXPECT_EQ(peak_live, body.size());
+  // Past the name limit, so refused once taken in.
   this->editor->handleRequest(&request);
-  EXPECT_EQ(request.response_code, 200) << request.response_body;
-}
-
-TEST_F(SaveFootprint, ALongNameIsHeldAFewTimesAtMost) {
-  const std::string body = R"({"name":")" + std::string(15800, 'n') +
-                           R"(","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
-  const size_t created = this->save(body, 200);
-  const size_t taken = this->save(body, 400);
-  std::printf("POST save, a 15800-byte name: peak alive %zu new (was 158 324), %zu taken (was 111 863)\n", created,
-              taken);
-  EXPECT_LT(created, 5 * body.size());
-  EXPECT_LT(taken, 4 * body.size());
+  EXPECT_EQ(request.response_code, 400) << request.response_body;
 }
 
 TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {

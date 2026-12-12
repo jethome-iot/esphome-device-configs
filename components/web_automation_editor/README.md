@@ -83,7 +83,11 @@ made again.
 `Empty request body`; a body over 16 KiB, the engine's own ceiling on a rule file, is `413`. A
 name another rule already owns — names collide by the file name they spell before it is cut to
 fit, so `Porch light` and `porch-LIGHT` are one, and so are `Свет` and `СВЕТ` — is refused with the
-reason, and so is a name with a control character in it. So is a rule that names something the
+reason, and so is a name with a control character in it. A name is at most 48 characters, counted
+as characters, not bytes; a longer one is `400` with `Name is longer than 48 characters`, checked
+on the parsed body before anything else. A rule an older firmware saved with a longer name still
+loads and is in the export; a save of it, or an import of that export, is refused until the name
+is shortened. So is a rule that names something the
 device does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
 and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. A reason
 quotes a name, a thermostat id or a preset key up to its first 64 bytes, and ends it with `…` when

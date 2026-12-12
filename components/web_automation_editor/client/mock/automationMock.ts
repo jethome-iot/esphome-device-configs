@@ -318,6 +318,8 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
+// automations' NAME_MAX_LENGTH, in characters.
+const NAME_MAX_LENGTH = 48
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -444,6 +446,11 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
           parsed = JSON.parse(body)
         } catch {
           return { status: 400, body: { success: false, error: 'JSON parse error' } }
+        }
+        // As the device: a name's length in characters, checked on the parsed body before the rule.
+        const name = (parsed as { name?: unknown } | null)?.name
+        if (typeof name === 'string' && [...name].length > NAME_MAX_LENGTH) {
+          return { status: 400, body: { success: false, error: 'Name is longer than 48 characters' } }
         }
         if (!validRule(parsed)) {
           return { status: 400, body: { success: false, error: 'Failed to parse automation config' } }
