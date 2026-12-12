@@ -130,6 +130,45 @@ TEST_F(Settings, OfTwoRecordsForAPhaseTheLaterWins) {
   EXPECT_TRUE(log().has_warning("listed twice"));
 }
 
+// What the firmware skipped would be gone after one write: the file runs what it read and is kept.
+TEST_F(Settings, AFileThatDidNotLoadWholeRunsItsRecordsAndIsNotWrittenOver) {
+  const char *const files[] = {
+      R"({"version":1,"records":[{"phase":"A","turns":0},{"phase":"B","turns":1500}]})",
+      R"({"version":1,"records":[{"phase":"B","turns":1500,"polarity":"reversed"}]})",
+      R"({"version":1,"records":[{"phase":"B","turns":1500}],"note":"kept"})",
+      R"({"version":2,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":1,"records":[{"phase":"B","turns":2000},{"phase":"B","turns":1500}]})",
+  };
+  for (const char *text : files) {
+    SCOPED_TRACE(text);
+    write_file(text);
+    log().clear();
+    this->rig = new Rig();
+    rigs().push_back(this->rig);
+    this->rig->boot();
+
+    EXPECT_FALSE(this->rig->settings.file_loaded());
+    EXPECT_EQ(this->rig->settings.setting(1).turns, 1500);
+    EXPECT_EQ(this->gain(1), 24498);
+    EXPECT_TRUE(log().has_error("meter.json holds what this firmware does not read"));
+    std::string error;
+    EXPECT_EQ(this->rig->settings.change(1, turns(2000), &error), UNAVAILABLE);
+    EXPECT_EQ(error, "meter.json did not load whole; fix it and reboot");
+    EXPECT_EQ(this->rig->settings.reset(1, &error), UNAVAILABLE);
+    EXPECT_EQ(read_file(), text);
+  }
+}
+
+TEST_F(Settings, AWholeFileIsWrittenOver) {
+  write_file(R"({"version":1,"records":[{"phase":"B","turns":1500}]})");
+  this->rig->boot();
+  EXPECT_TRUE(this->rig->settings.file_loaded());
+  EXPECT_FALSE(log().has_error("meter.json"));
+  std::string error;
+  EXPECT_EQ(this->rig->settings.change(1, turns(2000), &error), OK) << error;
+  EXPECT_NE(read_file().find("2000"), std::string::npos);
+}
+
 TEST_F(Settings, AFileThatDoesNotParseLeavesTheYamlValuesAndTheFile) {
   write_file("{oops");
   this->rig->boot();
@@ -147,7 +186,7 @@ TEST_F(Settings, AFileThatDidNotLoadRefusesEveryChangeUntilFixed) {
 
   std::string error;
   EXPECT_EQ(this->rig->settings.change(0, turns(2000), &error), UNAVAILABLE);
-  EXPECT_EQ(error, "meter.json did not load; fix it and reboot");
+  EXPECT_EQ(error, "meter.json did not load whole; fix it and reboot");
   EXPECT_EQ(this->rig->settings.reset(0, &error), UNAVAILABLE);
   // An entity is refused the same way, and shows the value in force.
   this->rig->turns_a.make_call().set_value(2000).perform();

@@ -42,7 +42,7 @@ export interface MeterMockOptions {
   lineFrequency?: 50 | 60
   /** meter.json at power-on: what the user set, a field left out following the YAML. */
   stored?: ReadonlyArray<Partial<MeterTransformer> & { phase: MeterPhaseName }>
-  /** `nostorage` (the partition did not mount), `badfile` (meter.json is there but did not load)
+  /** `nostorage` (the partition did not mount), `badfile` (meter.json is there but did not load whole)
    *  or `busy` (the loop task misses every other request); anything else is a working device. */
   mode?: string
 }
@@ -117,10 +117,20 @@ export function createMeterMock(options: MeterMockOptions) {
   // Records the chip does not run at boot: kept, and the YAML values run until a change or a reset.
   const waiting = new Set<MeterPhaseName>()
   // Neither a partition that did not mount nor a file that did not load gives the boot any record.
+  // A file with a record the firmware skips or a phase listed twice runs what it read and is not
+  // written over, as one that did not load.
+  let whole = true
+  const listed = new Set<MeterPhaseName>()
   if (fileLoaded) {
     for (const { phase, ...record } of options.stored ?? []) {
       const m = model(phase)
-      if (!m || !loads(record)) continue
+      if (!loads(record)) {
+        whole = false
+        continue
+      }
+      if (listed.has(phase)) whole = false
+      listed.add(phase)
+      if (!m) continue
       const kept = { ...record }
       if (kept.turns !== undefined) kept.turns = Math.fround(kept.turns)
       if (kept.phase_shift !== undefined) kept.phase_shift = Math.fround(kept.phase_shift)
@@ -152,7 +162,7 @@ export function createMeterMock(options: MeterMockOptions) {
         applied: !waiting.has(m.phase)
       }
     })
-    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: onWire(maxShift) }, can_save: fileLoaded }
+    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: onWire(maxShift) }, can_save: fileLoaded && whole }
   }
   const ok = (): MockReply => ({ status: 200, body: settings() as unknown as Record<string, unknown> })
 
@@ -180,7 +190,7 @@ export function createMeterMock(options: MeterMockOptions) {
     const body = parse(raw)
     if (!body) return refuse(400, 'Invalid JSON')
     if (!storage) return refuse(503, 'Meter settings storage unavailable')
-    if (!fileLoaded) return refuse(503, 'meter.json did not load; fix it and reboot')
+    if (!fileLoaded || !whole) return refuse(503, 'meter.json did not load whole; fix it and reboot')
     const phase = typeof body.phase === 'string' ? body.phase.toUpperCase() : ''
     if (phase !== 'A' && phase !== 'B' && phase !== 'C') return refuse(400, "'phase' must be A, B or C")
     return { body, phase }
