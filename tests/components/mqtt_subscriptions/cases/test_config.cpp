@@ -160,7 +160,7 @@ TEST(SlotFileFormat, OnlyNonEmptySlotsAreWrittenWithEveryField) {
   std::vector<SlotConfig> slots(4);
   slots[2] = slot_of("Garage", "g", SlotKind::TEXT_SENSOR);
   std::string text;
-  ASSERT_TRUE(serialize_file(slots, text));
+  ASSERT_EQ(serialize_file(slots, text), Serialized::OK);
   JsonDocument doc = parse(text);
   EXPECT_EQ(doc["version"], 1);
   ASSERT_EQ(doc["slots"].size(), 1u);
@@ -180,7 +180,7 @@ TEST(SlotFileFormat, ItReadsBackWhatItWrote) {
   slots[0].json_path = "temperature";
   slots[3] = slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR);
   std::string text;
-  ASSERT_TRUE(serialize_file(slots, text));
+  ASSERT_EQ(serialize_file(slots, text), Serialized::OK);
   const SlotFile file = parse_file(text.data(), text.size(), 4);
   EXPECT_EQ(file.status, SlotFile::Status::OK);
   EXPECT_EQ(file.slots, slots);
@@ -218,13 +218,13 @@ TEST(SlotFileFormat, ADocumentThatRanOutOfMemoryGivesNoText) {
     StarvedAllocator allocator(budget);
     JsonDocument doc(&allocator);
     std::string out = "untouched";
-    EXPECT_FALSE(serialize_into(doc, slots, out));
+    EXPECT_EQ(serialize_into(doc, slots, out), Serialized::NO_MEMORY);
     EXPECT_EQ(out, "untouched");
   }
   StarvedAllocator plenty(1 << 20);
   JsonDocument doc(&plenty);
   std::string out;
-  EXPECT_TRUE(serialize_into(doc, slots, out));
+  EXPECT_EQ(serialize_into(doc, slots, out), Serialized::OK);
   EXPECT_EQ(parse_file(out.data(), out.size(), 4).slots[1].name, "Door");
 }
 
@@ -245,7 +245,7 @@ TEST(SlotFileFormat, SixteenSlotsAtTheirLargestFitAReadWithRoomToSpare) {
     ASSERT_EQ(validate_slot(slot, {}), "") << i;
   }
   std::string text;
-  ASSERT_TRUE(serialize_file(slots, text));
+  ASSERT_EQ(serialize_file(slots, text), Serialized::OK);
   std::printf("subscriptions.json, 16 slots at their largest: %zu bytes of %zu\n", text.size(), FILE_MAX);
   EXPECT_LT(text.size(), FILE_MAX * 3 / 4);
   const SlotFile back = parse_file(text.data(), text.size(), 16);

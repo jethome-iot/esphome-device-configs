@@ -114,8 +114,8 @@ class MqttSubscriptions : public Component {
   std::string folder_path_() const;
   std::string file_path_() const;
   // Virtual, as stat_file_ and read_bytes_: the host cannot run out of memory on cue.
-  virtual bool serialize_(const std::vector<SlotConfig> &slots, std::string &out) const {
-    return serialize_file(slots, out);
+  virtual Serialized serialize_(const std::vector<SlotConfig> &slots, std::string &out) const {
+    return serialize_file(slots, out, FILE_MAX);
   }
   // Virtual, as read_bytes_: the host cannot make a filesystem fail on cue.
   virtual Seen stat_file_() const;
@@ -136,9 +136,12 @@ class MqttSubscriptions : public Component {
   // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device.
   bool room_to_read_(size_t size) const;
   // So does a write of a file of about `size` bytes: the slots copied once more, the document
-  // the file is built in and its whole text. write_need_() is what that takes beyond the floor.
+  // the file is built in, with a copy of every string, and its whole text in one block.
+  // write_need_() is what that takes beyond the floor.
   bool room_to_write_(size_t size) const;
   size_t write_need_(size_t size, bool psram) const;
+  // The block the text of a file of about `size` bytes is built in.
+  static size_t write_text_(size_t size);
   // Reads and parses the file; a broken one is renamed to .bad when `rename_bad`. One that
   // could not be read now (FAILED: the filesystem, or too little memory to read it) is left
   // alone, and so is what was last seen of it.

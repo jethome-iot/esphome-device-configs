@@ -30,10 +30,9 @@ static constexpr size_t ANSWER_INTERNAL = 8 * 1024;
 // The answer's document where PSRAM does not take it, a slot's stored strings at their longest.
 static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1024;
 // What a write takes besides the copy of the slots, as measured on the host (test_memory.cpp):
-// the document holds the slots' strings by reference, a pool page and a node per field (about a
-// quarter of the file); the text grows by doubling to about twice the file, the block before it
-// still held while it moves; the stream fopen() opens keeps a buffer.
-static constexpr size_t WRITE_DOCUMENT_FIXED = 4 * 1024;
+// the document holds a copy of every string besides its pool pages; the text is measured first
+// and built in one block of its own size; the stream fopen() opens keeps a buffer.
+static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // PSRAM a document leaves to the rest of the device, and the block its pool pages and strings
 // take at most: below either, its allocations fall back to internal RAM.
@@ -401,19 +400,26 @@ bool MqttSubscriptions::room_to_read_(size_t size) const {
   return heap.largest >= size + 1 && heap.free >= need + HEAP_FLOOR;
 }
 
+size_t MqttSubscriptions::write_text_(size_t size) {
+  // Escaping writes a string back at most twice as long; a text over FILE_MAX is refused before
+  // it is built.
+  return std::min(FILE_MAX, 2 * size) + 1;
+}
+
 size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
-  // The copy of the slots post() changes, with their strings, lives through the write. The
-  // document, where PSRAM does not take it, goes before the file is opened; the text stays.
+  // The copy of the slots post() changes, with their strings, lives through the write, and so
+  // does the text once built. The document, where PSRAM does not take it, goes before the file
+  // is opened.
   const size_t copy = this->max_slots_ * sizeof(SlotConfig) + size;
-  const size_t document = psram ? 0 : WRITE_DOCUMENT_FIXED + size / 4;
-  return copy + std::max(document + 3 * size, 2 * size + WRITE_STREAM_BUFFER);
+  const size_t document = psram ? 0 : WRITE_DOCUMENT_FIXED + size;
+  return copy + write_text_(size) + std::max(document, WRITE_STREAM_BUFFER);
 }
 
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
-  // The text's last block is up to twice the file, in one piece.
-  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size / 4);
-  return heap.largest >= 2 * size + 1 && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
+  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size);
+  // The text in one piece.
+  return heap.largest >= write_text_(size) && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
 bool MqttSubscriptions::room_to_answer() const {
@@ -481,18 +487,20 @@ bool MqttSubscriptions::write_file_(const std::vector<SlotConfig> &slots) {
     return false;
   }
   const std::string path = this->file_path_();
-  // Out of memory while building, the text would be cut short; the old file stays.
+  // Out of memory while building, the text would be cut short; the old file stays. A file
+  // restored with oversized fields can outgrow what a read takes once rewritten in full, and the
+  // next boot would set it aside whole.
   std::string text;
-  if (!this->serialize_(slots, text)) {
-    ESP_LOGE(TAG, "Out of memory building %s; not written", path.c_str());
-    return false;
-  }
-  // A file restored with oversized fields can outgrow what a read takes once rewritten in full,
-  // and the next boot would set it aside whole.
-  if (text.size() > FILE_MAX) {
-    ESP_LOGE(TAG, "%s would be %u bytes, over the %u a read takes; not written", path.c_str(),
-             static_cast<unsigned>(text.size()), static_cast<unsigned>(FILE_MAX));
-    return false;
+  switch (this->serialize_(slots, text)) {
+    case Serialized::OK:
+      break;
+    case Serialized::NO_MEMORY:
+      ESP_LOGE(TAG, "Out of memory building %s; not written", path.c_str());
+      return false;
+    case Serialized::TOO_LARGE:
+      ESP_LOGE(TAG, "%s would be over the %u bytes a read takes; not written", path.c_str(),
+               static_cast<unsigned>(FILE_MAX));
+      return false;
   }
   // Written beside the file and renamed over it, so a failed write leaves the old one whole.
   // The close is where a full filesystem shows up.

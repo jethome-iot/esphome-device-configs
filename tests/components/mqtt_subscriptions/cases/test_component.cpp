@@ -370,7 +370,7 @@ TEST_F(ComponentTest, ASaveThatWouldOutgrowTheFileIsRefused) {
   EXPECT_EQ(answer.message, "Storage unavailable");
   EXPECT_EQ(read_text(this->file()), restored);
   EXPECT_FALSE(exists(this->file() + ".tmp"));
-  EXPECT_EQ(LogCapture::instance().count("over the 16384 a read takes; not written"), 1u);
+  EXPECT_EQ(LogCapture::instance().count("over the 16384 bytes a read takes; not written"), 1u);
 }
 
 TEST_F(ComponentTest, ASaveThatRanOutOfMemoryKeepsTheOldFile) {
@@ -526,7 +526,7 @@ TEST_F(ComponentTest, ASaveWhoseWriteWouldRunShortOfMemoryIsPutOff) {
   EXPECT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result, Result::OK);
 }
 
-// The text's last block, about twice the file, has to fit in one piece.
+// The text, built in one block of its own size, has to fit in one piece.
 TEST_F(ComponentTest, ASaveNeedsOneBlockForTheWholeText) {
   this->plant({outdoor()});
   TestSubscriptions &s = this->boot();

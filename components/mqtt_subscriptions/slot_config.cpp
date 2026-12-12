@@ -292,12 +292,12 @@ SlotFile parse_file(const char *data, size_t len, size_t max_slots) {
   return out;
 }
 
-bool serialize_file(const std::vector<SlotConfig> &slots, std::string &out) {
+Serialized serialize_file(const std::vector<SlotConfig> &slots, std::string &out, size_t limit) {
   Document document;
-  return serialize_into(document.doc, slots, out);
+  return serialize_into(document.doc, slots, out, limit);
 }
 
-bool serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std::string &out) {
+Serialized serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std::string &out, size_t limit) {
   JsonObject root = doc.to<JsonObject>();
   root["version"] = FILE_VERSION;
   JsonArray list = root["slots"].to<JsonArray>();
@@ -309,10 +309,16 @@ bool serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std
     slots[i].to_json(obj);
   }
   if (doc.overflowed())
-    return false;
+    return Serialized::NO_MEMORY;
+  // Measured first: a text over the limit takes no memory, and one under it is written into a
+  // block of its own size instead of growing by doubling.
+  const size_t size = measureJson(doc);
+  if (size > limit)
+    return Serialized::TOO_LARGE;
   out.clear();
+  out.reserve(size);
   serializeJson(doc, out);
-  return true;
+  return Serialized::OK;
 }
 
 }  // namespace esphome::mqtt_subscriptions
