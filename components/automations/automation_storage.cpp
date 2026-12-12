@@ -1154,11 +1154,16 @@ std::vector<bool> AutomationStorage::resolve_duplicates_() {
     if (cfg == nullptr || !this->is_name_taken(cfg->name, cfg->id))
       continue;
     std::string original = cfg->name;
+    // A name the number would take past the limit gives up its end for it, as a schedule's does:
+    // otherwise the renamed rule could not be saved again as it is. Any other keeps every byte,
+    // one that is not UTF-8 too, which a cut would end at its first bad byte.
+    size_t chars;
+    bool control;
+    const bool utf8 = case_fold::count_chars(original, &chars, &control);
     for (uint32_t suffix = 2; suffix <= MAX_AUTOMATIONS + 2; suffix++) {
       std::string tail = " " + std::to_string(suffix);
-      // The name gives up its end for the number, as a schedule's does: past the limit, the
-      // renamed rule could not be saved again as it is.
-      std::string candidate = case_fold::cut_chars(original, NAME_MAX_LENGTH - tail.size()) + tail;
+      const bool cut = utf8 && chars + tail.size() > NAME_MAX_LENGTH;
+      std::string candidate = (cut ? case_fold::cut_chars(original, NAME_MAX_LENGTH - tail.size()) : original) + tail;
       if (!this->is_name_taken(candidate, cfg->id)) {
         cfg->name = candidate;
         break;

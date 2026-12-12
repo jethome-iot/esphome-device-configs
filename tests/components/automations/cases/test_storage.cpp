@@ -539,18 +539,26 @@ TEST_F(Storage, ASecondLongNameKeepsItWholeAndTakesANumber) {
 }
 
 // The number a duplicate takes stays within the limit: the name gives up its end for it, and the
-// renamed rule saves again as it is. A name from before the limit is cut the same way.
+// renamed rule saves again as it is. A name from before the limit is cut the same way. A name that
+// is not UTF-8, which only a file written by hand or a firmware before the check holds, keeps
+// every byte: a cut would end it at its first bad one and write that to its file.
 TEST_F(Storage, ADuplicateGivesUpTheEndOfItsNameForTheNumber) {
   const std::string full = repeat("ж", 48);
   const std::string legacy = repeat("ф", 60);
+  const std::string latin1 = "Caf\xE9 hall";
   write("a.json", startup_rule(full, 1));
   write("b.json", startup_rule(full, 2));
   write("c.json", startup_rule(legacy, 3));
   write("d.json", startup_rule(legacy, 4));
+  write("e.json", startup_rule(latin1, 5));
+  write("f.json", startup_rule(latin1, 6));
   boot();
-  ASSERT_EQ(engine->configs().size(), 4u);
-  for (const std::string &name : {full, repeat("ж", 46) + " 2", legacy, repeat("ф", 46) + " 2"})
+  ASSERT_EQ(engine->configs().size(), 6u);
+  for (const std::string &name : {full, repeat("ж", 46) + " 2", legacy, repeat("ф", 46) + " 2", latin1, latin1 + " 2"})
     EXPECT_NE(config(name), nullptr) << name;
+  // Nor is a name cut at the bad byte written to any file.
+  for (const std::string &file : files())
+    EXPECT_EQ(read(file).find(R"("Caf 2")"), std::string::npos) << file;
   const std::string renamed = repeat("ж", 46) + " 2";
   std::string error;
   EXPECT_TRUE(engine->update_automation(id_of(renamed), rule(startup_rule(renamed).c_str()), &error)) << error;
