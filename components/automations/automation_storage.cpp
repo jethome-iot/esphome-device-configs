@@ -744,11 +744,6 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
     ESP_LOGE(TAG, "Refusing to add '%s': that name is already in use", config.name.c_str());
     return 0;
   }
-  if (!this->fits_a_file_(config)) {
-    ESP_LOGE(TAG, "Refusing to add '%s': it does not fit a %u byte file", config.name.c_str(),
-             static_cast<unsigned>(MAX_FILE_BYTES));
-    return 0;
-  }
 
   // The job's own config: taken over, not copied.
   AutomationConfig cfg = std::move(config);
@@ -759,6 +754,20 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
   // A file nothing loaded is one the loader refused, and it is kept for its author.
   if (file_exists(this->get_folder_path_() + "/" + cfg.file)) {
     ESP_LOGE(TAG, "Refusing to add '%s': a file the loader refused has that name", cfg.name.c_str());
+    return 0;
+  }
+  // Measured with the id it is written with, which takes up to nine digits of the file.
+  bool cut_short = false;
+  if (!this->fits_a_file_(cfg, &cut_short)) {
+    ESP_LOGE(TAG, "Refusing to add '%s': it does not fit a %u byte file", cfg.name.c_str(),
+             static_cast<unsigned>(MAX_FILE_BYTES));
+    return 0;
+  }
+  // The save would refuse it, and the build would first draw on the heap that just ran out.
+  if (cut_short) {
+    ESP_LOGE(TAG, "Refusing to add '%s': its document did not fit the heap", cfg.name.c_str());
+    if (error != nullptr)
+      *error = NOT_WRITTEN;
     return 0;
   }
 
@@ -840,9 +849,16 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
              static_cast<unsigned>(id), cfg.name.c_str());
     return false;
   }
-  if (!this->fits_a_file_(cfg)) {
+  bool cut_short = false;
+  if (!this->fits_a_file_(cfg, &cut_short)) {
     ESP_LOGE(TAG, "Refusing to update automation id=%u: it does not fit a %u byte file", static_cast<unsigned>(id),
              static_cast<unsigned>(MAX_FILE_BYTES));
+    return false;
+  }
+  if (cut_short) {
+    ESP_LOGE(TAG, "Refusing to update automation id=%u: its document did not fit the heap", static_cast<unsigned>(id));
+    if (error != nullptr)
+      *error = NOT_WRITTEN;
     return false;
   }
 
@@ -1192,11 +1208,16 @@ static bool entity_missing(const AutomationConfig &config) {
   return false;
 }
 
-bool AutomationStorage::fits_a_file_(const AutomationConfig &config) const {
-  JsonDocument doc;
+bool AutomationStorage::fits_a_file_(const AutomationConfig &config, bool *cut_short) const {
+  JsonDocument doc(this->json_allocator_());
   JsonObject obj = doc.to<JsonObject>();
   config.serialize(obj);
-  return measureJson(doc) <= MAX_FILE_BYTES;
+  *cut_short = doc.overflowed();
+  return *cut_short || measureJson(doc) <= MAX_FILE_BYTES;
+}
+
+ArduinoJson::Allocator *AutomationStorage::json_allocator_() const {
+  return ArduinoJson::detail::DefaultAllocator::instance();
 }
 
 namespace {
@@ -1220,9 +1241,15 @@ bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config)
   if (!this->ensure_directory_exists_(this->get_folder_path_()))
     return false;
 
-  JsonDocument doc;
+  JsonDocument doc(this->json_allocator_());
   JsonObject obj = doc.to<JsonObject>();
   config.serialize(obj);
+  // A member the heap could not hold is left out and the rest still serializes: a file of a rule
+  // with actions or its condition missing, which the next boot would load as it stands.
+  if (doc.overflowed()) {
+    ESP_LOGE(TAG, "Not writing '%s': its document did not fit the heap", config.name.c_str());
+    return false;
+  }
   size_t json_size = measureJson(doc);
   if (json_size == 0 || json_size > MAX_FILE_BYTES) {
     ESP_LOGE(TAG, "Failed to serialize automation '%s': %u bytes", config.name.c_str(),

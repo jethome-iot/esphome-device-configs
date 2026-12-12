@@ -1045,6 +1045,69 @@ TEST_F(Storage, ARemovalThatCannotReachItsFileSaysSo) {
   EXPECT_EQ(names(), std::vector<std::string>{"Porch"});
 }
 
+// An allocator that refuses once it has handed out `cap` bytes, as a heap that runs out does.
+struct CappedAllocator : ArduinoJson::Allocator {
+  explicit CappedAllocator(size_t cap) : cap(cap) {}
+  void *allocate(size_t size) override {
+    if (this->used + size > this->cap)
+      return nullptr;
+    this->used += size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (this->used + size > this->cap)
+      return nullptr;
+    this->used += size;
+    return realloc(ptr, size);
+  }
+  size_t cap;
+  size_t used{0};
+};
+
+// A document the heap cut short still serializes, without the members it could not hold: written,
+// it would come back at the next boot without actions or its condition. It is not written.
+// An add or an update learns it when it measures the document, and is refused then, before the
+// rule is built on the heap that ran out.
+TEST_F(Storage, ADocumentTheHeapCutShortIsNotWritten) {
+  boot();
+  const uint32_t id = engine->add_automation(rule(PRESS_RELAY_1));
+  ASSERT_NE(id, 0u);
+  const std::string before = read("input_press.json");
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    std::string error;
+    EXPECT_EQ(engine->add_automation(rule(R"({"name":"Other","triggers":[{"source":"startup"}]})"), &error), 0u);
+    EXPECT_EQ(error, NOT_WRITTEN);
+    EXPECT_TRUE(log().has(log().errors, "Refusing to add 'Other': its document did not fit the heap"));
+    EXPECT_EQ(names(), std::vector<std::string>{"Input press"});
+  }
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    std::string error;
+    AutomationConfig changed = rule(PRESS_RELAY_1);
+    changed.actions.clear();
+    EXPECT_FALSE(engine->update_automation(id, std::move(changed), &error));
+    EXPECT_EQ(error, NOT_WRITTEN);
+    EXPECT_TRUE(log().has(log().errors, "its document did not fit the heap"));
+    ASSERT_NE(config("Input press"), nullptr);
+    EXPECT_EQ(config("Input press")->actions.size(), 1u);
+  }
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    bool persisted = true;
+    EXPECT_TRUE(engine->set_enable_automation(id, false, &persisted));
+    EXPECT_FALSE(persisted);
+    EXPECT_TRUE(log().has(log().errors, "Not writing 'Input press': its document did not fit the heap"));
+  }
+  engine->doc_allocator = nullptr;
+  EXPECT_EQ(files(true), std::vector<std::string>{"input_press.json"});
+  EXPECT_EQ(read("input_press.json"), before);
+}
+
 TEST_F(Storage, RefusesToRunOverAFolderItCannotRead) {
   if (geteuid() == 0)
     GTEST_SKIP() << "root reads anywhere";
@@ -1131,6 +1194,37 @@ TEST_F(Storage, RulesCannotBeEditedFromInsideTheirOwnAction) {
   EXPECT_TRUE(log().has(log().errors, "Rules cannot be edited from inside a rule's own action"));
   // Free again once the dispatch has returned.
   EXPECT_TRUE(engine->remove_automation(1));
+}
+
+// A rule is measured with the id its file is written with, up to nine digits: one that fits only
+// under a short id is refused as too large, not as a write that failed.
+TEST_F(Storage, AnAddIsMeasuredWithTheIdItIsWrittenWith) {
+  write("top.json", R"({"id":99999999,"name":"Top","triggers":[{"source":"startup"}]})");
+  boot();
+  auto measure = [](AutomationConfig config) {
+    JsonDocument doc;
+    JsonObject obj = doc.to<JsonObject>();
+    config.serialize(obj);
+    return measureJson(doc);
+  };
+  // Delays until the file with id 0 is short of the ceiling by less than one, then a name that
+  // takes it to the byte.
+  std::string json = R"({"name":"w","triggers":[{"source":"startup"}],"actions":[)";
+  std::string actions;
+  for (;;) {
+    const std::string more = actions + (actions.empty() ? "" : ",") + R"({"source":"delay","delay_ms":1})";
+    if (measure(rule((json + more + "]}").c_str())) > 16384)
+      break;
+    actions = more;
+  }
+  AutomationConfig wide = rule((json + actions + "]}").c_str());
+  wide.name = std::string(1 + 16384 - measure(wide), 'w');
+  ASSERT_EQ(measure(wide), 16384u);
+  std::string error;
+  EXPECT_EQ(engine->add_automation(std::move(wide), &error), 0u);
+  EXPECT_NE(error, NOT_WRITTEN);
+  EXPECT_TRUE(log().has(log().errors, "does not fit a 16384 byte file"));
+  EXPECT_EQ(files(), std::vector<std::string>{"top.json"});
 }
 
 TEST_F(Storage, RefusesARuleThatWouldNotFitItsFile) {

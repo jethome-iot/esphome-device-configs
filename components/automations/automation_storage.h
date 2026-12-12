@@ -236,10 +236,14 @@ class AutomationStorage : public Component {
   bool ensure_directory_exists_(const std::string &path);
   // `no_memory` says the parse ran out of heap, which leaves the file for a later boot.
   bool load_automation_from_file_(const std::string &filepath, bool *no_memory = nullptr);
-  bool fits_a_file_(const AutomationConfig &config) const;
+  // Whether the config's file fits MAX_FILE_BYTES; `cut_short` says the heap could not hold its
+  // document, which no measure of what is left can tell.
+  bool fits_a_file_(const AutomationConfig &config, bool *cut_short) const;
   bool save_automation_to_file_(const AutomationConfig &config);
   // Whether the file is gone, or blank so the loader refuses it: either way the rule stays deleted.
   bool delete_file_(const std::string &filename);
+  // The documents a file is measured and written from. A seam: the tests stand in one that runs out.
+  virtual ArduinoJson::Allocator *json_allocator_() const;
   // Seam: no host filesystem lets a test refuse one file, and that is the case worth testing.
   virtual bool remove_file_(const std::string &filepath);
   std::vector<bool> resolve_duplicates_();
