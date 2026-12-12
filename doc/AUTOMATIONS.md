@@ -78,9 +78,9 @@ A timetable, what relays and thermostats do by the time of day and the day of th
 
 MQTT subscriptions ([MQTT.md](MQTT.md#subscriptions)) work like the device's own entities: a
 Number subscription is a sensor, with thresholds in its own unit, and an On/Off subscription an
-input. The first value an
-On/Off subscription gets after a start, or after a message that left it unknown (one it could
-not read, an empty one, a JSON null), is its state, not a press or a release.
+input. The first value an On/Off subscription gets after a start, or after a message that left
+it unknown (one it could not read, an empty one, a JSON null), is its state, not a press or a
+release. Until then a condition on it reads it as Off.
 
 ## Storage
 
