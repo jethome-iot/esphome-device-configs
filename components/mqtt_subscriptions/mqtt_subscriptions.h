@@ -121,14 +121,18 @@ class MqttSubscriptions : public Component {
   virtual Seen stat_file_() const;
   // The file's `size` bytes; false when they could not all be read now.
   virtual bool read_bytes_(const std::string &path, size_t size, std::string &out) const;
-  // Internal RAM as heap_caps reports it, and whether PSRAM takes the JSON documents. Virtual
-  // so the tests can run short of it; the host has no limit.
+  // Internal RAM and PSRAM as heap_caps reports them (no PSRAM: 0). Virtual so the tests can run
+  // short of it; the host has no limit and no PSRAM.
   struct Heap {
     size_t free{SIZE_MAX};
     size_t largest{SIZE_MAX};
-    bool psram{false};
+    size_t psram_free{0};
+    size_t psram_largest{0};
   };
   virtual Heap heap_() const;
+  // Whether PSRAM takes a JSON document of about `size` bytes: json::SpiRamAllocator falls back to
+  // internal RAM for what PSRAM cannot hold, so a nearly full PSRAM counts as none.
+  static bool psram_takes(const Heap &heap, size_t size);
   // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device.
   bool room_to_read_(size_t size) const;
   // So does a write of a file of about `size` bytes: the slots copied once more, the document

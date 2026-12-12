@@ -539,15 +539,30 @@ TEST_F(ComponentTest, ASaveNeedsOneBlockForTheWholeText) {
 // not take it (1 KiB a slot, 4 slots here).
 TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {
   TestSubscriptions &s = this->boot();
-  s.heap.psram = true;
+  s.heap.psram_free = s.heap.psram_largest = 4 * 1024 * 1024;
   s.heap.free = 24 * 1024;
   EXPECT_TRUE(s.room_to_answer());
   s.heap.free = 24 * 1024 - 1;
   EXPECT_FALSE(s.room_to_answer());
-  s.heap.psram = false;
+  s.heap.psram_free = s.heap.psram_largest = 0;
   s.heap.free = 28 * 1024;
   EXPECT_TRUE(s.room_to_answer());
   s.heap.free = 28 * 1024 - 1;
+  EXPECT_FALSE(s.room_to_answer());
+}
+
+// A nearly full PSRAM takes no document: the allocator would fall back to internal RAM, so the
+// document counts there. Its 4 KiB here needs 16 KiB of PSRAM beside it, and a 4 KiB block.
+TEST_F(ComponentTest, ANearlyFullPsramCountsAsNone) {
+  TestSubscriptions &s = this->boot();
+  s.heap.free = 24 * 1024;
+  s.heap.psram_largest = 4 * 1024 * 1024;
+  s.heap.psram_free = 20 * 1024;
+  EXPECT_TRUE(s.room_to_answer());
+  s.heap.psram_free = 20 * 1024 - 1;
+  EXPECT_FALSE(s.room_to_answer());
+  s.heap.psram_free = 4 * 1024 * 1024;
+  s.heap.psram_largest = 4 * 1024 - 1;
   EXPECT_FALSE(s.room_to_answer());
 }
 
