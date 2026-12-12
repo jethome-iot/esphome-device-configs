@@ -907,7 +907,9 @@ export type MqttSlotKind = 'sensor' | 'binary_sensor' | 'text_sensor'
 export type MqttSlotState = 'off' | 'waiting' | 'ok' | 'error' | 'suspended'
 
 /** A slot's settings. `unit` and `decimals` are a sensor's, the payloads a binary_sensor's;
- *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. */
+ *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. The limits below
+ *  hold for what a save takes: a slot read from a restored or hand-edited file may break any of
+ *  them, and then does not run, with `status.error` saying why. */
 export interface MqttSlotFields {
   enabled: boolean
   /** The entity's name: at most 32 bytes, no `/`, trimmed. */
@@ -919,7 +921,7 @@ export interface MqttSlotFields {
   json_path: string
   /** One of `MqttSubscriptions.units`, or ''. */
   unit: string
-  /** 0–4 on a save; a slot read from a restored file keeps what the file holds. */
+  /** 0–4. */
   decimals: number
   payload_on: string
   payload_off: string

@@ -294,6 +294,26 @@ TEST_F(ComponentTest, TheFirstCrashLeavesThemRunning) {
   EXPECT_EQ(this->subscriptions_to("t"), 1u);
 }
 
+// A longer streak suspends them as the second crash does, and a save that leaves no slot
+// pending still asks for the restart that retries them.
+TEST_F(ComponentTest, TheThirdCrashInARowKeepsThemSuspended) {
+  this->plant({slot_of("Outdoor", "t")});
+  this->board.rtc = armed_streak(2);
+  this->board.panic = true;
+  TestSubscriptions &s = this->boot();
+  EXPECT_EQ(this->config->crash_streak(), 3);
+  EXPECT_TRUE(s.suspended());
+  EXPECT_EQ(s.state(0), SlotState::SUSPENDED);
+  EXPECT_TRUE(this->client->subscriptions().empty());
+  ASSERT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result, Result::OK);
+  const Answer answer = this->post(R"({"slot":2,"action":"clear"})");
+  EXPECT_EQ(answer.result, Result::OK);
+  const JsonDocument doc = this->get();
+  for (int i = 0; i < 4; i++)
+    EXPECT_FALSE(doc["slots"][i]["pending"].as<bool>()) << i + 1;
+  EXPECT_TRUE(answer.reboot_required);
+}
+
 // Subscribed once the client connects: a first enable later in the boot needs no reboot.
 TEST_F(ComponentTest, SlotsWaitForTheBrokerAndThenRead) {
   this->plant({slot_of("Outdoor", "t")});
@@ -572,6 +592,9 @@ TEST_F(ComponentTest, ASaveShortOfMemoryAsksToTryAgain) {
   EXPECT_EQ(answer.result, Result::LOW_MEMORY);
   EXPECT_EQ(answer.message, "Device is low on memory; try again");
   EXPECT_EQ(MqttSubscriptions::http_status(answer.result), 503);
+  // The file is the one the first save wrote; the next look with room reads it all the same.
+  s.heap = {};
+  EXPECT_TRUE(this->get()["file_error"].isNull());
 }
 
 // The read fits but the write would not: the copy, the document and the text come on top.
@@ -689,6 +712,12 @@ TEST_F(ComponentTest, AStatThatFailsWhileSlotsRunIsNoVerdictEither) {
   EXPECT_EQ(s.file_status(), SlotFile::Status::FAILED);
   EXPECT_FALSE(s.reboot_required());
   EXPECT_TRUE(s.active(0));
+  // The file is unchanged, but the last look failed: the next one reads it again.
+  s.fail_stat = false;
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  App.scheduler.call(millis());
+  EXPECT_EQ(s.file_status(), SlotFile::Status::OK);
+  EXPECT_TRUE(this->get()["file_error"].isNull());
 }
 
 // What was last seen of the file stays as it was, so the next look tries again.

@@ -107,9 +107,11 @@ TEST(SlotRules, UnitAndDecimalsBindOnlyANumber) {
 TEST(SlotRules, PayloadsBindOnlyAnOnOff) {
   const auto binary = SlotKind::BINARY_SENSOR;
   EXPECT_EQ(check([](SlotConfig &s) { s.payload_on = ""; }, binary), "'payload_on' must be 1 to 32 bytes");
+  EXPECT_EQ(check([](SlotConfig &s) { s.payload_on = std::string(32, 'x'); }, binary), "");
   EXPECT_EQ(check([](SlotConfig &s) { s.payload_on = std::string(33, 'x'); }, binary),
             "'payload_on' must be 1 to 32 bytes");
   EXPECT_EQ(check([](SlotConfig &s) { s.payload_off = ""; }, binary), "'payload_off' must be 1 to 32 bytes");
+  EXPECT_EQ(check([](SlotConfig &s) { s.payload_off = std::string(32, 'x'); }, binary), "");
   EXPECT_EQ(check([](SlotConfig &s) { s.payload_off = std::string(33, 'x'); }, binary),
             "'payload_off' must be 1 to 32 bytes");
   EXPECT_EQ(check(

@@ -16,6 +16,9 @@ static constexpr size_t JSON_PATH_SEGMENTS = 6;
 static constexpr size_t PAYLOAD_STATE_MAX = 32;
 static constexpr int64_t DECIMALS_MAX = 4;
 static constexpr int64_t DEFAULT_DECIMALS = 1;
+// One slot's entry in the file with every field at its limit above and every character escaped,
+// rounded up: what a save may add to the file it read.
+static constexpr size_t SLOT_TEXT_MAX = 1024;
 
 // The file layout this firmware writes, and the newest it reads.
 static constexpr int64_t FILE_VERSION = 1;
@@ -97,7 +100,8 @@ struct SlotFile {
 SlotFile::Status parse_failure_status(DeserializationError error);
 
 // The file's text. Entries past `max_slots`, repeated numbers and entries of the wrong type
-// are dropped with a log line; slots whose values break a rule are kept as written.
+// are dropped with a log line; values that break a rule are kept, normalized as a save would:
+// an entry without a topic is an empty slot, and fields its kind does not use are defaults.
 SlotFile parse_file(const char *data, size_t len, size_t max_slots);
 // How building the file's text went. Neither failure builds it: a document that ran out of
 // memory would give a text cut short, and one over the limit is measured, not written out.

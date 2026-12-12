@@ -74,8 +74,6 @@ size_t rewritten(const std::string &text, size_t max_slots, const std::string &b
   EXPECT_EQ(serialize_file(file.slots, out), Serialized::OK);
   return out.size();
 }
-// What post() adds to the file it read for its estimate; private to mqtt_subscriptions.cpp.
-constexpr size_t SLOT_TEXT_MAX = 1024;
 }  // namespace
 
 class MemoryTest : public SlotsTest {
@@ -145,11 +143,12 @@ TEST_F(MemoryTest, TheWriteRoomCoversWhatAWriteTakes) {
 // there.
 long MemoryTest::answer_peak(const std::vector<std::string> &kinds) {
   const auto entry = [](int slot, const std::string &kind, char c) {
-    std::string text = R"({"slot":)" + std::to_string(slot) + R"(,"enabled":true,"name":")" + std::string(32, c) +
-                       R"(","topic":")" + std::string(128, c) + R"(","kind":")" + kind + R"(","json_path":")" +
-                       std::string(64, c) + R"(")";
+    std::string text = R"({"slot":)" + std::to_string(slot) + R"(,"enabled":true,"name":")" +
+                       std::string(SLOT_NAME_MAX, c) + R"(","topic":")" + std::string(TOPIC_MAX, c) + R"(","kind":")" +
+                       kind + R"(","json_path":")" + std::string(JSON_PATH_MAX, c) + R"(")";
     if (kind == "binary_sensor")
-      text += R"(,"payload_on":")" + std::string(31, c) + R"(1","payload_off":")" + std::string(31, c) + R"(0")";
+      text += R"(,"payload_on":")" + std::string(PAYLOAD_STATE_MAX - 1, c) + R"(1","payload_off":")" +
+              std::string(PAYLOAD_STATE_MAX - 1, c) + R"(0")";
     return text + "}";
   };
   const int count = static_cast<int>(kinds.size());
@@ -163,10 +162,10 @@ long MemoryTest::answer_peak(const std::vector<std::string> &kinds) {
     const std::string &kind = kinds[i - 1];
     const char c = static_cast<char>('a' + i);
     const std::string value = kind == "text_sensor"     ? '"' + std::string(300, 'n' + i) + '"'
-                              : kind == "binary_sensor" ? '"' + std::string(31, c) + "1\""
+                              : kind == "binary_sensor" ? '"' + std::string(PAYLOAD_STATE_MAX - 1, c) + "1\""
                                                         : std::string("12345.678");
-    this->deliver(std::string(128, c), R"({")" + std::string(64, c) + R"(":)" + value + "}");
-    this->deliver(std::string(128, c), R"({"x":")" + std::string(200, '0' + i) + R"("})");
+    this->deliver(std::string(TOPIC_MAX, c), R"({")" + std::string(JSON_PATH_MAX, c) + R"(":)" + value + "}");
+    this->deliver(std::string(TOPIC_MAX, c), R"({"x":")" + std::string(200, '0' + i) + R"("})");
     EXPECT_EQ(this->post(entry(i, kind, static_cast<char>('A' + i))).result, MqttSubscriptions::Result::OK);
   }
   this->get();  // the look that follows a save

@@ -12,7 +12,8 @@
 // message of the broker it runs against again on every connect. A message is text or bytes, and
 // a stray byte in it is a stray byte, as on the device. JSON reads as ArduinoJson reads it
 // (deviceJson.ts). A number reads as strtof() reads it, except a hexadecimal one with a fraction
-// or an exponent.
+// or an exponent, and a decimal one long enough that its double lands on a float's midpoint,
+// which strtof() rounds once and Math.fround() rounds again.
 // `fileError` puts the slots' file in one of the states GET's `file_error` names
 // (MQTT_MOCK_FILE_ERRORS), with the saves and boots the device answers it with. Time moves only
 // on tick(now): a dev server calls it with Date.now() before each request, a test when it wants
@@ -150,6 +151,9 @@ export interface MqttMockStore {
    *  `retain` keeps it there for every later connect. Read only while connected, as on the
    *  device. */
   deliver(topic: string, payload: string | Uint8Array, retain?: boolean): void
+  /** The slots' file changes under the running device, as a restore leaves it: what runs stays
+   *  until reboot(), and the file holds no slot the next boot runs. */
+  replaceFile(fileState: 'newer_firmware' | 'unreadable'): void
   /** The running slots' entities, for the dev server's entity list and /events. */
   slotEntities(): MqttSlotEntityState[]
   /** Moves the clock; an attempt ends MQTT_MOCK_CONNECT_MS after it began. */
@@ -786,6 +790,13 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
         else retainedAt(applied).set(topic, text)
       }
       if (connected) dispatch(topic, text)
+    },
+    replaceFile(fileState) {
+      if (fileState !== 'newer_firmware' && fileState !== 'unreadable') {
+        throw new Error(`replaceFile takes 'newer_firmware' or 'unreadable', not '${String(fileState)}'`)
+      }
+      fileError = fileState
+      savedSlots = savedSlots.map(() => ({ ...SLOT_DEFAULTS }))
     },
     slotEntities() {
       const out: MqttSlotEntityState[] = []

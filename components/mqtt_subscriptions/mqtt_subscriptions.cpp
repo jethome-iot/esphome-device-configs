@@ -41,9 +41,6 @@ static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // take at most: below either, its allocations fall back to internal RAM.
 static constexpr size_t PSRAM_FLOOR = 16 * 1024;
 static constexpr size_t PSRAM_BLOCK = 4 * 1024;
-// One slot's entry in the file with every field at its limit and every character escaped,
-// rounded up: what a save may add to the file it read.
-static constexpr size_t SLOT_TEXT_MAX = 1024;
 
 MqttSubscriptions *global_mqtt_subscriptions = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 

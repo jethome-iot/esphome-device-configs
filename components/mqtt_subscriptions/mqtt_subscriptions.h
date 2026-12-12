@@ -59,7 +59,7 @@ class MqttSubscriptions : public Component {
   // 200, 400, 503, 503, 503.
   static int http_status(Result result);
   // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file again only
-  // when it changed since the last look.
+  // when it changed since the last look or the last read did not finish.
   void write_api_json(JsonObject root);
   // POST /mqtt/subscriptions: saves or clears one slot. `message` is the answer either way.
   Result post(JsonObjectConst body, std::string *message, bool *reboot_required);
@@ -160,8 +160,8 @@ class MqttSubscriptions : public Component {
 
   void start_slot_(size_t index);
   EntityBase *create_entity_(size_t index, const SlotConfig &slot);
-  // Why the slot's name is taken (by another slot, another entity of its kind or a temperature
-  // probe), "" when it is not. `others` are the slots to compare with, by index; null and empty
+  // Why the slot's name is taken (by another slot, another entity of its kind, a temperature
+  // probe or a virtual input), "" when it is not. `others` are the slots to compare with, by index; null and empty
   // ones are skipped.
   std::string name_conflict_(size_t index, const SlotConfig &slot, const std::vector<const SlotConfig *> &others) const;
   bool is_ours_(const EntityBase *entity) const;
