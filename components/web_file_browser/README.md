@@ -84,10 +84,10 @@ the connection (`download`), so an incomplete answer cannot pass for a complete 
 `delete` and `copy` refuse a tree deeper than four directory levels, counting the one named in
 the request. `delete` measures the tree first, so an over-deep tree is an error rather than a
 partial delete; `copy` does not measure it, so it copies down to the limit, fails there, and
-rolls the partial copy back — the destination is removed and the source is untouched. A `copy`
-the device has no memory for answers 400 `Failed to copy` the same way, with nothing left behind;
-a retry may work. `mkdir` has
-no such limit, so a deeper tree can exist: it has to be removed in parts, deepest first.
+rolls the partial copy back — the destination is removed and the source is untouched. `mkdir` has
+no such limit, so a deeper tree can exist: it has to be removed in parts, deepest first. A `copy`
+the device has no memory for answers 400 `Failed to copy`, with nothing left behind; a retry may
+work.
 
 JSON is UTF-8, so `read` and `list` answer U+FFFD for bytes of a file or a name that are not:
 what comes back is a valid JSON text, but not what is on the device, and saving it back through

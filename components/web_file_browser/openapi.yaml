@@ -473,7 +473,7 @@ components:
             success: false
             error: Method not allowed
     OutOfMemory:
-      description: The device could not allocate the streaming buffer.
+      description: The device had no memory to answer; nothing was sent, and a retry may work.
       content:
         application/json:
           schema:
