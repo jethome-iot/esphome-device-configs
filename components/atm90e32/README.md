@@ -44,6 +44,8 @@ hunk.
   p. 38). Upstream's D8H is not a register. Upstream never reads it.
 - `current_phases: 2` clears EnPB in MMode0, so phase B, which has no current transformer, stays
   out of the all-phase sums. Upstream ORs in a zero, which leaves the bit set.
+- The peak current scales by the current gain in the chip (IPeakX, p. 71). Upstream scales it by
+  the YAML's `gain_ct`, which a gain calibration leaves behind.
 - Registers 14H-2FH carry the datasheet's names: the DC offsets, the temperature and frequency
   compensation, and the current-segment compensation of section 3.9, which upstream does not
   define. Upstream's `PMOFFSETA`...`PMIRMSLSB` there name another chip's registers, and its
@@ -113,3 +115,99 @@ hunk.
   with the gains after a calibration, and refused at build time past what the register holds at the
   lowest `gain_voltage`) and `neutral_current_warning` (InWarnTh, in A, up to 65.535). Left out,
   the chip keeps its own.
+- Calibration and input registers upstream leaves at their power-on values (#383), each written at
+  setup only when configured:
+  - per phase, under `phase_a/b/c`:
+    - `gain_pga` (`1X`, `2X`, `4X`): the PGA of the ADC input the phase reads (MMode1, p. 57). The
+      inputs no phase sets keep the platform's `gain_pga`. Two phases on one input must agree, and
+      the phase's `current_input` must be one of I0-I2.
+    - `phase_compensation`: degrees, written to PhiX (p. 58) in cycles of 2.048 MHz. Positive
+      delays the current, negative the voltage. At most 255 cycles: 2.241° at 50 Hz, 2.689° at
+      60 Hz.
+    - `gain_energy` (PQGainX), `offset_fundamental_power` (PoffsetXF), `gain_fundamental_power`
+      (PGainXF): signed register words.
+    - `current_input`, `voltage_input` (`I0`-`I2`, `U0`-`U2`, `ZERO`): ChannelMapI/U
+      (pp. 42-43). Left out, the power-on map: phase A reads I0 and U0, and so on.
+    - `segment_compensation: {phase: [s0, s1, s2], gain: [s0, s1, s2]}` (PhiXIrms01/2,
+      GainXIrms01/2) and `voltage_temperature_compensation` (UGainTX): the register bytes of
+      section 3.9.
+  - `compensation_reference` at the top level: `nominal_frequency` (F0, the line frequency when
+    left out), `nominal_temperature` (T0, 25 °C), `log_irms0`, `log_irms1` and `frequency_phase`
+    (PhiFreqComp), the section 3.9 references.
+
+  The datasheet gives the section 3.9 formulas but not whether the chip reads those bytes as
+  signed, so they go in as written, 0-255, until a meter shows it.
+- Run-time writes, for one phase at a time, with nothing stored across a reboot (a caller that
+  wants them kept stores them and writes them again after boot):
+  - `ATM90E32Component::apply_phase_calibration(phase, update)` takes any of the voltage and
+    current gains, the PGA code (0-2), the phase compensation in degrees, the energy gain and
+    the fundamental power offset and gain. It writes them at once with the thresholds the gains
+    scale, locks the configuration again (which relatches the CRC, p. 39) and reads everything
+    back. It returns false when a register does not hold what was
+    written. It refuses, writing nothing, an out-of-range phase, PGA code or phase
+    compensation (past 255 cycles at the line frequency), a PGA for a phase whose current input
+    is not I0-I2, and gains while `enable_gain_calibration` is on: upstream's gain calibration
+    stores every phase's gain from the same cache, so its next run would save them.
+  - The `atm90e32.set_calibration` action calls it:
+
+    ```yaml
+    - atm90e32.set_calibration:
+        id: meter
+        phase: B
+        gain_ct: !lambda "return id(ct_gain_b).state;"
+        phase_compensation: 0.12
+    ```
+
+    Every field but `id` and `phase` is optional and templatable. At least one is given.
+- `current_transformer:` under a phase describes the phase's transformer (#383), and the gain the
+  chip runs is derived from it:
+
+  ```yaml
+  phase_a:
+    gain_ct: 48995            # the current gain for reference_turns at reference_pga
+    current_transformer:
+      turns: 3000             # nominal, or the exact count a calibration measured
+      phase_shift: 0          # degrees, from the transformer's calibration
+      pga: auto               # auto, 1X, 2X or 4X
+      reference_turns: 3000   # left out: turns
+      reference_pga: 4X       # left out: the platform's gain_pga
+      burden: 4.8 ohm         # the board's burden resistor (auto only)
+      pga_design_current: 100 A  # auto only
+  ```
+
+  - The current gain is `gain_ct × turns / reference_turns × reference_PGA / PGA`. It must fit
+    16 bits.
+  - `phase_shift` adds to the phase's `phase_compensation` in PhiX.
+  - `pga: auto` takes the highest PGA at which `pga_design_current` still fits the ADC's 720 mV rms
+    (application note 46103, 4.2.4: PGA × burden × current / turns) and the gain fits 16 bits.
+  - `pga_design_current` is the current the PGA is sized for, not a limit on what the meter
+    measures: a current above it reads until the ADC itself clips.
+  - A config the gain cannot follow is refused at build time. So is a transformer together with the
+    phase's own `gain_pga`, a current input it shares with another phase, or
+    `enable_gain_calibration`.
+  - Polarity is not a setting: a transformer that faces the wrong way is turned round on the
+    conductor.
+  - `ATM90E32Component::apply_current_transformer(phase, turns, phase_shift, pga)` and the
+    `atm90e32.set_current_transformer` action (`turns`, `phase_shift`, `pga`, each optional and
+    templatable) change it at run time. The gain is derived again from `gain_ct`, not from the
+    gain of the moment. Nothing is stored. `can_apply_current_transformer()`, with the same
+    arguments, writes nothing and says whether the change passes every check made before the
+    first write: a setting the chip cannot run is refused there, a write it does not read back
+    only after.
+  - On a phase with a transformer, `apply_phase_calibration()` and `atm90e32.set_calibration`
+    refuse a current gain or PGA, which the transformer sets. Their `phase_compensation` is the
+    board's phase, and the transformer's shift is added to it.
+- `ATM90E32Component::apply_board_calibration(calibration, written)` writes the measuring board's
+  factory calibration at run time, as [`meter_calibration`](../meter_calibration/README.md) reads
+  it: per phase, any of the voltage and current gains, the voltage, current, active and reactive
+  power offsets, the energy gain and the phase in 2.048 MHz cycles, with the PGA the current gain
+  holds for, and for all phases the turns of a transformer the current gains read directly. On a
+  phase with a transformer the current gain becomes its reference, and the gain and PGA its turns
+  call for are derived from it, then and at every later change; on one without, the gain and PGA
+  go in as given. The cycles become the board's phase, under the transformer's shift. A field left
+  out keeps the YAML's value. Everything is written at once and read back; false with its
+  `written` argument set means the chip holds part or all of it but a register misreads. It
+  refuses, writing nothing, a chip that failed setup, gains or offsets that
+  `enable_gain_calibration` or `enable_offset_calibration` own, a phase on another input than the
+  power-on one, and anything the chip cannot run: a transformer no PGA fits, a phase past 255
+  cycles, gains that leave `current_peak` or a voltage threshold no room in its register.

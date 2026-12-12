@@ -4,7 +4,7 @@
 # on the host; no bus is opened.
 esphome:
   name: atm90e32-test
-  includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/fake_atm90e32.h, cases]
   libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
@@ -37,6 +37,9 @@ sensor:
     spi_id: meter_spi
     cs_pin: 15
     line_frequency: 50Hz
+    compensation_reference:
+      nominal_temperature: 25
+      log_irms0: 100
     irq0_pin:
       number: 34
       inverted: true
@@ -75,6 +78,17 @@ sensor:
     total_reverse_harmonic_energy:
       name: Total Returned Harmonic Energy
     phase_a:
+      gain_pga: 2X
+      phase_compensation: 0.5
+      gain_energy: -12
+      offset_fundamental_power: 1
+      gain_fundamental_power: -1
+      current_input: I0
+      voltage_input: U0
+      segment_compensation:
+        phase: [1, 2, 3]
+        gain: [4, 5, 6]
+      voltage_temperature_compensation: 7
       voltage:
         name: Voltage L1
       voltage_phase_angle:
@@ -93,6 +107,14 @@ sensor:
         name: Harmonic Energy L1
       reverse_fundamental_energy:
         name: Returned Fundamental Energy L1
+    phase_b:
+      gain_ct: 48995
+      current_transformer:
+        turns: 3000
+        phase_shift: 0.05
+        pga: AUTO
+        burden: 4.8 ohm
+        pga_design_current: 100 A
 
 binary_sensor:
   - platform: atm90e32
@@ -128,3 +150,17 @@ text_sensor:
         name: Status L1
     frequency_status:
       name: Frequency Status
+
+script:
+  - id: calibrate_b
+    then:
+      - atm90e32.set_calibration:
+          id: meter
+          phase: B
+          gain_ct: 30000
+          gain_pga: 2X
+          phase_compensation: 0.25
+      - atm90e32.set_current_transformer:
+          id: meter
+          phase: B
+          turns: 2500
