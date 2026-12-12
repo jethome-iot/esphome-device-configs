@@ -1276,7 +1276,7 @@ void WebFileBrowser::discard_upload_() {
 }
 
 RAMUniquePtr<char[]> WebFileBrowser::buffer_(size_t size) {
-  return RAMAllocator<char>().make_unique_array_for_overwrite(size);
+  return RAMAllocator<char>(RAMAllocator<char>::PREFER_INTERNAL).make_unique_array_for_overwrite(size);
 }
 
 void WebFileBrowser::send_json_error_(AsyncWebServerRequest *request, const std::string &message, int code) {

@@ -1018,7 +1018,7 @@ void WebClimateEditor::send_sets_(AsyncWebServerRequest *request, climate_hub::G
   // so a short listing still goes out whole, as any other answer. RAMAllocator answers an empty
   // pointer on a short heap, where new, nothrow or not, aborts the firmware on ESP-IDF.
   static const size_t OUT_CHUNK = 4096;
-  auto buffer = RAMAllocator<char>().make_unique_array_for_overwrite(OUT_CHUNK + 1);
+  auto buffer = RAMAllocator<char>(RAMAllocator<char>::PREFER_INTERNAL).make_unique_array_for_overwrite(OUT_CHUNK + 1);
   if (buffer == nullptr) {
     this->send_error_(request, "Out of memory", 500);
     return;

@@ -70,7 +70,7 @@ bool SettingsBaseJson::load_from_file(filesystem_storage_abstract::FilesystemSto
 }
 
 RAMUniquePtr<uint8_t[]> SettingsBaseJson::read_buffer_(size_t size) {
-  return RAMAllocator<uint8_t>().make_unique_array_for_overwrite(size);
+  return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::PREFER_INTERNAL).make_unique_array_for_overwrite(size);
 }
 
 bool SettingsBaseJson::save_to_file(filesystem_storage_abstract::FilesystemStorageAbstract *storage,
