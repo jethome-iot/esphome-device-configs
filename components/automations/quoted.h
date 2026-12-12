@@ -6,8 +6,8 @@
 
 namespace esphome::automations {
 
-/// How much of a name or an id a message quotes: enough to tell which one, never the 16 KiB a
-/// rule's file may hold. A message carrying all of it would need a block of its own size, twice
+/// How much of a thermostat id or a preset key a message quotes: enough to tell which one, never
+/// the 16 KiB a rule's file may hold. A message carrying all of it would need a block of its own size, twice
 /// over while it is put together.
 static constexpr size_t QUOTED_MAX = 64;
 

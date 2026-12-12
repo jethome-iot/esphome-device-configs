@@ -112,6 +112,19 @@ TEST_F(Editor, SaveRefusesANameAnotherRuleOwns) {
   EXPECT_EQ(reply.code, 400);
   EXPECT_EQ(reply.error(), "An automation named \"porch-LIGHT\" already exists");
   EXPECT_EQ(this->get("list")["automations"].size(), 1u);
+
+  // A name within the limit is quoted whole, however many bytes its letters take.
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string first = PORCH_LIGHT;
+  first.replace(first.find("Porch light"), 11, cyrillic);
+  ASSERT_GT(this->create(first.c_str()), 0u);
+  std::string second = PORCH_LIGHT;
+  second.replace(second.find("Porch light"), 11, "Ж" + cyrillic.substr(2));
+  reply = this->post("save", second);
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "An automation named \"Ж" + cyrillic.substr(2) + "\" already exists");
 }
 
 // The two agree in their first 48 bytes, all a file name on the device holds.

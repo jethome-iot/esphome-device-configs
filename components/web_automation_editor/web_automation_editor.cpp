@@ -350,8 +350,9 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
   std::string missing;
   const bool wrote = this->storage_->run_on_loop([&]() {
     // The engine refuses a taken name too; this is here to answer with the reason.
+    // Whole: the check on the body held it to the name limit.
     if (this->storage_->is_name_taken(config.name, config.id)) {
-      reason = "An automation named " + automations::quoted(config.name) + " already exists";
+      reason = "An automation named \"" + config.name + "\" already exists";
       return false;
     }
     if (id > 0) {

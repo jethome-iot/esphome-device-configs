@@ -234,7 +234,7 @@ function validClimateAction(a: AutomationAction): boolean {
   )
 }
 
-// As the device quotes a name, a thermostat id or a preset key in a reason (automations/quoted.h):
+// As the device quotes a thermostat id or a preset key in a reason (automations/quoted.h):
 // its first 64 bytes of UTF-8, cut at a character boundary, and an ellipsis when it was longer.
 const QUOTED_MAX = 64
 const utf8 = new TextEncoder()
@@ -461,7 +461,7 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         if (isNameTaken(cfg.name, cfg.id, automations)) {
           return {
             status: 400,
-            body: { success: false, error: `An automation named ${quoted(cfg.name)} already exists` }
+            body: { success: false, error: `An automation named "${cfg.name}" already exists` }
           }
         }
         if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
