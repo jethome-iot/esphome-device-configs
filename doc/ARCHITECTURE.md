@@ -139,8 +139,8 @@ Shared code and tooling stay at the repository root:
 - `config_json_keeper` (`features/storage.yaml`) owns the JSON settings files on that partition
   for any component that registers a settings type with it.
 - `virtual_input_pool` (`features/virtual-inputs.yaml`) is the `virtual_inputs` component: a pool
-  of `binary_sensor`s, `Virtual input N`, each following a physical input through an on and an off
-  delay, kept as `virtual_inputs.json` in `config_json_keeper`'s folder. Their labels are
+  of `binary_sensor`s, `Virtual input N`, each following a physical input or an On/Off MQTT
+  subscription through an on and an off delay, kept as `virtual_inputs.json` in `config_json_keeper`'s folder. Their labels are
   `binary_sensor_settings`' records, which take no inversion for them. A delete also drops
   `switch_settings`' bindings to the slot, and codegen hands the pool two lambdas over the rule
   engine: one names the rules naming a slot, the other builds or drops them when the slot is set

@@ -144,15 +144,29 @@ TEST(SlotRules, TheFirstRuleBrokenIsTheAnswer) {
             "'name' is required");
 }
 
-TEST(SlotRules, ObjectIdsAreWhatEntityBaseMakes) {
+// App's sensor list goes back to its length also when an ASSERT cuts the case short: a sensor
+// left in it takes a place the later cases' slots need.
+class ObjectIdTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    entities();
+    this->mark = std::make_unique<esphome::testing::EntityTableMark>();
+  }
+  void TearDown() override {
+    if (this->mark)
+      this->mark->restore();
+  }
+
+  std::unique_ptr<esphome::testing::EntityTableMark> mark;
+};
+
+TEST_F(ObjectIdTest, ObjectIdsAreWhatEntityBaseMakes) {
   EXPECT_EQ(object_id_of("Garage Door-2"), "garage_door-2");
   EXPECT_EQ(object_id_of("a.b/c"), "a_b_c");
   // Every byte outside [a-z0-9_-] is one '_', so equal byte lengths collide.
   EXPECT_EQ(object_id_of("Дверь"), object_id_of("Окно!!"));
   EXPECT_EQ(object_id_of("Дверь").size(), std::strlen("Дверь"));
   // The name clash rule holds only while the two agree: each against an entity of that name.
-  entities();
-  const esphome::testing::EntityTableMark mark;
   static sensor::Sensor named[4];
   const char *const names[] = {"Garage Door-2", "a.b/c", "Дверь", "Окно!!"};
   for (size_t i = 0; i < 4; i++) {
@@ -162,7 +176,6 @@ TEST(SlotRules, ObjectIdsAreWhatEntityBaseMakes) {
     char buf[OBJECT_ID_MAX_LEN];
     EXPECT_EQ(named[i].get_object_id_to(buf).str(), object_id_of(names[i]));
   }
-  mark.restore();
 }
 
 // --- What another entity, another slot or a probe already has ---

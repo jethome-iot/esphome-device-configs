@@ -1,6 +1,7 @@
 # virtual_inputs
 
-Binary sensors that follow a physical input through an on delay and an off delay, set up at run
+Binary sensors that follow a physical input or an On/Off MQTT subscription through an on delay
+and an off delay, set up at run
 time rather than declared in YAML. A motion sensor that drops a few seconds after the last
 movement becomes "someone is here" that holds for ten minutes after the last pulse, and a relay
 bound to it is a staircase light with no rule at all.
@@ -49,7 +50,8 @@ internal, so nothing outside the firmware sees it. A slot in use follows one sou
   counts starts it again;
 - either delay may be 0, and neither more than 86400 (a day).
 
-The source is a physical input: a visible `binary_sensor` that is neither a virtual input nor
+The source is a physical input or an On/Off MQTT subscription: a visible `binary_sensor` that is
+neither a virtual input nor
 one with `entity_category: config`, so a virtual input never follows another and nothing loops
 through one. It follows the source as
 the source reports, its `Inverted` included: flipping that is a real press or release here, which

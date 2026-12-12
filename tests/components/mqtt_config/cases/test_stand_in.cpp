@@ -42,6 +42,31 @@ TEST(MqttStandIn, AnUnsubscribeDuringADeliveryWaitsForItsEnd) {
   EXPECT_EQ(mqtt::topic_of(client.subscriptions()[0]), "x/1");
 }
 
+// An entry dropped by an earlier callback hears nothing more of the delivery, though it stays in
+// the list until the delivery ends.
+TEST(MqttStandIn, AnEntryUnsubscribedDuringADeliveryIsSkipped) {
+  name_the_node();
+  mqtt::MQTTClientComponent client;
+  client.connect_for_test();
+  std::vector<std::string> heard;
+  size_t during = 0;
+  client.subscribe(std::string("x/#"), [&](const std::string &, const std::string &) {
+    heard.push_back("x/#");
+    client.unsubscribe("x/+");
+  });
+  client.subscribe(std::string("x/+"), [&](const std::string &, const std::string &) { heard.push_back("x/+"); });
+  client.subscribe(std::string("x/1"), [&](const std::string &, const std::string &) {
+    heard.push_back("x/1");
+    during = client.subscriptions().size();
+  });
+  client.deliver_for_test("x/1", "v");
+  EXPECT_EQ(heard, (std::vector<std::string>{"x/#", "x/1"}));
+  EXPECT_EQ(during, 3u);
+  ASSERT_EQ(client.subscriptions().size(), 2u);
+  EXPECT_EQ(mqtt::topic_of(client.subscriptions()[0]), "x/#");
+  EXPECT_EQ(mqtt::topic_of(client.subscriptions()[1]), "x/1");
+}
+
 // The broker sends a message only over a connection, on a topic a SUBSCRIBE sent on it asked for.
 TEST(MqttStandIn, AMessageComesOnlyForASubscribeThatWentOut) {
   name_the_node();

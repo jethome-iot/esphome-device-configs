@@ -89,7 +89,8 @@ struct SlotFile {
   // read); nothing is concluded from it.
   enum class Status : uint8_t { OK, MISSING, UNREADABLE, NEWER, FAILED };
   Status status{Status::MISSING};
-  std::vector<SlotConfig> slots;  // max_slots of them, the empty ones included
+  // max_slots of them, the empty ones included; a FAILED look may hold none.
+  std::vector<SlotConfig> slots;
 };
 
 // What a JSON parse error says about the file: running out of memory is no fault of its own.

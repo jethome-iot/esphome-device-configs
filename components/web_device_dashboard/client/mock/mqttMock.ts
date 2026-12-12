@@ -392,6 +392,10 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
 
   // Slots: what is saved, what this boot runs, what each running one read, and the broker's
   // retained messages, which outlive a reboot.
+  if (o.maxSlots !== undefined && !(Number.isInteger(o.maxSlots) && o.maxSlots >= 1 && o.maxSlots <= 16)) {
+    // The firmware's max_slots is 1 to 16; another count would serve slots no device reports.
+    throw new Error(`MQTT mock maxSlots ${o.maxSlots} is not a whole number from 1 to 16`)
+  }
   const slotsServed = served && mode !== 'noslots' && o.maxSlots !== undefined
   const maxSlots = o.maxSlots ?? 0
   const units = o.units ?? MQTT_MOCK_UNITS

@@ -554,7 +554,8 @@ paths:
             or the file rewritten whole would pass the 16 KiB a read takes, which no
             retry mends: clear or shorten a slot (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
-            (`Device is low on memory; try again`); the file was written by newer firmware and is
+            (`Device is low on memory; try again`), which is checked before the name
+            rule and before a save that changes nothing; the file was written by newer firmware and is
             left as it is; the device was too busy (`Device busy`); or the
             `mqtt_subscriptions` did not come up, as for the read.
           content:
@@ -1924,7 +1925,8 @@ paths:
       description: >-
         Every slot of the firmware's `virtual_inputs` that follows a source, in
         slot order, numbered from 1 as the `Virtual input N` binary sensors are,
-        and the physical inputs a slot may follow. A slot's `state` is the one
+        and the inputs a slot may follow: physical inputs and On/Off MQTT
+        subscriptions. A slot's `state` is the one
         it had when read; live, it is the binary sensor's state on
         `web_server`'s `/events`, matched by `name`. Its label is the entity
         settings' (type `binary_sensor`, keyed by `object_id`), set through
@@ -1966,7 +1968,8 @@ paths:
       operationId: saveVirtualInput
       summary: Set up a virtual input, or change one in use.
       description: >-
-        A virtual input follows one physical input: it turns on once the source
+        A virtual input follows one physical input or On/Off MQTT subscription:
+        it turns on once the source
         has stayed on for `on_delay` seconds, and off once `off_delay` seconds
         have passed since the source last went off, every new pulse starting
         that count again. Without `slot` it takes the lowest free one that no
@@ -1980,7 +1983,8 @@ paths:
         reconnect a moment later. Saving what a slot holds already is a success
         with nothing written. The label is not here: it goes through
         `/entity-settings`. Refused before anything happens: a slot out of
-        range, a `source` that is not a physical input's object id, or a delay
+        range, a `source` that is not the object id of a physical input or an
+        On/Off MQTT subscription, or a delay
         that is not a whole number of seconds from 0 to `max_delay` (`400`);
         no free slot (`409`); storage that cannot keep it (`503`).
       requestBody:
@@ -3226,6 +3230,14 @@ components:
             decimals:
               type: integer
               description: 0 to 4 for a `sensor`; the other kinds ignore it.
+            pending:
+              description: Ignored, so a slot as the read answers it can be sent back.
+            status:
+              description: Ignored, as `pending`.
+            entity:
+              description: Ignored, as `pending`.
+      # Any other key is refused: 400 "'<key>' is not a slot field".
+      unevaluatedProperties: false
       example:
         slot: 3
         enabled: true
@@ -4627,7 +4639,7 @@ components:
           description: The entity settings' label, `""` for none.
         source:
           type: string
-          description: The object id of the physical input it follows.
+          description: The object id of the physical input or On/Off MQTT subscription it follows.
         on_delay:
           type: integer
           minimum: 0
@@ -4699,7 +4711,9 @@ components:
         source:
           type: string
           minLength: 1
-          description: The object id of a physical input, one of the list's `sources`.
+          description: >-
+            The object id of a physical input or an On/Off MQTT subscription,
+            one of the list's `sources`.
         on_delay:
           type: integer
           minimum: 0

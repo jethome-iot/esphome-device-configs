@@ -13,10 +13,14 @@ static std::vector<std::string> topics(size_t begin, size_t end) {
 }
 
 // Twelve slots on topics t0…t11, four of each kind, and four command topics of the client's own:
-// one entry more than the pool lets out unanswered, (15 + 1) * 2 > 31.
+// one entry more than the pool lets out unanswered.
 class SubscribingTest : public SlotsTest {
  protected:
   static constexpr size_t SLOTS = 12;
+  static constexpr size_t COMMANDS = 4;
+  // Each SUBSCRIBE out unanswered keeps room in the pool for the retained messages it brings.
+  static constexpr size_t BURST = mqtt::MQTT_EVENT_POOL_SIZE / mqtt::INBOUND_SLOTS_PER_SUBSCRIBE;
+  static_assert(SLOTS + COMMANDS == BURST + 1, "the list must be one entry longer than a burst");
 
   TestSubscriptions &boot_twelve() {
     const SlotKind kinds[] = {SlotKind::SENSOR, SlotKind::BINARY_SENSOR, SlotKind::TEXT_SENSOR};
@@ -31,7 +35,7 @@ class SubscribingTest : public SlotsTest {
   }
   static std::vector<std::string> commands() {
     std::vector<std::string> out;
-    for (int i = 1; i <= 4; i++)
+    for (size_t i = 1; i <= COMMANDS; i++)
       out.push_back("mqtt-subscriptions-test/switch/relay_" + std::to_string(i) + "/command");
     return out;
   }
@@ -62,7 +66,7 @@ TEST_F(SubscribingTest, TheSlotsJoinTheClientsListOnceAtSetup) {
   EXPECT_TRUE(this->client->sent_subscribes.empty());
 }
 
-// The client sends the list as the pool has room: fifteen unanswered at most, the rest once the
+// The client sends the list as the pool has room: a burst unanswered at most, the rest once the
 // broker has answered, and each entry once.
 TEST_F(SubscribingTest, AConnectSendsTheWholeListAsThePoolHasRoom) {
   this->boot_twelve();
@@ -70,7 +74,7 @@ TEST_F(SubscribingTest, AConnectSendsTheWholeListAsThePoolHasRoom) {
   this->deliver("t1", "ON");  // no connection, so no message
   EXPECT_FALSE(this->subs->binary(1)->has_state());
   this->client->connect_for_test();
-  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>(all.begin(), all.begin() + 15));
+  EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>(all.begin(), all.begin() + BURST));
   EXPECT_EQ(this->client->resubscribe_for_test(), 0u);  // nothing answered yet
   // The last entry's SUBSCRIBE has not gone out, so the broker sends nothing on its topic.
   this->deliver(all.back(), "ON");
@@ -100,7 +104,7 @@ TEST_F(SubscribingTest, AReconnectSendsEveryEntryAgainOnce) {
 
   this->client->sent_subscribes.clear();
   this->client->connect_for_test();
-  EXPECT_EQ(this->client->sent_subscribes.size(), 15u);
+  EXPECT_EQ(this->client->sent_subscribes.size(), BURST);
   this->client->settle_subscriptions_for_test();
   EXPECT_EQ(this->client->sent_subscribes, everything());
   EXPECT_EQ(this->ours_in_the_list(), SLOTS);

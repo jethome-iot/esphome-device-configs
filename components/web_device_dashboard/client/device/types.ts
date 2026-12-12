@@ -962,7 +962,8 @@ export interface MqttSlot extends MqttSlotFields {
  *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
  *  next save or restart sets it aside. The renamed form: set aside, at boot or by a save whatever
  *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
- *  mounted, or the file could not be read just now and is left as it is. */
+ *  mounted, or the file could not be read just now and is left as it is; the slots are those of
+ *  the last read (empty when there was none), so read them again before sending one back. */
 export type MqttSlotFileError =
   | 'newer_firmware'
   | 'unreadable'

@@ -57,11 +57,25 @@ std::string minimal_file() {
 }
 // One slot with every field at its limit.
 std::string longest_slot(int slot) {
-  return R"({"slot":)" + std::to_string(slot) + R"(,"enabled":true,"name":")" + std::string(32, 'L') +
-         R"(","topic":")" + std::string(128, 'T') + R"(","json_path":")" + std::string(64, 'p') +
-         R"(","kind":"binary_sensor","payload_on":")" + std::string(32, 'O') + R"(","payload_off":")" +
-         std::string(32, 'F') + R"("})";
+  return R"({"slot":)" + std::to_string(slot) + R"(,"enabled":true,"name":")" + std::string(SLOT_NAME_MAX, 'L') +
+         R"(","topic":")" + std::string(TOPIC_MAX, 'T') + R"(","json_path":")" + std::string(JSON_PATH_MAX, 'p') +
+         R"(","kind":"binary_sensor","payload_on":")" + std::string(PAYLOAD_STATE_MAX, 'O') + R"(","payload_off":")" +
+         std::string(PAYLOAD_STATE_MAX, 'F') + R"("})";
 }
+// What a save of `body` into the file `text` writes: the slots post() reads, with the one changed.
+size_t rewritten(const std::string &text, size_t max_slots, const std::string &body) {
+  SlotFile file = parse_file(text.data(), text.size(), max_slots);
+  const JsonDocument doc = parse(body);
+  SlotConfig slot;
+  EXPECT_EQ(read_slot(doc.as<JsonObjectConst>(), Source::BODY, slot), "");
+  slot.normalize();
+  file.slots[doc["slot"].as<size_t>() - 1] = slot;
+  std::string out;
+  EXPECT_EQ(serialize_file(file.slots, out), Serialized::OK);
+  return out.size();
+}
+// What post() adds to the file it read for its estimate; private to mqtt_subscriptions.cpp.
+constexpr size_t SLOT_TEXT_MAX = 1024;
 }  // namespace
 
 class MemoryTest : public SlotsTest {
@@ -70,7 +84,9 @@ class MemoryTest : public SlotsTest {
   // write is its room check, and what follows is the write's.
   long measure(TestSubscriptions &s, const std::string &body, MqttSubscriptions::Result &result) {
     long at_check = 0;
-    s.on_heap = [&at_check]() {
+    size_t looks = 0;
+    s.on_heap = [&at_check, &looks]() {
+      looks++;
       at_check = live.load();
       peak.store(at_check);
     };
@@ -80,6 +96,8 @@ class MemoryTest : public SlotsTest {
     result = this->post(body).result;
     counting.store(false);
     s.on_heap = nullptr;
+    // The read's room check and the write's: a look after the write's would start the window late.
+    EXPECT_EQ(looks, 2u);
     return peak.load() - at_check;
   }
   // A save into `text`'s file never takes more than its room check asked for, with the document
@@ -92,8 +110,10 @@ class MemoryTest : public SlotsTest {
     MqttSubscriptions::Result result{};
     const long took = this->measure(s, body, result);
     ASSERT_EQ(result, MqttSubscriptions::Result::OK) << what << " " << file_size;
-    const size_t need = s.write_need_(file_size + 1024, false);
+    const size_t need = s.write_need_(file_size + SLOT_TEXT_MAX, false);
     EXPECT_LE(took, static_cast<long>(need)) << what << " " << file_size;
+    // The write builds its text in one block: less means the hooks counted nothing.
+    EXPECT_GE(took, static_cast<long>(read_text(this->file()).size())) << what << " " << file_size;
   }
   long answer_peak(const std::vector<std::string> &kinds);
 };
@@ -105,7 +125,11 @@ TEST_F(MemoryTest, TheWriteRoomCoversWhatAWriteTakes) {
   // Raw backspaces, which a hand-made file may hold and the rewrite escapes to two characters.
   const auto raw = [](int) { return '\b'; };
   const std::string small = R"({"slot":4,"enabled":true,"name":"W","topic":"w","kind":"sensor"})";
-  for (size_t size : {300u, 2000u, 8000u, 15000u}) {
+  // The largest file of distinct strings a save of the longest slot still writes within FILE_MAX.
+  size_t largest = FILE_MAX;
+  while (rewritten(file_of(largest, 16, true, own), 16, longest_slot(16)) > FILE_MAX)
+    largest -= 16;
+  for (size_t size : {size_t{300}, size_t{2000}, size_t{8000}, largest}) {
     this->check(file_of(size, 4, false, same), 4, small, "equal");
     this->check(file_of(size, 16, true, own), 16, longest_slot(16), "distinct");
   }

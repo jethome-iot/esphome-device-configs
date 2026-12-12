@@ -160,7 +160,7 @@ TEST_F(SlotsDashboard, AFreshDeviceListsEveryEmptySlot) {
   EXPECT_FALSE(reply["file_error"].isUnbound());
   ASSERT_EQ(reply["units"].size(), 1u);
   EXPECT_EQ(reply["units"][0].as<std::string>(), "°C");
-  // No probes on this firmware, so no names are kept for them.
+  // boot() reserves no probe names, though codegen would for this suite's dallas_scan.
   EXPECT_TRUE(reply["reserved_names"].isNull());
   EXPECT_FALSE(reply["reserved_names"].isUnbound());
   ASSERT_EQ(reply["slots"].size(), 2u);
