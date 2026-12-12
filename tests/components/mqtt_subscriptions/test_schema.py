@@ -1,5 +1,6 @@
 """The component's YAML schema, the folder it may not share, and what codegen emits."""
 
+import re
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,13 @@ class Schema(unittest.TestCase):
         for bad in (0, 17):
             with self.subTest(max_slots=bad), self.assertRaises(cv.Invalid):
                 validate(max_slots=bad)
+
+    def test_the_cap_is_the_one_the_firmware_sizes_its_file_for(self):
+        # The C++ suite holds MAX_SLOTS slots at their largest to the file's size limit.
+        header = (ROOT / "components/mqtt_subscriptions/slot_config.h").read_text()
+        cap = re.search(r"constexpr uint8_t MAX_SLOTS = (\d+);", header)
+        self.assertIsNotNone(cap)
+        self.assertEqual(subs.MAX_SLOTS, int(cap[1]))
 
     def test_the_folder_is_one_name(self):
         self.assertEqual(validate(folder_path="slots")["folder_path"], "slots")
@@ -140,6 +148,7 @@ class SharedFolder(unittest.TestCase):
             ("climate_hub", "folder_path", "climates"),
             ("schedules", "folder_path", "schedules"),
             ("crash_report", "report_dir", "crash"),
+            # Also dallas_scan's with `storage: file`: its slot table is a file in there.
             ("config_json", "config_dir", "config"),
         ):
             with self.subTest(domain=domain):
@@ -153,21 +162,6 @@ class SharedFolder(unittest.TestCase):
                     "pick another",
                 )
                 self.assertEqual(refused.exception.path, ["folder_path"])
-
-    def test_the_folder_dallas_scan_keeps_its_slot_table_in_is_refused(self):
-        # With storage: file the table is <config_dir>/<key>.json, config_json's folder.
-        config = {"storage": self.storage(), "folder_path": "config"}
-        full = {
-            "config_json": {"storage": self.storage(), "config_dir": "config"},
-            "dallas_scan": {
-                "storage": "file",
-                "name_prefix": "Temp",
-                "max_sensors": 16,
-            },
-        }
-        with self.assertRaises(cv.Invalid) as refused:
-            self.final_validate(config, full)
-        self.assertIn("config_json's folder", refused.exception.msg)
 
     def test_another_storage_or_another_folder_passes(self):
         config = {"storage": self.storage(), "folder_path": "mqtt"}

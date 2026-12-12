@@ -27,6 +27,7 @@ TEST(MqttStandIn, MatchesTopicsAsUpstreamDoes) {
 TEST(MqttStandIn, AnUnsubscribeDuringADeliveryWaitsForItsEnd) {
   name_the_node();
   mqtt::MQTTClientComponent client;
+  client.connect_for_test();
   std::vector<std::string> heard;
   client.subscribe(std::string("x/#"), [&](const std::string &, const std::string &) {
     heard.push_back("x/#");
@@ -39,6 +40,46 @@ TEST(MqttStandIn, AnUnsubscribeDuringADeliveryWaitsForItsEnd) {
   EXPECT_EQ(heard, (std::vector<std::string>{"x/#", "x/1", "x/+"}));
   ASSERT_EQ(client.subscriptions().size(), 2u);
   EXPECT_EQ(mqtt::topic_of(client.subscriptions()[0]), "x/1");
+}
+
+// The broker sends a message only over a connection, on a topic a SUBSCRIBE sent on it asked for.
+TEST(MqttStandIn, AMessageComesOnlyForASubscribeThatWentOut) {
+  name_the_node();
+  mqtt::MQTTClientComponent client;
+  for (int i = 0; i < 15; i++)
+    client.subscribe("t/" + std::to_string(i), [](const std::string &, const std::string &) {});
+  int heard = 0;
+  client.subscribe(std::string("probe"), [&](const std::string &, const std::string &) { heard++; });
+  client.deliver_for_test("probe", "1");
+  EXPECT_EQ(heard, 0);
+  client.connect_for_test();
+  ASSERT_EQ(client.sent_subscribes.size(), 15u);  // the probe's waits for room in the pool
+  client.deliver_for_test("probe", "2");
+  EXPECT_EQ(heard, 0);
+  client.settle_subscriptions_for_test();
+  client.deliver_for_test("probe", "3");
+  EXPECT_EQ(heard, 1);
+  client.drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
+  client.deliver_for_test("probe", "4");
+  EXPECT_EQ(heard, 1);
+}
+
+// What the broker sends, the client hands to every entry that matches, sent or not, as upstream's
+// on_message() does.
+TEST(MqttStandIn, AnEntryNotSentYetHearsWhatASentOneBrought) {
+  name_the_node();
+  mqtt::MQTTClientComponent client;
+  int wide = 0;
+  client.subscribe(std::string("a/#"), [&](const std::string &, const std::string &) { wide++; });
+  for (int i = 0; i < 14; i++)
+    client.subscribe("t/" + std::to_string(i), [](const std::string &, const std::string &) {});
+  int narrow = 0;
+  client.subscribe(std::string("a/1"), [&](const std::string &, const std::string &) { narrow++; });
+  client.connect_for_test();
+  ASSERT_EQ(client.sent_subscribes.size(), 15u);  // a/1's waits for room in the pool
+  client.deliver_for_test("a/1", "v");
+  EXPECT_EQ(wide, 1);
+  EXPECT_EQ(narrow, 1);
 }
 
 // The broker echoes a message only on a topic it was asked to send: a subscription whose

@@ -635,7 +635,8 @@ so are its listener and the one that turns away a client past the limit.
   `invalidate_state()`, and always calls the full-state ones. It relies on the client calling
   subscription callbacks on the loop task with the whole payload; the client buffers it whole
   first, up to `max_payload_size`, and the crash guard's suspension stage answers a crash in
-  that path.
+  that path within `DISARM_AFTER_MS` of a connect, the retained messages; a crash on a later
+  message is not counted.
   - The slots' topics join the client's list once, at setup, and stay for the boot; the topic
     source points at the component's own string, which nothing resizes after. The client sends
     the list again on every connect and paces it so the retained messages fit the ESP32

@@ -282,14 +282,9 @@ class MQTTClientComponent : public Component {
     if (!this->is_connected() || this->fail_publishes)
       return false;
     this->published.push_back(Published{topic, std::string(payload, payload_length), qos, retain});
-    // A broker hands a client its own message on a topic it subscribes to: one whose SUBSCRIBE
-    // went out, and that was not taken back.
-    for (const auto &subscription : this->subscriptions_) {
-      if (subscription.subscribed && !subscription.removed && topic_match(topic, topic_of(subscription).c_str())) {
-        this->echoes_.push_back(this->published.back());
-        break;
-      }
-    }
+    // A broker hands a client its own message on a topic it subscribes to.
+    if (this->broker_sends_(topic))
+      this->echoes_.push_back(this->published.back());
     return true;
   }
   bool publish(const std::string &topic, const std::string &payload, uint8_t qos = 0, bool retain = false) {
@@ -397,12 +392,15 @@ class MQTTClientComponent : public Component {
     // Messages are delivered at once here, so no event holds a pool slot.
     return subscribe_fits(this->subscribes_sent_, this->subacks_received_, MQTT_EVENT_POOL_SIZE);
   }
-  // A message on `topic`, to every subscription that matches it. As upstream, indexed with the
-  // count taken up front: a callback may subscribe, and the new entry waits for the next message;
-  // one may unsubscribe, and the outermost delivery erases the entry after the last callback.
-  // One over max_payload_size reaches none: upstream's message hook in setup() drops it before
-  // on_message() and only logs.
+  // A message on `topic`, if the broker sends it (see broker_sends_()), to every subscription that
+  // matches it, its SUBSCRIBE sent or not, as upstream's on_message() matches. As upstream, indexed
+  // with the count taken up front: a callback may subscribe, and the new entry waits for the next
+  // message; one may unsubscribe, and the outermost delivery erases the entry after the last
+  // callback. One over max_payload_size reaches none: upstream's message hook in setup() drops it
+  // before on_message() and only logs.
   void deliver_for_test(const std::string &topic, const std::string &payload) {
+    if (!this->broker_sends_(topic.c_str()))
+      return;
 #ifdef MQTT_MAX_PAYLOAD_SIZE
     if (payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
       this->dropped_for_test++;
@@ -464,6 +462,15 @@ class MQTTClientComponent : public Component {
   bool fail_publishes{false};
 
  protected:
+  // Only over a connection, and only on a topic a SUBSCRIBE that went out on it asks for: one still
+  // waiting for room in the pool, or sent before a drop, brings nothing.
+  bool broker_sends_(const char *topic) const {
+    return this->connected_ && std::any_of(this->subscriptions_.begin(), this->subscriptions_.end(),
+                                           [topic](const MQTTSubscription &subscription) {
+                                             return subscription.subscribed && !subscription.removed &&
+                                                    topic_match(topic, topic_of(subscription).c_str());
+                                           });
+  }
   void resubscribe_subscription_(MQTTSubscription &subscription) {
     if (subscription.subscribed || subscription.removed || !this->connected_ || !this->can_subscribe())
       return;

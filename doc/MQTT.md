@@ -146,24 +146,26 @@ curl --digest -u admin:admin -H 'Content-Type: application/json' \
 
 ### Names
 
-The entity's id comes from its name: Latin letters, digits, `-` and `_` stay, a space and
-everything else become `_`.
-Two names giving the same id cannot be used together, so two Cyrillic names of the same length
-clash with each other; adding a Latin letter or a digit tells them apart. A subscription cannot
+The entity's id comes from its name: Latin letters, lowered, digits, `-` and `_` stay, a space
+and everything else become `_`.
+Two names giving the same id cannot be used together, so names that differ only in case, or two
+Cyrillic names of the same length, clash with each other; adding a Latin letter or a digit tells them apart. A subscription cannot
 take the id of another subscription, of another entity of the same kind on the device, of a
 temperature probe or of a virtual input: `Temp 1` … `Temp 16` are kept for Number subscriptions
 even while fewer probes are attached, and `Virtual input 1` … `Virtual input 16` for On/Off ones
 even while no virtual input is set up.
 
 Renaming a subscription makes a new entity: Home Assistant and the automations that used the old
-one lose it.
+one lose it, and so do a relay bound to it and a virtual input following it, until they are
+pointed at the new name.
 
 ### When it applies
 
 - A saved subscription applies after the next reboot, through the same **Reboot now**. A change
   to a subscription that stays disabled needs none.
 - Subscriptions that are enabled have their entities whether MQTT is on or not. Turning MQTT on
-  starts them reading without a reboot.
+  starts them reading without a reboot when MQTT starts at once; with a changed topic prefix, or
+  while MQTT is held back after repeated crashes, they start after the reboot it asks for.
 - The subscriptions are kept in `/littlefs/mqtt/subscriptions.json`, so a backup carries them
   and a factory reset clears them. A file restored or uploaded there applies after a reboot as
   well.
@@ -177,8 +179,9 @@ one lose it.
   input or a virtual input's Source ([ENTITY_SETTINGS.md](ENTITY_SETTINGS.md)): then whoever can
   publish to that topic switches the relay.
 - The first value an On/Off subscription gets after a start, usually the retained message, and
-  the first after a message it could not read set its state without counting as a press or a
-  release. A Follow binding takes them all the same.
+  the first after a message that left it unknown (one it could not read, an empty one, a JSON
+  null) set its state without counting as a press or a release. A Follow binding takes them all
+  the same, and while the subscription is unknown, or MQTT is down, the relay stays as it is.
 
 ### Topics and large messages
 

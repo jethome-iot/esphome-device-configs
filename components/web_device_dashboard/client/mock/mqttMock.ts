@@ -42,13 +42,14 @@ import {
   sameSlot,
   saveMessage,
   slotNameConflict,
+  type MqttPatchResult,
   validateSlot,
   slotPending,
   utf8Bytes,
   validateSettings,
   type SlotNamedEntity
 } from '../device/mqttRules'
-import { JsonNumber, JsonObject, plainJson, readJson, writeJson, type JsonNode } from '../device/deviceJson'
+import { JsonNumber, JsonObject, plainJson, readJson, writeFloat, writeJson, type JsonNode } from '../device/deviceJson'
 
 /** How long a connection attempt takes, in tick() time. */
 export const MQTT_MOCK_CONNECT_MS = 1500
@@ -120,7 +121,8 @@ export interface MqttMockOptions {
    * written by newer firmware, so no slot runs, a save answers 503 and it stays so.
    * `unreadable`: broken while the slots run, so the next boot would run none; a save or a
    * reboot sets it aside (the renamed state) and the slots start empty. `unreadable: renamed to
-   * subscriptions.json.bad`: set aside at this boot, so no slot runs; a save clears the notice.
+   * subscriptions.json.bad`: set aside at this boot, so no slot runs; a save that changes a slot
+   * writes the file afresh and clears the notice, one that changes nothing leaves it.
    * `unavailable`: the storage is not mounted, so no slot runs and a save answers 503. Taken as
    * any string, as `mode` is, and anything but these throws.
    */
@@ -236,8 +238,8 @@ function locate(payload: string, path: string): { json: boolean; value: JsonNode
 }
 
 // A stray byte of a message given as bytes, kept as Python's surrogateescape keeps it: U+DC80
-// plus the byte, a lone surrogate. Well-formed UTF-8 never decodes to one; with the `u` flag the
-// low half of a pair (an emoji's) is no match.
+// plus the byte, a lone surrogate. Well-formed UTF-8 never decodes to one, nor does a \u escape
+// (readJson pairs or drops a half); with the `u` flag the low half of a pair is no match.
 const STRAY = /[\udc80-\udcff]/u
 const STRAY_ALL = /[\udc80-\udcff]/gu
 // Each character is decoded on its own, so a U+FEFF inside the message is no leading BOM.
@@ -292,13 +294,23 @@ function asFloat(n: number): SlotReading {
   return { value: Number.isFinite(f) ? f : null, error: null }
 }
 
-// A float as the device's JSON writes it: the fewest digits that read back as the same float.
-function floatJson(f: number): number {
-  for (let digits = 1; digits < 9; digits++) {
-    const shortest = Number(f.toPrecision(digits))
-    if (Math.fround(shortest) === f) return shortest
-  }
-  return f
+// A float as web_server's JSON writes it, 6 decimal places, and as a client reads that back.
+const floatJson = (f: number): number => Number(writeFloat(f, false))
+
+// value_accuracy_to_buf() (esphome core/helpers.cpp): the sign from signbit, the exact value
+// rounded half to even as llrint() does, and every digit where printf takes over past a uint32_t.
+function accuracyText(f: number, decimals: number): string {
+  let n = Math.abs(f)
+  let halvings = 0n
+  for (; !Number.isInteger(n); halvings++) n *= 2
+  const den = 1n << halvings
+  const scaled = BigInt(n) * 10n ** BigInt(decimals)
+  let q = scaled / den
+  const twice = 2n * (scaled % den)
+  if (twice > den || (twice === den && q % 2n === 1n)) q++
+  const digits = q.toString().padStart(decimals + 1, '0')
+  const sign = f < 0 || Object.is(f, -0) ? '-' : ''
+  return decimals > 0 ? `${sign}${digits.slice(0, -decimals)}.${digits.slice(-decimals)}` : `${sign}${digits}`
 }
 
 function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
@@ -338,7 +350,7 @@ function readSlot(slot: MqttSlotFields, payload: string): SlotReading {
 /** What a slot read last, this boot. */
 interface SlotRun {
   has: boolean
-  /** Read at construction, before the clock was first set. */
+  /** Read before the clock was first set. */
   seeded?: boolean
   at: number
   raw: string
@@ -428,7 +440,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
       const reading = readSlot(slot, payload)
       const run = runs[i]!
       run.has = true
-      run.seeded = false
+      run.seeded = !ticked
       run.at = clock
       run.raw = cutBytes(payload.replace(/[\t\n\r]/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\udc80-\udcff]/gu, '?'), RAW_MAX)
       run.error = reading.error
@@ -441,7 +453,7 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     const slot = runningSlots[i]!
     const value = runs[i]!.value
     if (!slotRuns(i) || value === null) return ''
-    if (slot.kind === 'sensor') return `${(value as number).toFixed(slot.decimals)}${slot.unit ? ` ${slot.unit}` : ''}`
+    if (slot.kind === 'sensor') return `${accuracyText(value as number, slot.decimals)}${slot.unit ? ` ${slot.unit}` : ''}`
     if (slot.kind === 'binary_sensor') return value ? 'On' : 'Off'
     return value as string
   }
@@ -673,6 +685,20 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     }
   }
 
+  // parse_patch(): the members in the body's order, and a port only as an int64_t. One member at a
+  // time keeps both, where a plain object puts index-like keys first and reads 1883.0 as 1883.
+  function readPatch(body: JsonObject): MqttPatchResult {
+    const patch: Record<string, unknown> = {}
+    for (const [key, value] of body.members) {
+      // Past 2^53 a port is out of range all the same; capped so checkPort() sees a whole number.
+      const port = value instanceof JsonNumber && value.isInt64() ? Math.min(value.value, Number.MAX_SAFE_INTEGER) : NaN
+      const one = parseMqttPatch({ [key]: key === 'port' ? port : plainJson(value) })
+      if (!one.ok) return one
+      Object.assign(patch, one.patch)
+    }
+    return { ok: true, patch: patch as MqttSettingsUpdate }
+  }
+
   function handle(method: string, pathname: string, body: string, contentType?: string): MqttMockResult | undefined {
     if (pathname !== ROUTE && pathname !== SLOTS_ROUTE) return undefined
     const slots = pathname === SLOTS_ROUTE
@@ -685,12 +711,12 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
     const parsed = readJson(body)
     if (!(parsed instanceof JsonObject)) return err(400, 'Invalid JSON')
     if (slots) return saveSlotBody(parsed)
-    const patch = parseMqttPatch(plainJson(parsed) as Record<string, unknown>)
+    const patch = readPatch(parsed)
     return patch.ok ? update(patch.patch) : err(400, patch.error)
   }
 
   function tick(now: number): void {
-    // The seeded messages came in before the clock was first set: they are as old as that.
+    // Messages read before the clock was first set are as old as that.
     if (!ticked) for (const run of runs) if (run.seeded) run.at = now
     ticked = true
     clock = now
@@ -737,7 +763,6 @@ export function createMqttMockStore(o: MqttMockOptions): MqttMockStore {
   boot()
   // A seeded device has been up a while: its first attempt is over.
   if (attemptSince !== null) endAttempt()
-  for (const run of runs) run.seeded = run.has
 
   return {
     handle,
