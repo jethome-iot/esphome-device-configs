@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -14,5 +15,13 @@ uint32_t fold_code_point(uint32_t code_point);
 
 // `text` with every code point folded; bytes that are not well-formed UTF-8 stay as they are.
 std::string fold_case(std::string_view text);
+
+// Decodes the character at `*i` and moves past it; false on anything that is not UTF-8,
+// overlong forms and surrogates included.
+bool next_char(std::string_view text, size_t *i, uint32_t *out);
+
+// The characters of `text`, as a name's length is counted wherever one is limited; false for one
+// that is not UTF-8. `control` says whether a C0, DEL or C1 character is among them.
+bool count_chars(std::string_view text, size_t *chars, bool *control);
 
 }  // namespace esphome::case_fold
