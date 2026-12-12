@@ -259,7 +259,7 @@ TEST_F(Routes, AFileThatDidNotLoadIs503UntilFixed) {
   for (const char *url : {SAVE, RESET}) {
     Reply reply = this->post(url, R"({"phase":"A","turns":2000})");
     EXPECT_EQ(reply.code, 503) << url;
-    EXPECT_EQ(reply.error(), "meter.json did not load; fix it and reboot") << url;
+    EXPECT_EQ(reply.error(), "meter.json did not load whole; fix it and reboot") << url;
   }
   EXPECT_TRUE(this->rig->chip.writes().empty());
   EXPECT_EQ(read_file(), "{oops");

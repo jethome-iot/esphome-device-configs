@@ -1946,7 +1946,7 @@ bool WebDeviceDashboard::read_meter_request_(AsyncWebServerRequest *request, Jso
   }
   // Left for a person to fix: a write would replace the calibration it holds.
   if (!this->meter_settings_->file_loaded()) {
-    this->send_error_(request, 503, "meter.json did not load; fix it and reboot");
+    this->send_error_(request, 503, "meter.json did not load whole; fix it and reboot");
     return false;
   }
   if (!meter_settings::parse_phase(doc["phase"].as<const char *>(), phase)) {

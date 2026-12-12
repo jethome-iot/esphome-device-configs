@@ -53,9 +53,14 @@ class MeterFile : public config_json::SettingsBaseJson {
 
   const PhaseRecord &record(uint8_t phase) const { return this->table_[phase]; }
   void set_record(uint8_t phase, const PhaseRecord &record) { this->table_[phase] = record; }
+  /// The last parse kept everything the file holds: no record skipped, no key or version this
+  /// firmware does not know, no phase listed twice. A write of a file that is not whole drops
+  /// the rest.
+  bool whole() const { return this->whole_; }
 
  protected:
   std::array<PhaseRecord, PHASES> table_{};
+  bool whole_{true};
 };
 
 }  // namespace esphome::meter_settings

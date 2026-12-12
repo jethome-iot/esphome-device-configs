@@ -86,6 +86,11 @@ void MeterSettings::load_() {
       this->file_.set_record(phase, PhaseRecord{});
     ESP_LOGE(TAG, "meter.json did not load: the YAML values run, and no change is taken until it is fixed and "
                   "the device rebooted");
+  } else if (!this->file_.whole()) {
+    // Its records run; a write would drop what this firmware skipped, so none is made.
+    this->file_loaded_ = false;
+    ESP_LOGE(TAG, "meter.json holds what this firmware does not read: the records it read run, and no change is "
+                  "taken until it is fixed and the device rebooted");
   }
 }
 
@@ -155,7 +160,7 @@ static MeterSettings::Result fail(MeterSettings::Result result, std::string why,
 MeterSettings::Result MeterSettings::commit_(uint8_t phase, const PhaseRecord &record, std::string *error) {
   const char name = phase_letter(phase);
   if (!this->file_loaded_)
-    return fail(Result::UNAVAILABLE, "meter.json did not load; fix it and reboot", error);
+    return fail(Result::UNAVAILABLE, "meter.json did not load whole; fix it and reboot", error);
   if (this->meter_->is_failed())
     return fail(Result::FAILED, "The meter failed its setup; nothing was written", error);
   const Setting next = this->merge_(phase, record);

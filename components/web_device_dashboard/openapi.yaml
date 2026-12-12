@@ -2166,9 +2166,10 @@ components:
     MeterUnwritable:
       description: >-
         The user partition did not mount (`Meter settings storage
-        unavailable`); `meter.json` is there but did not load at boot, so it
-        waits for a person to fix it and a reboot (`meter.json did not load;
-        fix it and reboot`) — `can_save` is false in both cases; or the loop
+        unavailable`); `meter.json` is there but did not load whole at boot (it
+        did not load, or held a record, key or version this firmware does not
+        read), so it waits for a person to fix it and a reboot (`meter.json
+        did not load whole; fix it and reboot`) — `can_save` is false in both cases; or the loop
         task did not take the request in time (`Device busy`). Nothing
         changed.
       content:
@@ -2183,7 +2184,7 @@ components:
             unloaded:
               value:
                 success: false
-                error: meter.json did not load; fix it and reboot
+                error: meter.json did not load whole; fix it and reboot
             busy:
               value:
                 success: false
@@ -3795,7 +3796,7 @@ components:
           type: boolean
           description: >-
             A save or a reset can be kept. False when the user partition did not
-            mount, or `meter.json` is there but did not load at boot; both
+            mount, or `meter.json` is there but did not load whole at boot; both
             routes are `503` then.
       example:
         phases:

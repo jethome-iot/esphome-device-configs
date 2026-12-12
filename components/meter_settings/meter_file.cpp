@@ -1,6 +1,8 @@
 #include "meter_file.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <strings.h>
 #include <string>
 
@@ -86,21 +88,51 @@ static bool read_record(JsonObject obj, uint8_t &phase, PhaseRecord &record) {
   return true;
 }
 
+// What the table cannot hold and a write would drop: a key this version does not know.
+template<size_t N> static bool unknown_keys(JsonObject obj, const char *const (&known)[N]) {
+  for (JsonPair pair : obj) {
+    // JsonString compares by length too, so a key with a NUL in it is not taken for a known one.
+    if (std::none_of(std::begin(known), std::end(known), [&pair](const char *k) { return pair.key() == k; }))
+      return true;
+  }
+  return false;
+}
+
 bool MeterFile::parse_json(JsonObject root, uint32_t version) {
+  static const char *const ROOT_KEYS[] = {"version", "records"};
+  static const char *const RECORD_KEYS[] = {"phase", "turns", "phase_shift", "pga"};
   this->table_.fill(PhaseRecord{});
+  this->whole_ = true;
   if (!root["records"].is<JsonArray>()) {
     ESP_LOGE(TAG, "'records' must be an array");
     return false;
+  }
+  if (version > config_json::SETTINGS_FILE_VERSION) {
+    ESP_LOGW(TAG, "Version %u is newer than this firmware's %u", static_cast<unsigned>(version),
+             static_cast<unsigned>(config_json::SETTINGS_FILE_VERSION));
+    this->whole_ = false;
+  }
+  if (unknown_keys(root, ROOT_KEYS)) {
+    ESP_LOGW(TAG, "A key this firmware does not know");
+    this->whole_ = false;
   }
   JsonArray records = root["records"];
   std::array<bool, PHASES> seen{};
   for (JsonObject obj : records) {
     uint8_t phase;
     PhaseRecord record;
-    if (!read_record(obj, phase, record))
+    if (!read_record(obj, phase, record)) {
+      this->whole_ = false;
       continue;
-    if (seen[phase])
+    }
+    if (unknown_keys(obj, RECORD_KEYS)) {
+      ESP_LOGW(TAG, "Phase %c: a key this firmware does not know", phase_letter(phase));
+      this->whole_ = false;
+    }
+    if (seen[phase]) {
       ESP_LOGW(TAG, "Phase %c is listed twice, keeping the last record", phase_letter(phase));
+      this->whole_ = false;
+    }
     seen[phase] = true;
     this->table_[phase] = record;
   }

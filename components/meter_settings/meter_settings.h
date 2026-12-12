@@ -88,7 +88,8 @@ class MeterSettings : public Component {
   float max_phase_shift() const { return 255.0f * 360.0f * this->line_frequency_ / 2.048e6f; }
   /// The keeper's folder can be written.
   bool can_save() const { return this->keeper_ != nullptr && this->keeper_->can_save(); }
-  /// meter.json loaded at boot, or there was none; one that did not waits for a person to fix it.
+  /// meter.json loaded whole at boot, or there was none. One that did not load, or held what this
+  /// firmware does not read, waits for a person to fix it: a write would drop what it holds.
   bool file_loaded() const { return this->file_loaded_; }
 
   /// How a change or a reset ended. Anything but OK leaves the record and the file as they were,
@@ -100,7 +101,7 @@ class MeterSettings : public Component {
     /// The request's: a phase without a transformer, a field out of range, or a setting the chip
     /// cannot run.
     REFUSED,
-    /// meter.json is there but did not load at boot.
+    /// meter.json is there but did not load whole at boot.
     UNAVAILABLE,
     /// The device's: the meter failed its setup, the chip did not read the write back, or the file
     /// was not written.

@@ -705,7 +705,7 @@ export interface MeterSettings {
     phase_shift_max: number
   }
   /** A save or a reset can be kept: false when the user partition did not mount or `meter.json`
-   *  is there but did not load at boot, and then both are `503`. */
+   *  is there but did not load whole at boot, and then both are `503`. */
   can_save: boolean
 }
 
