@@ -132,6 +132,20 @@ switch:
 preferences:
   flash_write_interval: 5s
 
+# Reasons the status LED and reboot_required show that come from features the board may not
+# carry. Each package that owns a reason sets and clears only its own bit, so no package
+# overwrites another's and features/status-led.yaml and reboot-required.yaml name none of them.
+#   sensor_fault_bits:  bit 0 temperature slots (features/temperature.yaml)
+#                       bit 1 thermostats (features/climates.yaml)
+#   reboot_reason_bits: bit 0 temperature slots (features/temperature.yaml)
+globals:
+  - id: sensor_fault_bits
+    type: uint32_t
+    initial_value: '0'
+  - id: reboot_reason_bits
+    type: uint32_t
+    initial_value: '0'
+
 external_components:
   - source: ${components}
     components: [i2c_eeprom, jethome_board_info, status_indicator]
