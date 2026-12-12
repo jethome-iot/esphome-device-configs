@@ -8,7 +8,7 @@ web_server:
   sorting_groups:
     - id: group_mqtt
       name: "MQTT"
-      sorting_weight: 37  # after Thermostats (35), before Modbus (40)
+      sorting_weight: 37  # after Climate (35), before Modbus (40)
 
 mqtt_subscriptions:
   id: mqtt_subs
