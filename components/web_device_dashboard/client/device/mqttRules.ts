@@ -266,6 +266,8 @@ export const SLOT_SAVE_MESSAGES = {
 /** The 503s a save can answer besides `Device busy`. */
 export const SLOT_STORAGE_UNAVAILABLE = 'Storage unavailable'
 export const SLOT_NEWER_FILE = 'The subscriptions file was written by newer firmware; it is left as it is'
+/** Too little memory to read the file or to write it anew: worth trying again. */
+export const SLOT_LOW_MEMORY = 'Device is low on memory; try again'
 
 const SLOT_STRING_KEYS: ReadonlySet<string> = new Set(['name', 'topic', 'json_path', 'unit', 'payload_on', 'payload_off'])
 const SLOT_ECHO_KEYS: ReadonlySet<string> = new Set(['slot', 'pending', 'status', 'entity'])
@@ -297,13 +299,20 @@ export function jsonPathValid(path: string): boolean {
   return keys.length <= SLOT_LIMITS.json_path_keys && keys.every((key) => key !== '')
 }
 
+/** The name as read_slot() keeps it: ASCII blanks trimmed at both ends. */
+export function trimSlotName(name: string): string {
+  return name.replace(ASCII_SPACE, '')
+}
+
 /** validate_slot(): the slot's own rules, in the device's order; null when it breaks none.
- *  Names other entities already have are slotNameConflict()'s. */
+ *  The name is judged trimmed, as the device reads it. Names other entities already have are
+ *  slotNameConflict()'s. */
 export function validateSlot(slot: MqttSlotFields, units: readonly string[]): string | null {
-  if (slot.name === '') return SM.nameRequired
-  if (utf8Bytes(slot.name) > SLOT_LIMITS.name) return SM.nameTooLong
-  if (!isText(slot.name)) return SM.nameText
-  if (slot.name.includes('/')) return SM.nameSlash
+  const name = trimSlotName(slot.name)
+  if (name === '') return SM.nameRequired
+  if (utf8Bytes(name) > SLOT_LIMITS.name) return SM.nameTooLong
+  if (!isText(name)) return SM.nameText
+  if (name.includes('/')) return SM.nameSlash
   const topic = slot.topic
   if (topic === '') return SM.topicRequired
   if (utf8Bytes(topic) > SLOT_LIMITS.topic) return SM.topicTooLong
@@ -370,7 +379,8 @@ export interface SlotNamedEntity {
  * The device's name check after validateSlot(): another saved slot (`others`, by index, empty
  * ones skipped), then another entity of the slot's kind, then (a sensor) a temperature probe's
  * name, `<prefix> 1` … `<prefix> <count>`, then (a binary sensor) a virtual input's,
- * `Virtual input 1` … `Virtual input <virtualInputs>`. `index` is the slot's own, 0-based.
+ * `Virtual input 1` … `Virtual input <virtualInputs>`. `index` is the slot's own, 0-based. The
+ * name is judged trimmed, as the device reads it.
  *
  * `entities` must leave out the entities the slots run as (`MqttSlot.entity`), as the device
  * does: the saved slots in `others` stand for them. `probes` is GET's `reserved_names`, null on
@@ -385,7 +395,7 @@ export function slotNameConflict(
   probes: MqttReservedNames | null,
   virtualInputs: number | null = null
 ): string | null {
-  const id = slotObjectId(slot.name)
+  const id = slotObjectId(trimSlotName(slot.name))
   for (let j = 0; j < others.length; j++) {
     const other = others[j]!
     if (j !== index && other.topic !== '' && slotObjectId(other.name) === id) return SLOT_NAME_MESSAGES.otherSubscription(other.name)
@@ -453,7 +463,7 @@ export function parseSlotBody(body: Record<string, unknown> | JsonObject, maxSlo
   }
   if (!hasEnabled) return { ok: false, error: B.notBoolean }
   if (!hasKind) return { ok: false, error: B.kind }
-  fields.name = fields.name.replace(ASCII_SPACE, '')
+  fields.name = trimSlotName(fields.name)
   const invalid = validateSlot(fields, units)
   return invalid ? { ok: false, error: invalid } : { ok: true, slot: number, clear: false, fields: normalizeSlot(fields) }
 }
