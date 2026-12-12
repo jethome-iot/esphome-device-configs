@@ -50,7 +50,8 @@ A phase listed here without a `current_transformer:` is refused at build time. T
   board's phase from its factory calibration, and the range moves by it: the one in force at
   boot.
 - `pga`: `auto`, `1x`, `2x` or `4x`. `auto` takes the highest PGA the transformer's
-  `pga_design_current` fits.
+  `pga_design_current` fits, and is refused on a phase whose `current_transformer` lacks
+  `burden` or `pga_design_current`.
 
 ## Changes
 
@@ -59,12 +60,12 @@ what the chip can delay or a gain that leaves no room for the over-current thres
 and the phase keeps what it had. Then the chip is written, and only once it took the setting are
 the record and the file. A chip that does not read the write back is written the setting it had
 again, and the record and the file do not change; if that write does not read back either, the log
-says so and the chip may hold part of each. A file that cannot be written leaves the chip on the change and the record
-holding it: the change runs until the next reboot, unless a later save of any phase succeeds and
-writes it, and the dashboard answers `500` saying so. An entity whose value is refused shows the one
-in force again, and the dashboard says why. Without the partition a change from an entity or a
-lambda still applies, and the log says it lasts until the next reboot; the dashboard refuses
-changes and resets with `503`.
+says so and the chip may hold part of each. A file that cannot be written leaves the chip on the
+change and the record holding it: the change runs until the next reboot, unless a later save of any
+phase succeeds and writes it, and the dashboard answers `500` saying so. An entity whose value is
+refused shows the one in force again, and the dashboard says why. Without the partition a change
+from an entity or a lambda still applies, and the log says it lasts until the next reboot; the
+dashboard refuses changes and resets with `503`.
 
 A change on a phase whose record the chip does not run goes over the values that run, which the
 dashboard and the entities show, and the whole setting becomes the record.
@@ -118,17 +119,16 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
   chip did not take and while the meter failed its setup, or what a direct
   `atm90e32.set_current_transformer` write left on the meter
 - `stored(phase)`: the phase has a record, from the file or from a change since boot;
-  `applied(phase)`: the chip runs it, or there is
-  none
+  `applied(phase)`: the chip runs it, or there is none
 - `max_phase_shift()`: the most the chip can shift a phase at the line frequency, in degrees
-- `can_save()`: the keeper's folder can be written; `file_loaded()`: the file loaded at boot or
-  there was none
+- `can_save()`: the keeper's folder can be written; `file_loaded()`: the file loaded whole at boot,
+  or there was none
 - `change(phase, update, &error)`: write the fields set in a `PhaseRecord` and keep them
 - `reset(phase, &error)`: drop the phase's record and run its YAML values
 
 Both answer a `Result`: `REFUSED` for a phase without a transformer, a field out of range or a
-setting the chip cannot run; `UNAVAILABLE` for a file that did not load whole at boot; `FAILED` for a
-meter that failed its setup, a write the chip did not read back or a file that was not written.
+setting the chip cannot run; `UNAVAILABLE` for a file that did not load whole at boot; `FAILED` for
+a meter that failed its setup, a write the chip did not read back or a file that was not written.
 Nothing changes unless it is `OK`, except a `FAILED` for a file that was not written: the chip runs
 the change and the record holds it until the next reboot, and the next change or reset that
 succeeds writes the file, the same one included; and a `FAILED` for a write the chip did not read

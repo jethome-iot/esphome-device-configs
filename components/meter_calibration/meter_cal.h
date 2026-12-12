@@ -22,7 +22,7 @@ static constexpr size_t PHASES = 3;
 static constexpr uint8_t HEADER_VERSION_V4 = 4;
 
 /// How a read ends. The first five are the format's; UNREADABLE is a part that stopped answering,
-/// or no memory to read the file.
+/// or no memory to read the file or to parse it.
 enum class Outcome : uint8_t { OK, NO_RECORD, CORRUPT, UNSUPPORTED, FOREIGN, UNREADABLE };
 const char *outcome_str(Outcome outcome);
 

@@ -675,7 +675,8 @@ export type MeterPga = 'auto' | '1x' | '2x' | '4x'
 export interface MeterTransformer {
   /** Turns, fractions included: a calibration measures them. Above 0, at most `turns_max`. */
   turns: number
-  /** Degrees; the phase's own compensation in the YAML adds to it. */
+  /** Degrees; the board's own phase adds to it: the factory calibration's, else the YAML's
+   *  compensation. */
   phase_shift: number
   pga: MeterPga
 }
@@ -701,7 +702,7 @@ export interface MeterSettings {
     /** The most turns a transformer may have. */
     turns_max: number
     /** The most the chip can shift a phase, in degrees at the line frequency (2.241 at 50 Hz);
-     *  the phase's own compensation counts against it too. */
+     *  the board's own phase counts against it too. */
     phase_shift_max: number
   }
   /** A save or a reset can be kept: false when the user partition did not mount or `meter.json`

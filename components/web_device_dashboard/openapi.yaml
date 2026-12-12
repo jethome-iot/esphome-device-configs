@@ -3738,8 +3738,9 @@ components:
         phase_shift:
           type: number
           description: >-
-            Degrees. The phase's own compensation in the YAML adds to it, and
-            the sum is at most `phase_shift_max` either way.
+            Degrees. The board's own phase adds to it, the factory
+            calibration's or else the YAML's compensation, and the sum is at
+            most `phase_shift_max` either way.
         pga:
           type: string
           enum: [auto, 1x, 2x, 4x]

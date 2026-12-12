@@ -71,7 +71,7 @@ const loads = (record: Partial<MeterTransformer>): boolean => {
     Object.keys(record).length > 0 &&
     (turns === undefined || (Number.isFinite(turns) && turns > 0 && turns <= MAX_TURNS)) &&
     (record.phase_shift === undefined || Number.isFinite(Math.fround(record.phase_shift))) &&
-    (record.pga === undefined || isPga(record.pga))
+    (record.pga === undefined || (typeof record.pga === 'string' && isPga(record.pga.toLowerCase())))
   )
 }
 // ArduinoJson writes a float with 6 decimals less one per integral digit past the first: 0.05 and
@@ -139,6 +139,8 @@ export function createMeterMock(options: MeterMockOptions) {
       const kept = { ...record }
       if (kept.turns !== undefined) kept.turns = Math.fround(kept.turns)
       if (kept.phase_shift !== undefined) kept.phase_shift = Math.fround(kept.phase_shift)
+      // The firmware reads a stored pga in any case, and answers it in lower case.
+      if (kept.pga !== undefined) kept.pga = kept.pga.toLowerCase() as MeterPga
       // Of two records for one phase the later wins, as in the firmware.
       records.set(phase, kept)
       waiting.delete(phase)
