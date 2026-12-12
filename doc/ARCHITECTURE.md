@@ -196,9 +196,10 @@ Shared code and tooling stay at the repository root:
   `reboot_required` name none of those features. A new reason takes the next free bit, listed in
   the CPU package.
 - `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a
-  saved change that waits for a reboot: on while `reboot_reason_bits` has a bit set. A feature
-  with such a change sets its bit and adds its name to `reboot_reasons` in
-  `web_device_dashboard`'s `/api/device/status`.
+  reboot that is due: a saved change that waits for one, or a feature held back after repeated
+  crashes until one retries it. It is on while `reboot_reason_bits` has a bit set. A feature with
+  such a reason sets its bit and adds its name to `reboot_reasons` in `web_device_dashboard`'s
+  `/api/device/status`.
 - `web_device_dashboard` (`features/web-device-dashboard.yaml`) is the page at `/`, registered
   ahead of `web_server`'s own. Entity state and control go through `web_server`'s REST and
   `/events`, the Files screen through `web_file_browser` at `/files`, the Automations screen

@@ -50,7 +50,8 @@ status_indicator:
       off_time: 350ms
       pause_time: 2s
 
-    # 4: a saved change waits for a reboot.
+    # 4: a reboot is due: a saved change waits for one, or a feature held back after repeated
+    # crashes waits for one to retry it.
     - condition:
         binary_sensor.is_on: reboot_required
       count: 4

@@ -1,8 +1,9 @@
-# On while a saved change waits for a reboot to apply, whichever feature saved it: a new
-# reason is one more bit in the CPU package's reboot_reason_bits, set by the feature that owns
-# it, and one more entry in the dashboard's /api/device/status reboot_reasons. The status LED
-# shows it as code 4. Internal: a visible binary sensor would be offered as an input to invert,
-# bind to a relay or trigger on.
+# On while a reboot is due, whichever feature it is for: a saved change waits for one to apply,
+# or a feature held back after repeated crashes waits for one to retry it. A new reason is one
+# more bit in the CPU package's reboot_reason_bits, set by the feature that owns it, and one more
+# entry in the dashboard's /api/device/status reboot_reasons. The status LED shows it as code 4.
+# Internal: a visible binary sensor would be offered as an input to invert, bind to a relay or
+# trigger on.
 binary_sensor:
   - platform: template
     id: reboot_required

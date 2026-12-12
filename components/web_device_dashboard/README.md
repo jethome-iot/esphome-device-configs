@@ -260,5 +260,5 @@ and a fake meter chip. Out of reach there is the ESP-IDF half — the `Allow` he
 decoding, the reset reason and the IP lookups, the eFuse block, a live WiFi or Ethernet link, the
 real reboot, the LittleFS format, and the rollback's reads and switch, which the tests stand
 in for; the rule that decides is covered by [`firmware_rollback`](../firmware_rollback/README.md)'s
-own suite. The MQTT client's own connection, NVS and the RTC memory are
-[`mqtt_config`](../mqtt_config/README.md)'s to cover.
+own suite. The MQTT client's own connection, NVS and the RTC memory are ESP-IDF only: the tests
+stand in for them here, as [`mqtt_config`](../mqtt_config/README.md)'s own do.
