@@ -111,8 +111,9 @@ Phases are 0-2 (A-C). Everything runs on the loop task.
 - `has_phase(phase)`: the meter has a current transformer there
 - `setting(phase)`, `defaults(phase)`: `turns`, `phase_shift` and `pga`, the record over the YAML
   values and the YAML values alone; `pga` is a code 0-2 (1x-4x) or `PGA_AUTO`
-- `active(phase)`: what the meter runs on the phase: the setting, or the YAML values for a record
-  the chip did not take and while the meter failed its setup
+- `active(phase)`: what the meter runs on the phase: the setting, the YAML values for a record the
+  chip did not take and while the meter failed its setup, or what a direct
+  `atm90e32.set_current_transformer` write left on the meter
 - `stored(phase)`: the phase has a record, from the file or from a change since boot;
   `applied(phase)`: the chip runs it, or there is
   none
