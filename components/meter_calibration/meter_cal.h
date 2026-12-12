@@ -3,6 +3,8 @@
 // steps 6-11 of its read procedure. Free of the I2C and the chip, so the host suite can feed it
 // bytes directly.
 
+#include <ArduinoJson.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -57,8 +59,10 @@ struct MeterCal {
 };
 
 /// Steps 6-10 over the file's bytes: OK fills @p out, anything else leaves it alone and says why in
-/// @p reason.
-Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string &reason);
+/// @p reason. A heap the parser runs out of is UNREADABLE; @p allocator is the heap, ArduinoJson's
+/// own when null.
+Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string &reason,
+                   ArduinoJson::Allocator *allocator = nullptr);
 
 /// Step 11: the record is this board's when the header is v4 and carries its serial, and, for a
 /// reader built for one board model (@p board_model not empty), the record names that model.

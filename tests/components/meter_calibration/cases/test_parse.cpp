@@ -21,6 +21,21 @@ TEST(Encoding, WhitespaceBetweenTokensIsAccepted) {
   EXPECT_EQ(parse(full_with("{\"format_version\":1,", "{ \r\n\t\"format_version\" : 1 ,\n")), Outcome::OK);
 }
 
+// A heap that cannot hold the document says nothing about the file: it is not corrupt.
+TEST(Encoding, AParserOutOfHeapIsUnreadable) {
+  struct NoHeap : ArduinoJson::Allocator {
+    void *allocate(size_t) override { return nullptr; }
+    void deallocate(void *ptr) override { free(ptr); }
+    void *reallocate(void *, size_t) override { return nullptr; }
+  } no_heap;
+  const std::string text = vector_text("files/full.json");
+  MeterCal cal;
+  std::string why;
+  EXPECT_EQ(parse_file(reinterpret_cast<const uint8_t *>(text.data()), text.size(), cal, why, &no_heap),
+            Outcome::UNREADABLE);
+  EXPECT_EQ(why, "no memory to parse it");
+}
+
 // What ArduinoJson reads although JSON does not have it.
 TEST(Encoding, JsonOnlyArduinoJsonReadsIsCorrupt) {
   std::string why;

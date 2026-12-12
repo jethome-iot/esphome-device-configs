@@ -46,7 +46,7 @@ The read follows the format's procedure and ends in one of these:
 | `corrupt`     | A CRC that fails, not JSON, a duplicate or unknown key, a key missing, a value of the wrong type or out of range, a group with one of its two keys, or more than 2048 bytes | error |
 | `unsupported` | A board header, filesystem, format version or chip this firmware does not read | warning |
 | `foreign`     | The board header is not v4, its board serial is not the record's, or the record names another `board_model` | warning |
-| `unreadable`  | The EEPROM does not answer, or the heap has no 2048 bytes to read the file into | warning |
+| `unreadable`  | The EEPROM does not answer, or the heap has no room to read the file or to parse it | warning |
 
 Anything but `ok` leaves the meter on the calibration its YAML sets, and says why once, at boot.
 
