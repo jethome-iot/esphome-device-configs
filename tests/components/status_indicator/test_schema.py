@@ -539,6 +539,7 @@ READERS = {
 OWNERS = {
     "features/temperature.yaml": ("sensor_fault_bits", "reboot_reason_bits"),
     "features/climates.yaml": ("sensor_fault_bits",),
+    "boards/jxd-d3-pm3-3-rev1.2.yaml": ("sensor_fault_bits",),
 }
 
 
@@ -562,7 +563,7 @@ class OurStatusFeatures(unittest.TestCase):
                 self.assertNotRegex(
                     text, rf"\bid\(\s*{flag}\s*\)\s*(\|=|&=|\^=|=(?!=))"
                 )
-                for feature_id in ("temps", "climates"):
+                for feature_id in ("temps", "climates", "atm90e32_meter"):
                     self.assertNotRegex(text, rf"\bid\({feature_id}\)")
 
     def test_each_owner_sets_and_clears_a_bit_of_its_own(self):

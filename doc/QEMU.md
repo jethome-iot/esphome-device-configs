@@ -97,13 +97,15 @@ ESP-IDF's own messages are compiled out below `ERROR` by default. To see driver-
 diagnosing an emulation problem, add `esp32: framework: log_level: DEBUG` to the overlay; ESPHome's
 `logger: logs: esp-idf:` cannot bring them back on its own.
 
-The board overlays in `packages/qemu/` replace what hangs off the I2C expanders, pulled in per
-device by `packages/qemu/qemu-<device>.yaml`, together with a room for the thermostats:
+The board overlays in `packages/qemu/` replace what hangs off the I2C expanders. Each device's
+`packages/qemu/qemu-<device>.yaml` pulls in the ones it needs, the R6's with a room for the
+thermostats, and stands in itself for what else the emulator lacks, as the PM380's does:
 
 | Overlay | |
 |---|---|
 | `board-d6-r6.yaml` | The six relays and six inputs become `template`, keeping every id, name and automation — a relay then toggles over REST and holds. A `template` input cannot change on its own, so six `Drive input N` switches publish onto them over REST. With nothing left pointing at the expander it is removed too, which is where most of the log noise went. |
 | `panel-jxd-display.yaml` | The panel becomes a [`virtual_display`](../components/virtual_display/README.md) and the joystick becomes `template` sensors the front panel publishes into. |
+| `qemu-jxd-pm380-e1eth.yaml` | The meter's ATM90E32 has no model in the emulator: its setup fails, its entities stay unknown, it is never polled, and after a minute the status LED shows code 3. The meter page shows `--`. |
 | `climate-plant.yaml` | A room for the thermostats: the `QEMU Room Temperature` sensor warms while `Relay 1` is on and cools towards 15 °C otherwise, since no `Temp N` probe exists here. What the relay does reaches it ten seconds later, so a calibration has a delay to measure, and takes a few minutes. |
 
 The panel overlay patches the joystick sensors by id, so every button in
