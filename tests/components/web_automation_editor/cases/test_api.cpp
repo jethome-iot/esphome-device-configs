@@ -1,5 +1,8 @@
 #include "common.h"
+#include <sys/stat.h>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include "esphome/components/automations/automation_config.h"
 
 namespace esphome::web_automation_editor::testing {
@@ -109,6 +112,19 @@ TEST_F(Editor, SaveRefusesANameAnotherRuleOwns) {
   EXPECT_EQ(reply.code, 400);
   EXPECT_EQ(reply.error(), "An automation named \"porch-LIGHT\" already exists");
   EXPECT_EQ(this->get("list")["automations"].size(), 1u);
+
+  // A name within the limit is quoted whole, however many bytes its letters take.
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string first = PORCH_LIGHT;
+  first.replace(first.find("Porch light"), 11, cyrillic);
+  ASSERT_GT(this->create(first.c_str()), 0u);
+  std::string second = PORCH_LIGHT;
+  second.replace(second.find("Porch light"), 11, "Ж" + cyrillic.substr(2));
+  reply = this->post("save", second);
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "An automation named \"Ж" + cyrillic.substr(2) + "\" already exists");
 }
 
 // The two agree in their first 48 bytes, all a file name on the device holds.
@@ -161,6 +177,98 @@ TEST_F(Editor, SaveRefusesABodyOverTheFileLimit) {
   EXPECT_TRUE(this->files().empty());
   // The refusal leaves nothing behind for the next request.
   EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+// A heap that hands out `left` bytes in all, then refuses.
+struct BudgetAllocator : ArduinoJson::Allocator {
+  explicit BudgetAllocator(size_t budget) : left(budget) {}
+  void *allocate(size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return realloc(ptr, size);
+  }
+  size_t left;
+};
+
+// The body is taken whole or not at all: on a heap that cannot hold it, the save is refused as a
+// moment's shortage, and nothing changes.
+TEST_F(Editor, ABodyTheHeapCannotHoldIsRefused) {
+  BudgetAllocator none(0);
+  this->editor->allocator = &none;
+  Reply reply = this->post("save", PORCH_LIGHT);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
+  // The refusal leaves nothing behind for the next request.
+  EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+TEST_F(Editor, ABodyTheParserRunsOutOfHeapOnIsRefused) {
+  const std::string body = PORCH_LIGHT;
+  BudgetAllocator tight(body.size() + 64);
+  this->editor->allocator = &tight;
+  Reply reply = this->post("save", body);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+}
+
+// A name is at most 48 characters, counted as characters: 48 Cyrillic letters pass. A longer one
+// is refused from the parsed body, before the engine sees it.
+TEST_F(Editor, ANameIsAtMost48Characters) {
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string fits = PORCH_LIGHT;
+  fits.replace(fits.find("Porch light"), 11, cyrillic);
+  EXPECT_EQ(this->post("save", fits).code, 200);
+
+  for (const std::string &name : {cyrillic + "ы", std::string(49, 'n')}) {
+    std::string body = PORCH_LIGHT;
+    body.replace(body.find("Porch light"), 11, name);
+    this->engine->jobs = 0;
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, 400) << name;
+    EXPECT_EQ(reply.error(), "Name is longer than 48 characters") << name;
+    EXPECT_EQ(this->engine->jobs, 0) << name;
+  }
+  EXPECT_EQ(this->files().size(), 1u);
+}
+
+// A rule an older firmware saved with a longer name still loads and is exported; a save of it is
+// refused until the name is shortened.
+TEST_F(Editor, ALongNameFromBeforeTheLimitWaitsForARename) {
+  mkdir(this->rules().c_str(), 0755);
+  const std::string long_name(60, 'p');
+  std::string old = PORCH_LIGHT;
+  old.replace(old.find("Porch light"), 11, long_name);
+  old.replace(1, 0, "\"id\":7,");
+  {
+    std::ofstream file(this->rules() + "/old.json");
+    file << old;
+  }
+  this->engine->load_file(this->rules() + "/old.json");
+  Reply exported = this->get("export");
+  ASSERT_EQ(exported.json["automations"].size(), 1u);
+  EXPECT_EQ(exported.json["automations"][0]["name"].as<std::string>(), long_name);
+
+  Reply saved = this->post("save", old);
+  EXPECT_EQ(saved.code, 400);
+  EXPECT_EQ(saved.error(), "Name is longer than 48 characters");
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(1, 0, "\"id\":7,");
+  EXPECT_EQ(this->post("save", renamed).code, 200);
 }
 
 // web_server_idf never reaches handleRequest when the receive fails midway, so the buffer
@@ -455,6 +563,7 @@ TEST_F(Editor, SchemaOffersOnlyWhatTheEngineParses) {
   }
   // Every word above was checked, not an empty schema.
   EXPECT_EQ(words, 38);
+  EXPECT_EQ(reply["name_max_length"].as<size_t>(), automations::NAME_MAX_LENGTH);
 }
 
 // The issue's pump, with a switch in its condition: what goes in comes back, created and replaced,

@@ -538,19 +538,107 @@ TEST_F(Storage, ASecondLongNameKeepsItWholeAndTakesANumber) {
   EXPECT_TRUE(log().has(log().warnings, "Two automations named"));
 }
 
+// The number a duplicate takes stays within the limit: the name gives up its end for it, and the
+// renamed rule saves again as it is. A name from before the limit is cut the same way. A name that
+// is not UTF-8, which only a file written by hand or a firmware before the check holds, keeps
+// every byte: a cut would end it at its first bad one and write that to its file.
+TEST_F(Storage, ADuplicateGivesUpTheEndOfItsNameForTheNumber) {
+  const std::string full = repeat("ж", 48);
+  const std::string legacy = repeat("ф", 60);
+  const std::string latin1 = "Caf\xE9 hall";
+  write("a.json", startup_rule(full, 1));
+  write("b.json", startup_rule(full, 2));
+  write("c.json", startup_rule(legacy, 3));
+  write("d.json", startup_rule(legacy, 4));
+  write("e.json", startup_rule(latin1, 5));
+  write("f.json", startup_rule(latin1, 6));
+  boot();
+  ASSERT_EQ(engine->configs().size(), 6u);
+  for (const std::string &name : {full, repeat("ж", 46) + " 2", legacy, repeat("ф", 46) + " 2", latin1, latin1 + " 2"})
+    EXPECT_NE(config(name), nullptr) << name;
+  // Nor is a name cut at the bad byte written to any file.
+  for (const std::string &file : files())
+    EXPECT_EQ(read(file).find(R"("Caf 2")"), std::string::npos) << file;
+  const std::string renamed = repeat("ж", 46) + " 2";
+  std::string error;
+  EXPECT_TRUE(engine->update_automation(id_of(renamed), rule(startup_rule(renamed).c_str()), &error)) << error;
+}
+
 TEST_F(Storage, CaseFoldsInALongNameToo) {
   boot();
   ASSERT_NE(engine->add_automation(rule(startup_rule("Pump").c_str())), 0u);
   EXPECT_TRUE(engine->is_name_taken("pump"));
   EXPECT_EQ(engine->add_automation(rule(startup_rule("pump").c_str())), 0u);
 
-  ASSERT_EQ(
-      engine->add_automation(rule(startup_rule("Pump the basement dry every evening after the rain stops").c_str())),
-      2u);
-  EXPECT_TRUE(engine->is_name_taken("PUMP THE BASEMENT DRY EVERY EVENING AFTER THE RAIN STOPS"));
-  // Past the 48 bytes a file name holds, the rest of the name still tells two apart.
-  EXPECT_FALSE(engine->is_name_taken("Pump the basement dry every evening after the rain starts"));
-  EXPECT_EQ(files(), (std::vector<std::string>{"pump.json", "pump_the_basement_dry_every_evening_after_the-2.json"}));
+  // 40 characters, 75 bytes: within the name limit, past the 48 bytes a file name holds.
+  ASSERT_EQ(engine->add_automation(rule(startup_rule("Откачать подвал каждый вечер после дождя").c_str())), 2u);
+  EXPECT_TRUE(engine->is_name_taken("ОТКАЧАТЬ ПОДВАЛ КАЖДЫЙ ВЕЧЕР ПОСЛЕ ДОЖДЯ"));
+  // Past the cut, the rest of the name still tells two apart.
+  EXPECT_FALSE(engine->is_name_taken("Откачать подвал каждый вечер после ливня"));
+  EXPECT_EQ(files(), (std::vector<std::string>{"pump.json", "откачать_подвал_каждый_в-2.json"}));
+}
+
+// A name is at most 48 characters, counted as characters, as thermostats and schedules count
+// theirs: 48 Cyrillic letters are 96 bytes and pass, as do 48 of four bytes each.
+TEST_F(Storage, ANameIsAtMost48Characters) {
+  boot();
+  std::string cyrillic;
+  std::string four_bytes;
+  for (int i = 0; i < 48; i++) {
+    cyrillic += "ж";
+    four_bytes += "\U0001F600";
+  }
+  for (const std::string &name : {std::string(48, 'a'), cyrillic, four_bytes}) {
+    std::string error;
+    EXPECT_NE(engine->add_automation(rule(startup_rule(name.c_str()).c_str()), &error), 0u) << error;
+  }
+  for (const std::string &name : {std::string(49, 'b'), cyrillic + "ы", four_bytes + "b"}) {
+    std::string error;
+    EXPECT_EQ(engine->add_automation(rule(startup_rule(name.c_str()).c_str()), &error), 0u) << name;
+    EXPECT_EQ(error, "Name is longer than 48 characters") << name;
+  }
+  EXPECT_EQ(engine->configs().size(), 3u);
+}
+
+// The early check on a body counts as far as it can without a copy: a name past four bytes a
+// character is too long whatever it holds, and one that is not UTF-8 counts up to where it breaks.
+TEST(Names, FitsCountsWhatItCanOfAnyName) {
+  std::string error;
+  EXPECT_TRUE(AutomationStorage::name_fits(repeat("\U0001F600", 48)));
+  EXPECT_FALSE(AutomationStorage::name_fits(repeat("\U0001F600", 48) + "a", &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+  EXPECT_TRUE(AutomationStorage::name_fits("Bad \xff byte")) << "check_name() refuses it";
+  EXPECT_FALSE(AutomationStorage::name_fits(std::string(49, 'a') + "\xff")) << "counted up to the break";
+  error.clear();
+  EXPECT_FALSE(AutomationStorage::name_fits("\xff" + std::string(192, 'a'), &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+}
+
+// A name an older firmware took past the limit still loads and runs; a save of the rule waits for
+// it to be shortened, and one with a shorter name goes through. Switching it on or off writes
+// the file without a save.
+TEST_F(Storage, ALongNameFromBeforeTheLimitLoadsAndWaitsForARename) {
+  const std::string long_name(60, 'p');
+  write(
+      "old.json",
+      R"({"id":1,"name":")" + long_name +
+          R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})");
+  boot();
+  ASSERT_TRUE(built(long_name));
+  press(e.in1);
+  EXPECT_TRUE(e.relay1.state);
+
+  std::string error;
+  AutomationConfig same = rule(PRESS_RELAY_1);
+  same.name = long_name;
+  EXPECT_FALSE(engine->update_automation(1, std::move(same), &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+  EXPECT_TRUE(engine->set_enable_automation(1, false));
+
+  AutomationConfig shorter = rule(PRESS_RELAY_1);
+  shorter.name = "Pump";
+  EXPECT_TRUE(engine->update_automation(1, std::move(shorter), &error)) << error;
+  EXPECT_EQ(names(), std::vector<std::string>{"Pump"});
 }
 
 // Latin, Greek and Cyrillic alike, and the file is named in the folded case.

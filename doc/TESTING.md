@@ -22,6 +22,7 @@ tests/
     fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
                             # lists it in its includes
     components/
+      chunk_writer_host     # test-only key that pulls chunk_writer into a host build
       dir_storage           # test-only storage backend: a directory on the host
       display_menu_host     # test-only key that pulls display_menu_base into a host build
       loop_job_host         # the same for loop_job
@@ -46,6 +47,7 @@ tests/
     case_fold/                # fold_cases.tsv: every code point the table folds, and some it must
                               # not, which the dashboard holds the clients' table to as well;
                               # written by scripts/build-case-fold.py
+    chunk_writer/
     climate_hub/
     config_json/
     crash_report/

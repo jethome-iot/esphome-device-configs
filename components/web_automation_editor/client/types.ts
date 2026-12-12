@@ -85,6 +85,7 @@ export interface AutomationAction {
 
 export interface AutomationConfig {
   id: number
+  /** At most 48 characters on a save; a rule an older firmware saved may have a longer one. */
   name: string
   enabled: boolean
   mode: string // 'single' | 'restart' | 'parallel'
@@ -130,6 +131,8 @@ export interface AutomationSchema {
   conditions: Array<Record<string, unknown>>
   actions: Array<Record<string, unknown>>
   cron_presets: string[]
+  /** The most characters a rule's name may have, counted as characters. */
+  name_max_length: number
 }
 
 /** GET /export — every automation's full config; the file a client downloads and re-imports. */

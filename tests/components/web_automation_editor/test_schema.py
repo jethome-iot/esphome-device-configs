@@ -55,5 +55,11 @@ class UrlPrefix(unittest.TestCase):
         self.assertEqual(config[editor.CONF_URL_PREFIX], "/automation-editor")
 
 
+class Loads(unittest.TestCase):
+    def test_it_needs_the_server_and_the_engine(self):
+        self.assertEqual(editor.DEPENDENCIES, ["web_server_base", "automations"])
+        self.assertEqual(editor.AUTO_LOAD, ["web_origin_guard", "chunk_writer"])
+
+
 if __name__ == "__main__":
     unittest.main()

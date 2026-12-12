@@ -143,4 +143,36 @@ TEST(CaseFold, BytesThatAreNotUtf8StayAsTheyAre) {
   EXPECT_EQ("\xE1\xBA", fold_case(std::string_view("\xE1\xBA\x9E", 2)));
 }
 
+// A name's length is counted in characters wherever one is limited: a letter of two bytes, three
+// or four is one, and anything that is not UTF-8 is refused rather than counted.
+TEST(CountChars, CountsCharactersNotBytes) {
+  size_t chars = 0;
+  bool control = true;
+  ASSERT_TRUE(count_chars("abc", &chars, &control));
+  EXPECT_EQ(chars, 3u);
+  EXPECT_FALSE(control);
+  ASSERT_TRUE(count_chars("жук", &chars, &control));
+  EXPECT_EQ(chars, 3u);
+  ASSERT_TRUE(count_chars("€\U0001F600", &chars, &control));
+  EXPECT_EQ(chars, 2u);
+  ASSERT_TRUE(count_chars("", &chars, &control));
+  EXPECT_EQ(chars, 0u);
+  ASSERT_TRUE(count_chars("a\tb", &chars, &control));
+  EXPECT_TRUE(control);
+  ASSERT_TRUE(count_chars("a\xC2\x85", &chars, &control));
+  EXPECT_TRUE(control) << "C1";
+  for (const char *broken : {"\xC0\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xD0", "\x80", "\xFF"})
+    EXPECT_FALSE(count_chars(broken, &chars, &control)) << hex(static_cast<uint8_t>(broken[0]));
+  // The count stops where the text breaks; the automations' early length check reads it.
+  ASSERT_FALSE(count_chars("ab\xff", &chars, &control));
+  EXPECT_EQ(chars, 2u);
+}
+
+TEST(CutChars, NeverSplitsACharacter) {
+  EXPECT_EQ("жж", cut_chars("жжж", 2));
+  EXPECT_EQ("abc", cut_chars("abc", 5));
+  EXPECT_EQ("", cut_chars("abc", 0));
+  EXPECT_EQ("a", cut_chars("a\xff", 5)) << "stops at what is not UTF-8";
+}
+
 }  // namespace esphome::case_fold::testing

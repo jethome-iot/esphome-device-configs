@@ -50,6 +50,10 @@ struct TriggerConfig {
   ~TriggerConfig() = default;
   TriggerConfig(const TriggerConfig &other) = default;
   TriggerConfig &operator=(const TriggerConfig &other) = default;
+  // Declared copies take away the implicit moves: without these a moved rule copies its condition
+  // tree, and a vector that grows copies what it holds.
+  TriggerConfig(TriggerConfig &&other) noexcept = default;
+  TriggerConfig &operator=(TriggerConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
   bool deserialize(const JsonObject &obj);
@@ -76,6 +80,10 @@ struct ConditionConfig {
   ~ConditionConfig() = default;
   ConditionConfig(const ConditionConfig &other) = default;
   ConditionConfig &operator=(const ConditionConfig &other) = default;
+  // Declared copies take away the implicit moves: without these a moved rule copies its condition
+  // tree, and a vector that grows copies what it holds.
+  ConditionConfig(ConditionConfig &&other) noexcept = default;
+  ConditionConfig &operator=(ConditionConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
   bool deserialize(const JsonObject &obj);
@@ -119,6 +127,10 @@ struct ActionConfig {
   ~ActionConfig() = default;
   ActionConfig(const ActionConfig &other) = default;
   ActionConfig &operator=(const ActionConfig &other) = default;
+  // Declared copies take away the implicit moves: without these a moved rule copies its condition
+  // tree, and a vector that grows copies what it holds.
+  ActionConfig(ActionConfig &&other) noexcept = default;
+  ActionConfig &operator=(ActionConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
   bool deserialize(const JsonObject &obj);
@@ -148,9 +160,10 @@ class AutomationConfigStorage {
   std::vector<AutomationConfig> configs_;
 
  public:
-  void add_config(const AutomationConfig &config);
+  // By value: a caller done with its config moves it in, and a rule is not held twice.
+  void add_config(AutomationConfig config);
   AutomationConfig *get_config(uint8_t index);
-  void update_config(uint8_t index, AutomationConfig *);
+  void update_config(uint8_t index, AutomationConfig config);
   bool remove_config(uint8_t index);
   const std::vector<AutomationConfig> &get_all_configs() const { return configs_; }
   void sort_by_id();

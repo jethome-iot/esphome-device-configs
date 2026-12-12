@@ -1,9 +1,35 @@
 #include "common.h"
+#include <type_traits>
+#include <utility>
 
 namespace esphome::automations::testing {
 
 // The scheduler reads UINT32_MAX as "never run", so a delay stops one below it.
 static constexpr uint32_t MAX_DELAY_MS = 4294967294u;
+
+// --- Moves ---
+
+// A rule is handed on by moving it, loaded and saved alike; a copy of a large condition tree or of
+// a vector's elements on the way is one more of it on a heap that may not have it (#402).
+static_assert(std::is_nothrow_move_constructible_v<TriggerConfig>);
+static_assert(std::is_nothrow_move_constructible_v<ConditionConfig>);
+static_assert(std::is_nothrow_move_constructible_v<ActionConfig>);
+static_assert(std::is_nothrow_move_assignable_v<ConditionConfig>);
+
+TEST(AutomationConfig, AMoveTakesTheConditionTreeAlong) {
+  AutomationConfig config;
+  config.condition.type = ConditionType::AND;
+  config.condition.sub_conditions.resize(3);
+  const ConditionConfig *tree = config.condition.sub_conditions.data();
+
+  AutomationConfig moved = std::move(config);
+  ASSERT_EQ(moved.condition.sub_conditions.size(), 3u);
+  EXPECT_EQ(moved.condition.sub_conditions.data(), tree);
+
+  AutomationConfig assigned;
+  assigned = std::move(moved);
+  EXPECT_EQ(assigned.condition.sub_conditions.data(), tree);
+}
 
 // --- Triggers ---
 
@@ -297,6 +323,13 @@ TEST(AutomationConfig, ElseActionsAreWrittenOnlyWhenPresent) {
 TEST(AutomationConfig, RefusesWhatItCannotKeep) {
   AutomationConfig c;
   EXPECT_FALSE(load(R"({"triggers":[{"source":"startup"}]})", c));
+  // A name that is not a string, rather than its text as a name.
+  for (const char *name : {"5", "true", R"({"a":"b"})", R"(["a"])"}) {
+    AutomationConfig other;
+    EXPECT_FALSE(load((R"({"name":)" + std::string(name) + R"(,"triggers":[{"source":"startup"}]})").c_str(), other))
+        << name;
+    EXPECT_EQ(other.name, "") << name;
+  }
   EXPECT_FALSE(load(R"({"name":"X","mode":"twice","triggers":[{"source":"startup"}]})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"},{"source":"inupt"}]})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"}],"condition":{"type":"and"}})", c));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ArduinoJson.h>
 #include <cstdint>
 #include <string>
 #include "esphome/components/climate_hub/climate_hub.h"
@@ -106,10 +107,15 @@ class WebClimateEditor : public AsyncWebHandler, public Component {
   /// Answers what a job decided: `json` when it ran and succeeded, the error it set when it
   /// ran and refused, 503 when the loop task never took it.
   void answer_(AsyncWebServerRequest *request, bool ran, int code, const std::string &error, const std::string &json);
+  void answer_doc_(AsyncWebServerRequest *request, bool ran, int code, const std::string &error,
+                   const JsonDocument &doc);
   void send_json_(AsyncWebServerRequest *request, int code, const std::string &json);
   void send_error_(AsyncWebServerRequest *request, const std::string &message, int code = 400);
   // For the statuses AsyncWebServerRequest::send() does not know and would turn into a 500.
   void send_status_(AsyncWebServerRequest *request, const char *status, const char *allow, const char *body);
+  // What the body and its parse draw on: PSRAM first where the firmware has it, then the internal
+  // heap. A seam for the tests, which hand it an allocator that runs out.
+  virtual ArduinoJson::Allocator *json_allocator_() const;
 
   web_server_base::WebServerBase *base_;
   climate_hub::ClimateHub *hub_;
@@ -119,10 +125,14 @@ class WebClimateEditor : public AsyncWebHandler, public Component {
   // The server handles one request at a time, so one body buffer is enough. body_total_ is
   // the Content-Length the buffer belongs to: a receive that failed midway never reaches
   // handleRequest, so the next request checks it against its own before trusting the buffer.
-  std::string body_;
+  // Taken whole at the first chunk, or not at all (body_no_memory_).
+  char *body_{nullptr};
   size_t body_total_{0};
   size_t body_received_{0};
   bool body_too_large_{false};
+  bool body_no_memory_{false};
+  // What a list or status answer goes out through, a chunk at a time: one request at a time, as the body.
+  char out_[512];
 };
 
 }  // namespace esphome::web_climate_editor

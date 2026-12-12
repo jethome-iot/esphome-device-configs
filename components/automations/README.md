@@ -60,7 +60,11 @@ overflows ESPHome's default 8192 B (#345). Below 12288 B the build warns.
 }
 ```
 
-A name is any text in any script, without control characters. Entities are named by their
+A name is any text in any script, without control characters, of at most 48 characters
+(characters, not bytes: 48 Cyrillic letters fit), as for thermostats and schedules. A rule an
+older firmware saved with a longer name still loads, runs, is exported and is enabled or disabled
+(`set_enable_automation`); a save of it is refused until the name is shortened, and so is an import
+of it. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
@@ -182,7 +186,12 @@ that cut.
 
 The folder is meant to be writable by hand, so what it holds is repaired at boot: a rule in a
 file named after something else is moved to its own file, a missing or repeated `id` is
-restamped, and a second rule claiming a taken name becomes `<name> 2`.
+restamped, and a second rule claiming a taken name becomes `<name> 2`, the name cut short where the
+number would take it past 48 characters. A name that is not UTF-8, which only a file written by hand
+or by an older firmware holds, is not cut: it keeps every byte and takes the number after them. The
+editor then saves the rule only once it is renamed if the name is past what `name_fits` takes: more
+than 48 characters before its first byte that is not UTF-8, or, with the number, more than 192
+bytes.
 
 A file that is empty, larger than 16 KiB, not valid JSON, or that spells any of the words above
 in a way the engine does not know is refused whole and left exactly as it is: the log names the
@@ -235,9 +244,11 @@ callback, say) they refuse and return false.
   engine failed at boot, the loop never took it, or the call came from inside a rule's own
   action)
 - `is_name_taken(name, exclude_id = 0)`: names collide by the file name they spell before the cut
-- `check_name(name, &error)`: false for a name that is not UTF-8 or carries a control character;
-  `add_automation` refuses such a name with that reason, and so does `update_automation` unless
-  the rule already had it
+- `check_name(name, &error)`: false for a name that is not UTF-8, is longer than 48 characters
+  or carries a control character; `add_automation` refuses such a name with that reason, and so
+  does `update_automation` unless the rule already had it and it is not too long
+- `name_fits(name, &error)`: false for a name longer than 48 characters, counted up to the first byte
+  that is not UTF-8, or longer than 192 bytes
 - `rules_naming_binary_sensor(key)`: the names of the rules whose trigger or condition names the
   binary sensor with that object id hash, built or not; loop task
 - `rebuild_rules_naming_binary_sensor(key)`: that sensor came or went, so those rules are built or

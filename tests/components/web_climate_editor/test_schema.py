@@ -142,7 +142,9 @@ class Wiring(unittest.TestCase):
 
     def test_it_needs_the_server_and_the_hub(self):
         self.assertEqual(editor.DEPENDENCIES, ["web_server_base", "climate_hub"])
-        self.assertEqual(editor.AUTO_LOAD, ["web_origin_guard", "loop_job"])
+        self.assertEqual(
+            editor.AUTO_LOAD, ["web_origin_guard", "loop_job", "chunk_writer"]
+        )
 
 
 class FinalValidate(unittest.TestCase):

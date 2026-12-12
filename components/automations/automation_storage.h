@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "automation_config.h"
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
@@ -32,6 +33,10 @@ enum class RunResult : uint8_t {
   REFUSED,
 };
 
+/// The longest name a save takes, in characters, as for thermostats and schedules. A longer name
+/// a rule had before the limit still loads; a save of that rule is refused until it is shortened.
+static constexpr size_t NAME_MAX_LENGTH = 48;
+
 // Loads the rules from <storage>/<folder>/*.json, runs them, and edits them at run time.
 // The mutators may be called from any task: they execute on the loop task and block the caller.
 // From inside a rule's own action they refuse, the rule being driven would go away under it.
@@ -47,6 +52,10 @@ class AutomationStorage : public Component {
   /// built, an entity or a thermostat it names missing, is refused, and `error` says why.
   uint32_t add_automation(const AutomationConfig &config, std::string *error = nullptr);
   bool update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error = nullptr);
+  /// The same for a config the caller is done with: moved through to the storage, never copied, so
+  /// a rule of 16 KiB is held once on the way.
+  uint32_t add_automation(AutomationConfig &&config, std::string *error = nullptr);
+  bool update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error = nullptr);
   bool remove_automation(uint32_t id);
   /// False when no rule carries that id. `persisted` reports whether the change also reached
   /// flash: it can fail on its own, leaving the rule live but back as it was after a reboot.
@@ -58,9 +67,12 @@ class AutomationStorage : public Component {
   /// Names collide by their key, the file name before it is cut to fit; `exclude_id` never
   /// blocks itself.
   bool is_name_taken(const std::string &name, uint32_t exclude_id = 0) const;
-  /// A name is any UTF-8 text without control characters; `error` says which rule it breaks. An
-  /// update keeps a name the rule already has, whatever it is.
-  static bool check_name(const std::string &name, std::string *error = nullptr);
+  /// A name is UTF-8 text of at most NAME_MAX_LENGTH characters without control characters;
+  /// `error` says which rule it breaks. An update keeps a name the rule already has, whatever it
+  /// is, unless it is longer than that.
+  static bool check_name(std::string_view name, std::string *error = nullptr);
+  /// Whether `name` is at most NAME_MAX_LENGTH characters; `error` says it is not.
+  static bool name_fits(std::string_view name, std::string *error = nullptr);
   /// The names of the rules whose trigger or condition names the binary sensor `key` (its object
   /// id's fnv1 hash), built or not: one that found no such input still names it. Loop task, as
   /// configs().
@@ -124,8 +136,9 @@ class AutomationStorage : public Component {
   void dispatch_sensor_(sensor::Sensor *entity, float value);
 
  protected:
-  uint32_t add_automation_(const AutomationConfig &config, std::string *error);
-  bool update_automation_(uint32_t id, const AutomationConfig &new_config, std::string *error);
+  // Both take the config out of what they are given once its checks pass.
+  uint32_t add_automation_(AutomationConfig &config, std::string *error);
+  bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error);
   bool remove_automation_(uint32_t id);
   bool set_enable_automation_(uint32_t id, bool enable, bool *persisted);
   void reset_all_();

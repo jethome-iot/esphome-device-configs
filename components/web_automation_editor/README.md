@@ -12,7 +12,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [filesystem_storage_abstract, littlefs_storage, case_fold, automations, loop_job, switch_hold, web_origin_guard, web_automation_editor]
+    components: [filesystem_storage_abstract, littlefs_storage, case_fold, automations, loop_job, switch_hold, web_origin_guard, chunk_writer, web_automation_editor]
 
 web_server:
   port: 80
@@ -52,10 +52,18 @@ it, `curl` among them, are unaffected.
 Routes match on the exact URL path under `<url_prefix>/api/`, and each answers the one method
 below: anything else is `405` with an `Allow` header.
 
-Every route that touches the rules, and `entities` for the thermostats, runs its whole read or
-write on the loop task, which owns them, and answers `503 Service Unavailable` when the loop
-does not get to it within five seconds. Nothing was read or written then, and the call can
-simply be made again.
+Every route that touches the rules, and `entities` for the thermostats, reads and writes them on
+the loop task, which owns them, and answers `503 Service Unavailable` when the loop does not get to
+it within five seconds. Nothing was read or written then, and the call can
+simply be made again. A `get` whose answer did not fit the free memory is `503` too, `Device is
+low on memory; try again`, and so is a `save` whose body, or the parse of it, did not fit.
+
+The rule list, a rule, the export and a refusal go out 512 bytes at a time, so none of them needs
+a block of memory its own size, however many rules there are. `list` and `export` read the rule ids, then the rules a few at a time, so neither
+holds all of them in memory at once either. A loop task that does not take the ids is `503`; once
+they are read the answer is `200`, and a loop task that stops taking the reads, or a part that does
+not fit the free memory, ends it short of valid JSON, the first part included, and the call can be
+made again.
 
 | Method | Path | |
 |---|---|---|
@@ -66,7 +74,7 @@ simply be made again.
 | POST | `run?id=` | Plays the rule's actions now, skipping its triggers and its condition, enabled or not; a rule with a `condition` trigger plays the branch its condition gives now. Answers `{"success": true, "message": "Automation started"}` once the run has started; `409` when it cannot |
 | GET | `export` | `{"version": 1, "automations": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created |
 | GET | `entities` | `{"binary_sensors", "sensors", "switches"}`, each `[{"object_id", "name"}, ...]`, sensors with `"unit"`; internal entities and config switches are left out. `"climates"`: the thermostats, `[{"id", "name", "presets": [{"key", "name"}, ...]}, ...]`, by the id and keys a climate action names; empty on a firmware without them |
-| GET | `schema` | The trigger, condition and action types and subtypes and the cron presets the engine parses, for an editor's menus. The `climate` action only on a firmware with thermostats (`climate_hub`) |
+| GET | `schema` | The trigger, condition and action types and subtypes and the cron presets the engine parses, for an editor's menus, and `name_max_length`, the most characters a rule's name may have. The `climate` action only on a firmware with thermostats (`climate_hub`) |
 | POST | `reboot` | Answers, then `App.safe_reboot()` |
 | GET | `ping` | `{"status": "ok"}` |
 
@@ -75,9 +83,14 @@ simply be made again.
 `Empty request body`; a body over 16 KiB, the engine's own ceiling on a rule file, is `413`. A
 name another rule already owns — names collide by the file name they spell before it is cut to
 fit, so `Porch light` and `porch-LIGHT` are one, and so are `Свет` and `СВЕТ` — is refused with the
-reason, and so is a name with a control character in it. So is a rule that names something the
-device does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
-and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. The
+reason, and so is a name with a control character in it, a rule that names something the device
+does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
+and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. A name is
+at most 48 characters, counted as characters, not bytes; a longer one is `400` with
+`Name is longer than 48 characters`, checked on the parsed body before anything else. A rule an
+older firmware saved with a longer name still loads and is in the export; a save of it, or an
+import of that export, is refused until the name is shortened. A reason quotes a name whole, and a
+thermostat id or a preset key up to its first 64 bytes, ending it with `…` when it was longer. The
 engine's other refusals (a rule limit reached, a
 file the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.

@@ -638,7 +638,8 @@ void AutomationConfig::serialize(JsonObject &obj) const {
 }
 
 bool AutomationConfig::deserialize(const JsonObject &obj) {
-  if (obj["name"].isNull()) {
+  // Not as<std::string>() on anything else: it would write out a whole object or array as text.
+  if (!obj["name"].is<const char *>()) {
     return false;
   }
 
@@ -716,11 +717,11 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
   return true;
 }
 
-void AutomationConfigStorage::add_config(const AutomationConfig &config) { configs_.push_back(config); }
+void AutomationConfigStorage::add_config(AutomationConfig config) { configs_.push_back(std::move(config)); }
 
-void AutomationConfigStorage::update_config(uint8_t index, AutomationConfig *config) {
+void AutomationConfigStorage::update_config(uint8_t index, AutomationConfig config) {
   if (index < configs_.size()) {
-    configs_[index] = *config;
+    configs_[index] = std::move(config);
   }
 }
 
