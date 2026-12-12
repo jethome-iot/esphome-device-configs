@@ -1153,7 +1153,9 @@ std::vector<bool> AutomationStorage::resolve_duplicates_() {
     std::string original = cfg->name;
     for (uint32_t suffix = 2; suffix <= MAX_AUTOMATIONS + 2; suffix++) {
       std::string tail = " " + std::to_string(suffix);
-      std::string candidate = original + tail;
+      // The name gives up its end for the number, as a schedule's does: past the limit, the
+      // renamed rule could not be saved again as it is.
+      std::string candidate = case_fold::cut_chars(original, NAME_MAX_LENGTH - tail.size()) + tail;
       if (!this->is_name_taken(candidate, cfg->id)) {
         cfg->name = candidate;
         break;

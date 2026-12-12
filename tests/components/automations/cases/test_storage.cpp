@@ -538,6 +538,24 @@ TEST_F(Storage, ASecondLongNameKeepsItWholeAndTakesANumber) {
   EXPECT_TRUE(log().has(log().warnings, "Two automations named"));
 }
 
+// The number a duplicate takes stays within the limit: the name gives up its end for it, and the
+// renamed rule saves again as it is. A name from before the limit is cut the same way.
+TEST_F(Storage, ADuplicateGivesUpTheEndOfItsNameForTheNumber) {
+  const std::string full = repeat("ж", 48);
+  const std::string legacy = repeat("ф", 60);
+  write("a.json", startup_rule(full, 1));
+  write("b.json", startup_rule(full, 2));
+  write("c.json", startup_rule(legacy, 3));
+  write("d.json", startup_rule(legacy, 4));
+  boot();
+  ASSERT_EQ(engine->configs().size(), 4u);
+  for (const std::string &name : {full, repeat("ж", 46) + " 2", legacy, repeat("ф", 46) + " 2"})
+    EXPECT_NE(config(name), nullptr) << name;
+  const std::string renamed = repeat("ж", 46) + " 2";
+  std::string error;
+  EXPECT_TRUE(engine->update_automation(id_of(renamed), rule(startup_rule(renamed).c_str()), &error)) << error;
+}
+
 TEST_F(Storage, CaseFoldsInALongNameToo) {
   boot();
   ASSERT_NE(engine->add_automation(rule(startup_rule("Pump").c_str())), 0u);
