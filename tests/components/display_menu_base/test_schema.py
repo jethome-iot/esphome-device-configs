@@ -1,6 +1,8 @@
 """The YAML surface the two components add over upstream's: the options, the back action,
-the item weights and the submenu that may stay empty."""
+the item weights and the submenu that may stay empty; and our display packages built on it: the
+R6's menu order across its packages and the board page the buttons call."""
 
+import re
 import unittest
 from pathlib import Path
 
@@ -235,7 +237,8 @@ class WeightAcrossPackages(unittest.TestCase):
         self.assertEqual(self.info_rows(base, serial, network), ["Serial", "IP", "MAC"])
 
 
-DISPLAY = Path(__file__).resolve().parents[3] / "devices/JXD/packages/display"
+REPO = Path(__file__).resolve().parents[3]
+DISPLAY = REPO / "devices/JXD/packages/display"
 # The packages every device with the display carries, in the R6 LCD config's order.
 SHARED = [
     "menu.yaml",
@@ -278,6 +281,13 @@ class OurMenuPackages(unittest.TestCase):
                 item["text"]
                 for item in display_menu_base.sort_by_weight(settings["items"])
             ],
+        )
+
+    def test_the_lists_are_the_r6_lcd_configs_menu_packages(self):
+        config = (REPO / "devices/JXD/jxd-r6-e1eth-lcd.yaml").read_text()
+        self.assertEqual(
+            re.findall(r"!include \$\{display\}/(menu[\w-]*\.yaml)", config),
+            SHARED + BOARD,
         )
 
     def test_the_r6_rows_keep_their_order_wherever_the_board_packages_are_listed(self):
@@ -349,15 +359,25 @@ class BoardPage(unittest.TestCase):
             with self.subTest(id=name):
                 self.assertNotRegex(buttons, rf"\b{name}\b")
         self.assertIn("id(board_page_show)->execute()", buttons)
-        self.assertIn("id(board_page_key)->execute(", buttons)
 
     def test_the_status_page_provides_both_scripts(self):
         scripts = {
             script["id"]: script
             for script in yaml_util.load_yaml(DISPLAY / "status-page.yaml")["script"]
         }
-        self.assertIn("board_page_show", scripts)
+        self.assertNotIn("parameters", scripts["board_page_show"])
         self.assertEqual(scripts["board_page_key"]["parameters"], {"button": "string"})
+
+    def test_every_key_the_buttons_pass_is_one_the_status_page_handles(self):
+        buttons = (DISPLAY / "buttons.yaml").read_text()
+        passed = re.findall(r'id\(board_page_key\)->execute\("(\w+)"\)', buttons)
+        self.assertEqual(sorted(passed), ["center", "down", "left", "right", "up"])
+        # The keys the branch conditions of board_page_key test, not the ones the branches use.
+        conditions = re.findall(
+            r"if \((.*)\) \{", (DISPLAY / "status-page.yaml").read_text()
+        )
+        handled = set(re.findall(r'button == "(\w+)"', " ".join(conditions)))
+        self.assertEqual(handled, set(passed))
 
 
 if __name__ == "__main__":

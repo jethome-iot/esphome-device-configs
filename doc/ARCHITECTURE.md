@@ -20,8 +20,8 @@ role:
 | Directory            | Contents |
 | -------------------- | -------- |
 | `packages/boards/`   | Platform and the chips sitting on each board — `jxd-cpu-e1eth.yaml` (ESP32, api/provisioning/ota/logger/web_server, TMP102, LED, FN button, the identity EEPROM) and `jxd-d6-r6-rev1.2.yaml` (PCA9554 expander, 6 relays, 6 inputs, DS2484 1-Wire bridge) |
-| `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update` |
-| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the relay board's rows: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml`, `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
+| `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `modbus-tcp`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update` |
+| `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the rows of the relay board and its features: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml`, `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
 | `packages/qemu/`     | Overlays that `scripts/qemu.sh` layers over the real config to run it in the emulator — never part of a firmware build |
 
 Shared code and tooling stay at the repository root:
@@ -42,11 +42,19 @@ Shared code and tooling stay at the repository root:
   `group_relays` and `group_inputs` in `boards/jxd-d6-r6-rev1.2.yaml`, `group_temperature` in
   `features/temperature.yaml`, `group_climate` in `features/climates.yaml`, `group_modbus` in
   `features/modbus-server.yaml`, `group_modbus_tcp` in `features/modbus-tcp.yaml`. Every
-  visible entity names one; `features/virtual-inputs.yaml`
-  puts its inputs in `group_inputs`, so it needs the relay board as well.
+  visible entity names one.
+- Of the feature packages, these need the relay board, directly or through `temps`:
+  `features/virtual-inputs.yaml` (its inputs sit in `group_inputs`), `features/temperature.yaml`
+  (the 1-Wire bus `one_wire_bus`) and `features/modbus-server.yaml` (the relays and inputs it
+  maps), with `features/modbus-tcp.yaml` on top of it. `features/temperature.yaml` also needs
+  `features/web-device-dashboard.yaml`, whose `dallas_scan_id` it sets;
+  `features/modbus-server.yaml`, `features/status-led.yaml` and `features/reboot-required.yaml`
+  need `features/temperature.yaml` for `temps`, and `features/status-led.yaml` needs
+  `features/climates.yaml` as well.
 - `relays`, `inputs` (`boards/jxd-d6-r6-rev1.2.yaml`) are `globals` that the status page and
   `display/menu-relays.yaml` iterate over. `temps` (`features/temperature.yaml`) is the
-  `dallas_scan` component; the status page, `display/menu-temperatures.yaml` and the Modbus map read the temperatures through it (`used_slots()`,
+  `dallas_scan` component; the status page, `display/menu-temperatures.yaml` and the Modbus map
+  read the temperatures through it (`used_slots()`,
   `display_name(slot)`, `sensor(slot)`, `temperature(slot)`), and `forget_temperatures` (a script)
   clears slots. `features/temperature.yaml` also hands it to the dashboard as
   `dallas_scan_id`, for `/api/device/temperature-slots`, which forgets, assigns and sets offsets
@@ -60,11 +68,11 @@ Shared code and tooling stay at the repository root:
   through two scripts the board's display package defines: `board_page_show` and
   `board_page_key(button)`. For the R6, `display/status-page.yaml` defines both.
 - `display_menu` (`display/menu.yaml`) holds Info, Settings and the Settings rows every device
-  has. The root rows of the relay board and its features come from their own packages, each with
-  its boot lambda: `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures,
-  and Settings → Temp sensors), `menu-automations.yaml`, `menu-thermostats.yaml`,
-  `menu-schedules.yaml`, and `menu-modbus.yaml` (Settings → Modbus). `info_submenu` and
-  `menu_settings_id` are extension points that these and `menu-items-network.yaml`,
+  has. The rows of the relay board and its features come from their own packages:
+  `menu-relays.yaml` (Relays, Inputs), `menu-temperatures.yaml` (Temperatures, and Settings →
+  Temp sensors), `menu-automations.yaml`, `menu-thermostats.yaml` and `menu-schedules.yaml`,
+  each filling its rows from a boot lambda, and `menu-modbus.yaml` (Settings → Modbus).
+  `info_submenu` and `menu_settings_id` are extension points that these and `menu-items-network.yaml`,
   `menu-serial.yaml`, `menu-timezone.yaml` and `menu-firmware.yaml` fill via `!extend`
   (`firmware_rollback_id`, the instance the Rollback row reads, is local to
   `menu-firmware.yaml`). Rows follow the device config's package order unless a `weight` moves
@@ -102,7 +110,8 @@ Shared code and tooling stay at the repository root:
   `switch_hold`; `display/status-page.yaml`, `display/menu-relays.yaml` and
   `features/modbus-server.yaml` call `switch_hold::` without loading it, so they count on one of
   those being in the same firmware. Each of the menu packages counts on the feature package whose
-  rows it shows.
+  rows it shows; `menu-relays.yaml` also on `features/entity-settings.yaml` and
+  `features/virtual-inputs.yaml`.
 - `schedules_engine` (`features/schedules.yaml`) is the `schedules` component: the weekly
   schedules, kept on `user_storage` under `schedules/` and read against `pcf8563_time` in local
   time. The id cannot be `schedules`, the component's C++ namespace. A schedule's actions name
