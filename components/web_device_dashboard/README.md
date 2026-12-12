@@ -14,7 +14,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [web_device_dashboard, web_origin_guard, loop_job, firmware_rollback]
+    components: [web_device_dashboard, web_origin_guard, loop_job, firmware_rollback, chunk_writer]
 
 web_server:
   port: 80

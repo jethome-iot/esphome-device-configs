@@ -42,6 +42,7 @@ external_components:
       - web_origin_guard
       - loop_job
       - firmware_rollback
+      - chunk_writer
       - dallas_scan
       - modbus_map
       - mqtt_config
