@@ -176,8 +176,8 @@ class TestSubscriptions : public MqttSubscriptions {
       this->on_heap();
     return this->heap;
   }
-  bool serialize_(const std::vector<SlotConfig> &slots, std::string &out) const override {
-    return !this->fail_serialize && MqttSubscriptions::serialize_(slots, out);
+  Serialized serialize_(const std::vector<SlotConfig> &slots, std::string &out) const override {
+    return this->fail_serialize ? Serialized::NO_MEMORY : MqttSubscriptions::serialize_(slots, out);
   }
 };
 
@@ -323,7 +323,7 @@ class SlotsTest : public ::testing::Test {
     for (size_t i = 0; i < slots.size() && i < all.size(); i++)
       all[i] = slots[i];
     std::string text;
-    ASSERT_TRUE(serialize_file(all, text));
+    ASSERT_EQ(serialize_file(all, text), Serialized::OK);
     this->plant_text(text);
   }
   void plant_text(const std::string &text) {
