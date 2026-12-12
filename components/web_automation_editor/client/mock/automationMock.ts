@@ -234,6 +234,21 @@ function validClimateAction(a: AutomationAction): boolean {
   )
 }
 
+// As the device quotes a name, a thermostat id or a preset key in a reason (automations/quoted.h):
+// its first 64 bytes of UTF-8, cut at a character boundary, and an ellipsis when it was longer.
+const QUOTED_MAX = 64
+const utf8 = new TextEncoder()
+function quoted(text: string): string {
+  let bytes = 0
+  let kept = ''
+  for (const ch of text) {
+    bytes += utf8.encode(ch).length
+    if (bytes > QUOTED_MAX) return `"${kept}\u2026"`
+    kept += ch
+  }
+  return `"${kept}"`
+}
+
 // RuntimeAutomation::build's refusal for what the mock knows: a condition trigger with no
 // condition to watch, a thermostat or a preset key that /entities does not list. "" when the
 // rule builds.
@@ -247,13 +262,13 @@ function buildError(cfg: AutomationSaveInput): string {
   for (const [label, actions] of lists) {
     for (const [i, action] of actions.entries()) {
       if (action.source !== 'climate') continue
-      const who = `thermostat "${action.climate}"`
+      const who = `thermostat ${quoted(action.climate ?? '')}`
       const thermostat = seedEntities.climates.find((c) => c.id === action.climate)
       if (!thermostat) return `${label} ${i + 1}: ${who} not found`
       // What it plays: a follow's two branches, or its one step; the device reads no others.
       for (const step of action.type === 'follow' ? [action.on, action.off] : [action]) {
         if (step?.type === 'set_preset' && !thermostat.presets.some((p) => p.key === step.preset)) {
-          return `${label} ${i + 1}: ${who} has no preset "${step.preset}"`
+          return `${label} ${i + 1}: ${who} has no preset ${quoted(step.preset ?? '')}`
         }
       }
     }
@@ -303,6 +318,8 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
+// automations' NAME_MAX_LENGTH, in characters.
+const NAME_MAX_LENGTH = 48
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -430,6 +447,11 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         } catch {
           return { status: 400, body: { success: false, error: 'JSON parse error' } }
         }
+        // As the device: a name's length in characters, checked on the parsed body before the rule.
+        const name = (parsed as { name?: unknown } | null)?.name
+        if (typeof name === 'string' && [...name].length > NAME_MAX_LENGTH) {
+          return { status: 400, body: { success: false, error: 'Name is longer than 48 characters' } }
+        }
         if (!validRule(parsed)) {
           return { status: 400, body: { success: false, error: 'Failed to parse automation config' } }
         }
@@ -439,7 +461,7 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         if (isNameTaken(cfg.name, cfg.id, automations)) {
           return {
             status: 400,
-            body: { success: false, error: `An automation named "${cfg.name}" already exists` }
+            body: { success: false, error: `An automation named ${quoted(cfg.name)} already exists` }
           }
         }
         if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {

@@ -257,6 +257,10 @@ so are its listener and the one that turns away a client past the limit.
   from the validated config and takes 8192, upstream's default for that key, when it is absent;
   and the line `components/automations/README.md`, `components/web_automation_editor/README.md`
   and `doc/DEVELOPMENT.md` tell users to add: a new size goes into all of them.
+- `components/chunk_writer` sends an answer with `httpd_resp_send_chunk` and so never goes through
+  `web_server_idf`'s `send()`, which adds `DefaultHeaders`: it sets the one header upstream's
+  `web_server_base` registers there, `Access-Control-Allow-Origin: *`, itself. A header upstream adds
+  to that list goes into `ChunkWriter` too.
 - Our components read an entity's name through `get_name_progmem().ram_ref()` (and log it through
   `get_log_name()`), since ESPHome 2026.11 deprecates `get_name()`. `ram_ref()` exists only where
   entity names live in RAM, which is every platform but ESP8266; this firmware builds for ESP32

@@ -25,9 +25,10 @@ info:
     `411` without one.
 
     Every route that reads or changes the thermostats runs on the device's
-    main loop, so an answer describes what actually happened; `503` means the
-    loop did not get to the request within five seconds and nothing changed.
-    `/schema` and `/ping` never wait for the loop.
+    main loop, so an answer describes what actually happened. `503` means
+    nothing changed and the request can be made again; its error says why
+    (the `Busy` response lists the causes). `/schema` and `/ping` never wait
+    for the loop.
 
     A request whose `Host` header does not name the device, or whose `Origin`
     header is not that `Host`, is answered `403` before it reaches a route: the
@@ -1421,14 +1422,31 @@ components:
             success: false
             error: Less than 64 KiB is free on the storage; delete gain sets or files to make room for another
     Busy:
-      description: The main loop did not take the request in time. Nothing was read or written; ask again.
+      description: >-
+        The main loop did not take the request in time (`Device busy`); the
+        answer of `/list` or `/status`, or a JSON body or the parse of it, did
+        not fit the free memory (`Device is low on memory; try again`); or
+        `/gains/rename` or `/gains/delete` came while the gain sets of any
+        thermostat were open for a reading, a `/gains` listing still going out
+        among them (`The gain sets are being read; try again`). Nothing was
+        changed; ask again.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
-          example:
-            success: false
-            error: Device busy
+          examples:
+            busy:
+              value:
+                success: false
+                error: Device busy
+            lowMemory:
+              value:
+                success: false
+                error: Device is low on memory; try again
+            setsBeingRead:
+              value:
+                success: false
+                error: The gain sets are being read; try again
 
   schemas:
     Id:

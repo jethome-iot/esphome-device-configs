@@ -61,6 +61,13 @@ class TestEngine : public automations::AutomationStorage {
     this->automations_.clear();
     this->config_storage_.clear();
   }
+  // A rule read from its file as a boot reads it, past the checks a save makes: one an older
+  // firmware wrote.
+  void load_file(const std::string &path) {
+    ASSERT_TRUE(this->load_automation_from_file_(path)) << path;
+    automations::AutomationConfig *config = this->config_storage_.get_config(this->config_storage_.size() - 1);
+    this->automations_.push_back(automations::RuntimeAutomation::build(this, *config, &config->build_error));
+  }
 
   // A host build has one task, so every job runs inline and a handler that read the list where
   // it stands would answer exactly like one that handed the read over. What crossed is counted
@@ -71,9 +78,13 @@ class TestEngine : public automations::AutomationStorage {
   bool loop_busy{false};
   // The clock a run's start is stamped on, moved by the test.
   uint64_t uptime{0};
+  // Called with the job's number before it runs: what the loop task did between two jobs.
+  std::function<void(int)> before_job;
 
   bool run_on_loop(std::function<bool()> &&job) override {
     this->jobs++;
+    if (this->before_job)
+      this->before_job(this->jobs);
     if (this->loop_busy)
       return false;
     return automations::AutomationStorage::run_on_loop(std::move(job));
@@ -139,14 +150,19 @@ inline std::string add_thermostat(const char *name) {
   return created.id;
 }
 
-// The editor with the reboot held back: App.safe_reboot() would end the process.
+// The editor with the reboot held back: App.safe_reboot() would end the process. `allocator`, when
+// set, is what the body and its parse draw on.
 class TestEditor : public WebAutomationEditor {
  public:
   using WebAutomationEditor::WebAutomationEditor;
   int reboots{0};
+  ArduinoJson::Allocator *allocator{nullptr};
 
  protected:
   void reboot_() override { this->reboots++; }
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->allocator != nullptr ? this->allocator : WebAutomationEditor::json_allocator_();
+  }
 };
 
 // One answered request: whether a handler claimed it, and what it said.

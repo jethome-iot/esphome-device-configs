@@ -33,6 +33,7 @@ external_components:
       - switch_hold
       - web_schedule_editor
       - web_origin_guard
+      - chunk_writer
   - source: ../../harness/components
     components: [dir_storage, web_server_base]
 

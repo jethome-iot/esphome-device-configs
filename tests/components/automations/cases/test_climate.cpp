@@ -627,6 +627,26 @@ TEST_F(ClimateRules, TheEngineSetsUpAfterTheHub) {
   EXPECT_LT(engine->get_setup_priority(), hub().get_setup_priority());
 }
 
+// A thermostat id or a preset key no thermostat could have, however long, is quoted in part: the
+// reason names it without growing into a block the size of the rule.
+TEST_F(ClimateRules, AReasonQuotesALongIdInPart) {
+  engine->setup();
+  const std::string id(10000, 'x');
+  std::string error;
+  EXPECT_EQ(engine->add_automation(
+                rule(at_startup(R"({"source":"climate","type":"turn_on","climate":")" + id + R"("})")), &error),
+            0u);
+  EXPECT_EQ(error, "Action 1: thermostat \"" + std::string(64, 'x') + "\u2026\" not found");
+
+  const std::string key(10000, 'k');
+  EXPECT_EQ(engine->add_automation(
+                rule(at_startup(R"({"source":"climate","type":"set_preset","climate":"living-room","preset":")" + key +
+                                R"("})")),
+                &error),
+            0u);
+  EXPECT_EQ(error, R"(Action 1: thermostat "living-room" has no preset ")" + std::string(64, 'k') + "\u2026\"");
+}
+
 TEST_F(ClimateRules, ASaveNamingWhatIsNotThereIsRefusedWithTheReason) {
   engine->setup();
   std::string error;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -273,6 +274,37 @@ inline std::string with(const char *json, const std::string &fields) {
   return out;
 }
 
+// The editor with its heap seam taken: `allocator`, when set, is what the body and its parse draw on.
+class TestEditor : public WebClimateEditor {
+ public:
+  using WebClimateEditor::WebClimateEditor;
+  ArduinoJson::Allocator *allocator{nullptr};
+
+ protected:
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->allocator != nullptr ? this->allocator : WebClimateEditor::json_allocator_();
+  }
+};
+
+// A heap that hands out `left` bytes in all, then refuses.
+struct BudgetAllocator : ArduinoJson::Allocator {
+  explicit BudgetAllocator(size_t budget) : left(budget) {}
+  void *allocate(size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return realloc(ptr, size);
+  }
+  size_t left;
+};
+
 // The editor over the process's hub over a temporary directory, reached through the harness's
 // web_server_base stand-in exactly as a request from the network would reach it.
 class Editor : public ::testing::Test {
@@ -291,7 +323,7 @@ class Editor : public ::testing::Test {
     hub().reset();
     hub().setup();
     ASSERT_FALSE(hub().is_failed());
-    this->editor = std::make_unique<WebClimateEditor>(&this->base, &hub());
+    this->editor = std::make_unique<TestEditor>(&this->base, &hub());
     this->editor->setup();
   }
 
@@ -382,7 +414,7 @@ class Editor : public ::testing::Test {
 
   std::string base_path;
   web_server_base::WebServerBase base;
-  std::unique_ptr<WebClimateEditor> editor;
+  std::unique_ptr<TestEditor> editor;
 };
 
 }  // namespace esphome::web_climate_editor::testing

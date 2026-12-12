@@ -1,6 +1,7 @@
 #include "runtime_automation.h"
 #include <cmath>
 #include "automation_storage.h"
+#include "quoted.h"
 #include "esphome/components/switch_hold/switch_hold.h"
 #include "esphome/core/log.h"
 #ifdef USE_CLIMATE_HUB
@@ -223,7 +224,7 @@ static bool check_climate(const ClimateActionConfig &config, std::string *error)
   if (config.step.type == TypeClimateAction::FOLLOW &&
       (!check_step(config.on, true, error) || !check_step(config.off, true, error)))
     return false;
-  const std::string who = "thermostat \"" + config.climate + "\"";
+  const std::string who = "thermostat " + quoted(config.climate);
 #ifdef USE_CLIMATE_HUB
   const climate_hub::ClimateConfig *thermostat =
       global_climate_hub != nullptr ? global_climate_hub->store().get(config.climate) : nullptr;
@@ -236,7 +237,7 @@ static bool check_climate(const ClimateActionConfig &config, std::string *error)
   for (const ClimateStep *step : {follow ? &config.on : &config.step, follow ? &config.off : &config.step}) {
     if (step->type == TypeClimateAction::SET_PRESET && thermostat->find_preset(step->preset) == nullptr) {
       ESP_LOGE(TAG, "Action: thermostat '%s' has no preset '%s'", config.climate.c_str(), step->preset.c_str());
-      return fail(error, who + " has no preset \"" + step->preset + "\"");
+      return fail(error, who + " has no preset " + quoted(step->preset));
     }
   }
   return true;

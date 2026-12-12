@@ -27,9 +27,13 @@
 //    moves the revision on as a calibration does, and the answer says to what;
 //  - /ping returns {status:"ok"} (NOT the success envelope);
 //  - every route but /schema and /ping does its read or write on the device's main
-//    loop, so an answer describes what actually happened; 503 means the loop did not
-//    get to it and nothing changed. /schema and /ping answer from build-time data
-//    without waiting for the loop, so they are never 503.
+//    loop, so an answer describes what actually happened. 503 means nothing changed
+//    and the call can be made again, and its error says why: the loop did not get to
+//    it, /list's or /status's answer, a body or its parse did not fit the free memory,
+//    or /gains/rename and /gains/delete came while the gain sets of any thermostat
+//    were open for a reading, a /gains listing still going out among them. /schema and
+//    /ping answer from build-time data without waiting for the loop, so they are never
+//    503.
 import type {
   AutotuneDirection,
   AutotuneRule,

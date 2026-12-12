@@ -15,7 +15,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [filesystem_storage_abstract, littlefs_storage, case_fold, climate_hub, loop_job, switch_hold, web_origin_guard, web_climate_editor]
+    components: [filesystem_storage_abstract, littlefs_storage, case_fold, climate_hub, loop_job, switch_hold, web_origin_guard, chunk_writer, web_climate_editor]
 
 web_server:
   port: 80
@@ -59,7 +59,10 @@ Every route that touches the thermostats runs its whole read or write on the loo
 owns them, and answers `503 Service Unavailable` when the loop does not get to it within five
 seconds. Nothing was read or written then, and the call can simply be made again. `schema` and
 `ping` answer from build-time data and never wait for the loop. `gains` opens the sets file on the
-loop task and reads it as the answer goes out, a set at a time.
+loop task and reads it as the answer goes out, a set at a time. `list` and `status` go out 512
+bytes at a time, so neither needs a block of memory its own size; one whose answer did not fit
+the free memory is `503` too, `Device is low on memory; try again`, and so is a request whose JSON
+body, or the parse of it, did not fit.
 
 | Method | Path | |
 |---|---|---|
@@ -344,7 +347,9 @@ or `rule` it does not know, a body that is not a JSON object with a string `name
   calibration is running; apply a gain set once it ends or is cancelled`); for `gains/derive`, a
   set without Ku and Pu (`This set has no Ku and Pu`). A derive whose apply is refused adds
   nothing;
-- `413` for a body over 8 KiB; `500` when the sets could not be written;
+- `413` for a body over 8 KiB; `500` when the sets could not be written; `503` for `gains/rename`
+  and `gains/delete` while the gain sets of any thermostat are open for a reading, a `gains` listing
+  still going out among them (`The gain sets are being read; try again`), nothing changed;
 - `507` for a new set, added or derived, when less than 64 KiB is free on the storage: `Less than
   64 KiB is free on the storage; delete gain sets or files to make room for another`. A
   calibration then saves no set, and its `set` stays `null`; its gains go into the thermostat all

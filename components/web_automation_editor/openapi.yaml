@@ -58,6 +58,13 @@ paths:
       tags: [read]
       operationId: listAutomations
       summary: Every rule, summarized.
+      description: >-
+        The rule ids are read first, then the rules a few at a time, sent as
+        they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed read.
       responses:
         "200":
           description: The rules.
@@ -248,6 +255,12 @@ paths:
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
         file rule by rule through `/save`, with the `id` dropped so each is created.
+        The rule ids are read first, then the rules a few at a time, sent as
+        they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed export.
       responses:
         "200":
           description: The rules.
@@ -418,15 +431,23 @@ components:
     Busy:
       description: >-
         The loop task, which owns the rules and the thermostats, did not take
-        the request within five seconds. Nothing was read or written; the call
-        can be made again.
+        the request within five seconds (`Device busy`), or a get's answer, or a
+        save's body or the parse of it, did not fit the free memory (`Device is
+        low on memory; try again`). Nothing was changed; the call can be made
+        again.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
-          example:
-            success: false
-            error: Device busy
+          examples:
+            busy:
+              value:
+                success: false
+                error: Device busy
+            lowMemory:
+              value:
+                success: false
+                error: Device is low on memory; try again
 
   schemas:
     AutomationSummary:
@@ -501,6 +522,12 @@ components:
           description: Assigned by the device; absent or `0` on create.
         name:
           type: string
+          maxLength: 48
+          description: >-
+            At most 48 characters, counted as characters, not bytes; a longer
+            one is `400` `Name is longer than 48 characters`. A rule an older
+            firmware saved with a longer name still loads and is exported, and
+            a save of it is refused until the name is shortened.
         enabled:
           type: boolean
           default: true

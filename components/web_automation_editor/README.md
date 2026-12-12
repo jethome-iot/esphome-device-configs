@@ -12,7 +12,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [filesystem_storage_abstract, littlefs_storage, case_fold, automations, loop_job, switch_hold, web_origin_guard, web_automation_editor]
+    components: [filesystem_storage_abstract, littlefs_storage, case_fold, automations, loop_job, switch_hold, web_origin_guard, chunk_writer, web_automation_editor]
 
 web_server:
   port: 80
@@ -52,10 +52,18 @@ it, `curl` among them, are unaffected.
 Routes match on the exact URL path under `<url_prefix>/api/`, and each answers the one method
 below: anything else is `405` with an `Allow` header.
 
-Every route that touches the rules, and `entities` for the thermostats, runs its whole read or
-write on the loop task, which owns them, and answers `503 Service Unavailable` when the loop
-does not get to it within five seconds. Nothing was read or written then, and the call can
-simply be made again.
+Every route that touches the rules, and `entities` for the thermostats, reads and writes them on
+the loop task, which owns them, and answers `503 Service Unavailable` when the loop does not get to
+it within five seconds. Nothing was read or written then, and the call can
+simply be made again. A `get` whose answer did not fit the free memory is `503` too, `Device is
+low on memory; try again`, and so is a `save` whose body, or the parse of it, did not fit.
+
+Answers go out 512 bytes at a time, so none needs a block of memory its own size, however many
+rules there are. `list` and `export` read the rule ids, then the rules a few at a time, so neither
+holds all of them in memory at once either. A loop task that does not take the ids is `503`; once
+they are read the answer is `200`, and a loop task that stops taking the reads, or a part that does
+not fit the free memory, ends it short of valid JSON, the first part included, and the call can be
+made again.
 
 | Method | Path | |
 |---|---|---|
@@ -75,9 +83,15 @@ simply be made again.
 `Empty request body`; a body over 16 KiB, the engine's own ceiling on a rule file, is `413`. A
 name another rule already owns — names collide by the file name they spell before it is cut to
 fit, so `Porch light` and `porch-LIGHT` are one, and so are `Свет` and `СВЕТ` — is refused with the
-reason, and so is a name with a control character in it. So is a rule that names something the
+reason, and so is a name with a control character in it. A name is at most 48 characters, counted
+as characters, not bytes; a longer one is `400` with `Name is longer than 48 characters`, checked
+on the parsed body before anything else. A rule an older firmware saved with a longer name still
+loads and is in the export; a save of it, or an import of that export, is refused until the name
+is shortened. So is a rule that names something the
 device does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
-and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. The
+and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. A reason
+quotes a name, a thermostat id or a preset key up to its first 64 bytes, and ends it with `…` when
+it was longer. The
 engine's other refusals (a rule limit reached, a
 file the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.
