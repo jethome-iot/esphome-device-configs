@@ -97,61 +97,9 @@ std::string point_at(uint16_t minute_of_week) {
          format_hhmm(minute_of_week % MINUTES_PER_DAY) + ": ";
 }
 
-// Decodes the character at `*i` and moves past it; false on anything that is not UTF-8,
-// overlong forms and surrogates included.
-bool next_char(std::string_view text, size_t *i, uint32_t *out) {
-  const auto lead = static_cast<unsigned char>(text[*i]);
-  size_t width;
-  uint32_t value;
-  uint32_t least;
-  if (lead < 0x80) {
-    *out = lead;
-    *i += 1;
-    return true;
-  }
-  if ((lead & 0xE0) == 0xC0) {
-    width = 2;
-    value = lead & 0x1F;
-    least = 0x80;
-  } else if ((lead & 0xF0) == 0xE0) {
-    width = 3;
-    value = lead & 0x0F;
-    least = 0x800;
-  } else if ((lead & 0xF8) == 0xF0) {
-    width = 4;
-    value = lead & 0x07;
-    least = 0x10000;
-  } else {
-    return false;
-  }
-  if (*i + width > text.size())
-    return false;
-  for (size_t k = 1; k < width; k++) {
-    const auto next = static_cast<unsigned char>(text[*i + k]);
-    if ((next & 0xC0) != 0x80)
-      return false;
-    value = (value << 6) | (next & 0x3F);
-  }
-  if (value < least || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
-    return false;
-  *out = value;
-  *i += width;
-  return true;
-}
-
-// The characters of `text`; false for one that is not UTF-8. `control` says whether a C0, DEL
-// or C1 character is among them.
-bool count_chars(std::string_view text, size_t *chars, bool *control) {
-  *chars = 0;
-  *control = false;
-  for (size_t i = 0; i < text.size(); (*chars)++) {
-    uint32_t c;
-    if (!next_char(text, &i, &c))
-      return false;
-    *control = *control || c < 0x20 || (c >= 0x7F && c <= 0x9F);
-  }
-  return true;
-}
+// A name's characters are counted as everywhere else on the device.
+using case_fold::count_chars;
+using case_fold::next_char;
 
 // The name rules of a mode, on a trimmed name, as the end of a sentence about it.
 bool check_mode_name(std::string_view name, const std::string &at, std::string *error) {
