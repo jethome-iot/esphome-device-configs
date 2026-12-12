@@ -25,7 +25,7 @@ void configure(Access &access) {
   access.chip.clear_writes();
 }
 
-TEST(Apply, GainsAndCalibrationGoToTheChipUnderOneUnlock) {
+TEST(Apply, GainsAndCalibrationGoToTheChipUnlocked) {
   Access access;
   configure(access);
   access.component.set_threshold_phase_loss_v(100.0f);
