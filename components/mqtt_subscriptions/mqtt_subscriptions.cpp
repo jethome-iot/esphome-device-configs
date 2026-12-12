@@ -128,6 +128,7 @@ void MqttSubscriptions::setup() {
     }
   }
   this->update_pending_();
+  this->update_answer_excess_();
   // A restore or an upload rewrites the file with no POST to say so.
   this->set_interval("mqtt-subs-check", this->check_interval_ms_, [this]() { this->check_file_(); });
 }
@@ -425,7 +426,26 @@ bool MqttSubscriptions::room_to_write_(size_t size) const {
 }
 
 size_t MqttSubscriptions::answer_document_() const {
-  return ANSWER_DOCUMENT_FIXED + this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT;
+  return ANSWER_DOCUMENT_FIXED + this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT + this->answer_excess_.load();
+}
+
+// The bytes of a slot's strings past the limits a save holds them to, which only a file written by
+// hand carries: the answer copies them beyond the share measured for a slot. The unit, checked
+// against a few short ones at a save, counts whole.
+static size_t past_limits(const SlotConfig &slot) {
+  const auto past = [](const std::string &text, size_t limit) { return text.size() > limit ? text.size() - limit : 0; };
+  return past(slot.name, SLOT_NAME_MAX) + past(slot.topic, TOPIC_MAX) + past(slot.json_path, JSON_PATH_MAX) +
+         slot.unit.size() + past(slot.payload_on, PAYLOAD_STATE_MAX) + past(slot.payload_off, PAYLOAD_STATE_MAX);
+}
+
+void MqttSubscriptions::update_answer_excess_() {
+  // The answer writes the running slots' and the saved ones' strings.
+  size_t excess = 0;
+  for (const SlotConfig &slot : this->active_)
+    excess += past_limits(slot);
+  for (const SlotConfig &slot : this->saved_)
+    excess += past_limits(slot);
+  this->answer_excess_ = excess;
 }
 
 bool MqttSubscriptions::room_to_answer() const {
@@ -536,6 +556,7 @@ void MqttSubscriptions::take_saved_(const SlotFile &file) {
     this->saved_.assign(this->max_slots_, SlotConfig{});  // the next boot would run none
   }
   this->update_pending_();
+  this->update_answer_excess_();
 }
 
 void MqttSubscriptions::check_file_() {
@@ -721,6 +742,7 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
   this->boot_notice_.clear();
   this->saved_ = std::move(next);
   this->update_pending_();
+  this->update_answer_excess_();
 
   // Worded as the broker settings' answers: the dashboard lists subscriptions, not slots.
   if (clear)
