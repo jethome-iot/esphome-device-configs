@@ -923,6 +923,12 @@ esphome:
         else
           id(reboot_reason_bits) &= ~bit;
     - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(mqtt_subs)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
+    - lambda: |-
         const uint32_t bit = 1u << 0;
         if (id(temps)->status_has_warning())
           id(sensor_fault_bits) |= bit;
