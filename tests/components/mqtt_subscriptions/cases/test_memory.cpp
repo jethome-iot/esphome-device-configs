@@ -1,5 +1,6 @@
 #include <atomic>
 #include <functional>
+#include <vector>
 #include "common.h"
 
 // ASan's hooks: every block the process takes, and the size of every block it gives back.
@@ -94,6 +95,7 @@ class MemoryTest : public SlotsTest {
     const size_t need = s.write_need_(file_size + 1024, false);
     EXPECT_LE(took, static_cast<long>(need)) << what << " " << file_size;
   }
+  long answer_peak(const std::vector<std::string> &kinds);
 };
 
 TEST_F(MemoryTest, TheWriteRoomCoversWhatAWriteTakes) {
@@ -110,6 +112,71 @@ TEST_F(MemoryTest, TheWriteRoomCoversWhatAWriteTakes) {
   for (size_t size : {2000u, 7000u})
     this->check(file_of(size, 4, true, raw), 4, longest_slot(4), "escaped");
   this->check(minimal_file(), 16, small, "minimal");
+}
+
+// The answer's document never takes more than room_to_answer() counts for it. Every slot has
+// each string at its longest and its own, as equal strings share one copy: running under its boot
+// name, saved under another, its last message read as an error, a text slot's value at its longest.
+// The host's slots and pool pages are twice and four times the device's, so what fits here fits
+// there.
+long MemoryTest::answer_peak(const std::vector<std::string> &kinds) {
+  const auto entry = [](int slot, const std::string &kind, char c) {
+    std::string text = R"({"slot":)" + std::to_string(slot) + R"(,"enabled":true,"name":")" + std::string(32, c) +
+                       R"(","topic":")" + std::string(128, c) + R"(","kind":")" + kind + R"(","json_path":")" +
+                       std::string(64, c) + R"(")";
+    if (kind == "binary_sensor")
+      text += R"(,"payload_on":")" + std::string(31, c) + R"(1","payload_off":")" + std::string(31, c) + R"(0")";
+    return text + "}";
+  };
+  const int count = static_cast<int>(kinds.size());
+  std::string text = R"({"version":1,"slots":[)";
+  for (int i = 1; i <= count; i++)
+    text += (i > 1 ? "," : "") + entry(i, kinds[i - 1], static_cast<char>('a' + i));
+  this->plant_text(text + "]}");
+  this->boot([count](TestSubscriptions &s) { s.set_max_slots(count); });
+  this->online();
+  for (int i = 1; i <= count; i++) {
+    const std::string &kind = kinds[i - 1];
+    const char c = static_cast<char>('a' + i);
+    const std::string value = kind == "text_sensor"     ? '"' + std::string(300, 'n' + i) + '"'
+                              : kind == "binary_sensor" ? '"' + std::string(31, c) + "1\""
+                                                        : std::string("12345.678");
+    this->deliver(std::string(128, c), R"({")" + std::string(64, c) + R"(":)" + value + "}");
+    this->deliver(std::string(128, c), R"({"x":")" + std::string(200, '0' + i) + R"("})");
+    EXPECT_EQ(this->post(entry(i, kind, static_cast<char>('A' + i))).result, MqttSubscriptions::Result::OK);
+  }
+  this->get();  // the look that follows a save
+  live.store(0);
+  peak.store(0);
+  counting.store(true);
+  const JsonDocument doc = this->get();
+  counting.store(false);
+  for (int i = 0; i < count; i++) {
+    JsonVariantConst slot = doc["slots"][i];
+    EXPECT_EQ(slot["status"]["state"], "error") << i + 1;
+    EXPECT_EQ(slot["status"]["raw"].as<std::string>().size(), RAW_MAX) << i + 1;
+    if (kinds[i] == "text_sensor")
+      EXPECT_EQ(slot["status"]["value"].as<std::string>().size(), TEXT_MAX) << i + 1;
+    EXPECT_TRUE(slot["pending"].as<bool>()) << i + 1;
+    EXPECT_NE(slot["entity"]["name"], slot["name"]) << i + 1;
+  }
+  // The document holds at least every value: less means the hooks counted nothing.
+  EXPECT_GT(peak.load(), static_cast<long>(count * TEXT_MAX));
+  return peak.load();
+}
+
+// One slot: the document's first pool page is most of it.
+TEST_F(MemoryTest, TheAnswerRoomCoversOneSlotsAnswer) {
+  ASSERT_TRUE(hooked());
+  const long took = this->answer_peak({"text_sensor"});  // boots the component the next line asks
+  EXPECT_LE(took, static_cast<long>(this->subs->answer_document_()));
+}
+
+// As many slots as a device has, every one a text one, the kind whose answer is the longest.
+TEST_F(MemoryTest, TheAnswerRoomCoversSixteenSlotsAnswer) {
+  ASSERT_TRUE(hooked());
+  const long took = this->answer_peak(std::vector<std::string>(16, "text_sensor"));
+  EXPECT_LE(took, static_cast<long>(this->subs->answer_document_()));
 }
 
 }  // namespace esphome::mqtt_subscriptions::testing

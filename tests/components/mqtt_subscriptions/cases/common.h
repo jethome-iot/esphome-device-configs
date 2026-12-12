@@ -144,6 +144,7 @@ class TestSubscriptions : public MqttSubscriptions {
   // Internal RAM as the device would report it; the host's default has no limit.
   using MqttSubscriptions::Heap;
   using MqttSubscriptions::write_need_;
+  using MqttSubscriptions::answer_document_;
   Heap heap{};
   // Reads of the file's bytes, so a case can tell a look from a read; looks at it, so it can tell
   // a look from none.

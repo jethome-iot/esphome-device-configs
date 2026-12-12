@@ -77,11 +77,12 @@ web_server:
       name: "MQTT"
       sorting_weight: 37
 
-# Four slots: four places in each of the three entity lists, on top of what is declared below.
+# Sixteen slots, as on the devices: sixteen places in each of the three entity lists, on top of
+# what is declared below. The cases boot four unless they set more.
 mqtt_subscriptions:
   id: mqtt_subs
   storage: test_storage
-  max_slots: 4
+  max_slots: 16
   units: ["°C", "%"]
   web_server:
     sorting_group_id: group_mqtt
