@@ -301,4 +301,19 @@ TEST(SlotFileFormat, BadEntriesGoAndTheRestStays) {
   EXPECT_EQ(file.slots[3].topic, "a+b");
 }
 
+// A hand-made file of a thousand bad entries logs a few of them and a count, not a line each:
+// a thousand lines at boot would hold the loop on the logger past the watchdog.
+TEST(SlotFileFormat, AFileOfManyBadEntriesLogsAFewAndACount) {
+  std::string text = R"({"version":1,"slots":[)";
+  for (int i = 0; i < 1000; i++)
+    text += i == 0 ? R"({"slot":99})" : R"(,{"slot":99})";
+  text += "]}";
+  ASSERT_LE(text.size(), FILE_MAX);
+  LogCapture::instance().clear();
+  const SlotFile file = parse_file(text.data(), text.size(), 4);
+  EXPECT_EQ(file.status, SlotFile::Status::OK);
+  EXPECT_EQ(LogCapture::instance().count("is past the"), DROPPED_LOGGED);
+  EXPECT_EQ(LogCapture::instance().count("992 more slot entries were dropped"), 1u);
+}
+
 }  // namespace esphome::mqtt_subscriptions::testing

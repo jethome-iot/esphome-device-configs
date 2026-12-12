@@ -251,33 +251,43 @@ SlotFile parse_file(const char *data, size_t len, size_t max_slots) {
     return out;
 
   std::vector<bool> seen(max_slots, false);
+  // A line per dropped entry up to a few, then one count: a file of a thousand bad entries would
+  // otherwise hold the loop on the logger past the watchdog, at every boot.
+  size_t dropped = 0;
+  const auto named = [&dropped]() { return ++dropped <= DROPPED_LOGGED; };
   for (JsonVariantConst entry : slots.as<JsonArrayConst>()) {
     JsonObjectConst obj = entry.as<JsonObjectConst>();
     JsonVariantConst number = obj["slot"];
     if (obj.isNull() || !number.is<int64_t>()) {
-      ESP_LOGW(TAG, "A slot entry without a slot number was dropped");
+      if (named())
+        ESP_LOGW(TAG, "A slot entry without a slot number was dropped");
       continue;
     }
     const int64_t slot_number = number.as<int64_t>();
     if (slot_number < 1 || slot_number > static_cast<int64_t>(max_slots)) {
-      ESP_LOGW(TAG, "Slot %" PRId64 " is past the %u this firmware has; it goes at the next save", slot_number,
-               static_cast<unsigned>(max_slots));
+      if (named())
+        ESP_LOGW(TAG, "Slot %" PRId64 " is past the %u this firmware has; it goes at the next save", slot_number,
+                 static_cast<unsigned>(max_slots));
       continue;
     }
     const size_t index = static_cast<size_t>(slot_number - 1);
     if (seen[index]) {
-      ESP_LOGW(TAG, "Slot %" PRId64 " is listed twice; the first entry stands", slot_number);
+      if (named())
+        ESP_LOGW(TAG, "Slot %" PRId64 " is listed twice; the first entry stands", slot_number);
       continue;
     }
     SlotConfig slot;
     if (std::string error = read_slot(obj, Source::FILE, slot); !error.empty()) {
-      ESP_LOGW(TAG, "Slot %" PRId64 " was dropped: %s", slot_number, error.c_str());
+      if (named())
+        ESP_LOGW(TAG, "Slot %" PRId64 " was dropped: %s", slot_number, error.c_str());
       continue;
     }
     slot.normalize();
     out.slots[index] = std::move(slot);
     seen[index] = true;
   }
+  if (dropped > DROPPED_LOGGED)
+    ESP_LOGW(TAG, "%u more slot entries were dropped", static_cast<unsigned>(dropped - DROPPED_LOGGED));
   out.status = SlotFile::Status::OK;
   return out;
 }
