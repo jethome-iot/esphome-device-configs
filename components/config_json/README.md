@@ -46,10 +46,10 @@ later one wins, with a warning.
 A missing file starts the type empty. A file that will not open, is empty, larger than 64 KiB or
 not parseable, or that the heap had no room to read, leaves the type at its compiled defaults and
 stays on disk as it is: edits to that type apply but are not written, since the file would lose
-every record it holds, until a boot loads it — fix or remove a damaged file on the partition and
-reboot; one the heap could not hold (`No room to read` in the log) is intact, and a reboot reads
-it again. `reset_all()` writes over it. A type that
-would serialize past that limit is not written either, and stays dirty. A save writes
+every record it holds, until a boot loads it. Fix or remove a damaged file on the partition and
+reboot. One the heap had no room for (`No room to read` in the log) is intact, and a reboot reads
+it again unless the heap is still as short. `reset_all()` writes over it. A type that would
+serialize past that limit is not written either, and stays dirty. A save writes
 `<key>.json.tmp` and renames it over the file, so a power cut mid-save keeps the last good copy.
 
 ## When the mount is not there

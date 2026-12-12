@@ -791,8 +791,8 @@ paths:
           $ref: "#/components/responses/MethodNotAllowed"
         "500":
           description: >-
-            The listing's 4 KB buffer could not be had (`Out of memory`);
-            nothing was sent, and a retry may get one.
+            The device had no memory to answer (`Out of memory`); nothing
+            was sent, and a retry may work.
           content:
             application/json:
               schema:
