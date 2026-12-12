@@ -487,6 +487,24 @@ TEST_F(ComponentTest, AnUnreadableFileThatCannotBeMovedStaysAndRunsNothing) {
   EXPECT_EQ(this->get()["file_error"], "unreadable");
 }
 
+// A file that breaks while a slot runs, found first by a save that cannot set it aside: the save
+// is refused, and the list says what the next boot runs, which is none, with a restart due.
+TEST_F(ComponentTest, ASaveThatFindsTheFileBrokenShowsWhatTheNextBootRuns) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  ASSERT_TRUE(s.active(0));
+  this->plant_text("garbage");  // no look has seen it yet
+  mkdir((this->file() + ".bad").c_str(), 0755);
+  write_text(this->file() + ".bad/keep", "x");
+  EXPECT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result, Result::STORAGE);
+  const JsonDocument doc = this->get();
+  EXPECT_EQ(doc["file_error"], "unreadable");
+  EXPECT_EQ(doc["slots"][0]["topic"], "");
+  EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
+  EXPECT_TRUE(doc["reboot_required"].as<bool>());
+  EXPECT_EQ(read_text(this->file()), "garbage");
+}
+
 // A GET looks at the file as the periodic check does: it reads it again only once it changed.
 // Reading and parsing it at every GET is what ran a board out of memory under a stalled broker.
 TEST_F(ComponentTest, AGetReadsTheFileOnlyOnceItChanged) {
