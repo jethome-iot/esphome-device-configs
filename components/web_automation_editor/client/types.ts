@@ -131,6 +131,8 @@ export interface AutomationSchema {
   conditions: Array<Record<string, unknown>>
   actions: Array<Record<string, unknown>>
   cron_presets: string[]
+  /** The most characters a rule's name may have, counted as characters. */
+  name_max_length: number
 }
 
 /** GET /export — every automation's full config; the file a client downloads and re-imports. */

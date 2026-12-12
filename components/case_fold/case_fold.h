@@ -20,7 +20,7 @@ std::string fold_case(std::string_view text);
 // overlong forms and surrogates included.
 bool next_char(std::string_view text, size_t *i, uint32_t *out);
 
-// The characters of `text`, as a name's length is counted wherever one is limited; false for one
+// The characters of `text`, as the rules and the schedules count a name's length; false for one
 // that is not UTF-8. `control` says whether a C0, DEL or C1 character is among them.
 bool count_chars(std::string_view text, size_t *chars, bool *control);
 

@@ -120,8 +120,9 @@ paths:
         existing `id` replaces that rule, renamed or not, and answers without one.
         The body is read raw, so the request needs a `Content-Type` that is not a
         form: a form-encoded body is parsed into fields by the server and answered
-        `Empty request body`. A name is any text without control characters.
-        Names collide by the file name they spell before it is cut to fit
+        `Empty request body`. A name is text of at most 48 characters, counted
+        as characters, without control characters; a longer one is refused
+        before the rest of the body (`Name is longer than 48 characters`). Names collide by the file name they spell before it is cut to fit
         (`Porch light` and `porch-LIGHT` are one, and so are `Свет` and
         `СВЕТ`), and a name another rule owns,
         or one with a control character, is refused with the reason. So is a
@@ -305,8 +306,9 @@ paths:
       operationId: getSchema
       summary: What an editor may offer.
       description: >-
-        The trigger, condition and action types with their subtypes, and the
-        cron presets, as the engine parses them. A static catalog for menus.
+        The trigger, condition and action types with their subtypes, the cron
+        presets, as the engine parses them, and the longest name a save takes.
+        A static catalog for menus.
         The `climate` action is offered only on a firmware with thermostats.
       responses:
         "200":
@@ -399,7 +401,8 @@ components:
     BadRequest:
       description: >-
         Bad request — a missing `id`, a body that is empty, not JSON or not a
-        rule, a name another rule owns, or a refusal from the engine.
+        rule, a name past 48 characters or one another rule owns, or a refusal
+        from the engine.
       content:
         application/json:
           schema:
@@ -522,7 +525,6 @@ components:
           description: Assigned by the device; absent or `0` on create.
         name:
           type: string
-          maxLength: 48
           description: >-
             At most 48 characters, counted as characters, not bytes; a longer
             one is `400` `Name is longer than 48 characters`. A rule an older
@@ -808,7 +810,7 @@ components:
 
     Schema:
       type: object
-      required: [triggers, conditions, actions, cron_presets]
+      required: [triggers, conditions, actions, cron_presets, name_max_length]
       properties:
         triggers:
           type: array
@@ -826,6 +828,10 @@ components:
           type: array
           items:
             type: string
+        name_max_length:
+          type: integer
+          description: The most characters a rule's name may have, counted as characters.
+          example: 48
 
     TypeEntry:
       type: object

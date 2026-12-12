@@ -143,23 +143,33 @@ TEST_F(LargeAnswers, ExportLeavesInChunksWithNoBlockOfItsSize) {
     EXPECT_EQ(rules[i]["actions"][1]["delay_ms"].as<uint32_t>(), 1000u + i * 10 + 1) << i;
 }
 
-// A rule deleted while the export walks the list is left out; the others all come.
+// A rule deleted while the export walks the list is left out if it was still to come, and the walk
+// keeps its place: the ids were taken first, so a rule deleted after it went out moves none of the
+// others, where walking the list by index would skip the one after it.
 TEST_F(LargeAnswers, ExportLeavesOutARuleDeletedOnTheWay) {
   const std::vector<uint32_t> ids = this->make_rules(40);
-  const uint32_t gone = ids[30];
+  const uint32_t ahead = ids[30];
+  const uint32_t sent = ids[0];
   const int before = this->engine->jobs;
-  // Job 1 takes the ids, job 2 the first rules; the last rules are still to come.
-  this->engine->before_job = [this, before, gone](int jobs) {
+  // Job 1 takes the ids, job 2 the first rules, job 3 the next.
+  this->engine->before_job = [this, before, ahead, sent](int jobs) {
     if (jobs == before + 2)
-      EXPECT_TRUE(this->engine->remove_automation(gone));
+      EXPECT_TRUE(this->engine->remove_automation(ahead));
+    if (jobs == before + 3)
+      EXPECT_TRUE(this->engine->remove_automation(sent));
   };
   Reply exported = this->get("export");
   this->engine->before_job = nullptr;
   ASSERT_EQ(exported.code, 200);
-  JsonArray rules = exported["automations"];
-  EXPECT_EQ(rules.size(), 39u);
-  for (JsonObject rule : rules)
-    EXPECT_NE(rule["id"].as<uint32_t>(), gone);
+  std::vector<uint32_t> want;
+  for (uint32_t id : ids) {
+    if (id != ahead)
+      want.push_back(id);
+  }
+  std::vector<uint32_t> got;
+  for (JsonObject rule : exported["automations"].as<JsonArray>())
+    got.push_back(rule["id"].as<uint32_t>());
+  EXPECT_EQ(got, want);
 }
 
 // Once the first chunk is out the status is sent: a batch the loop task never takes ends the
@@ -312,9 +322,13 @@ TEST_F(SaveFootprint, ABodyIsTakenInOneBlockOfItsSize) {
               largest_block.load(), peak_live);
   EXPECT_EQ(largest_block.load(), body.size());
   EXPECT_EQ(peak_live, body.size());
-  // Past the name limit, so refused once taken in.
+  // Past the name limit, so refused once taken in: the reason says every byte arrived in place,
+  // where a chunk lost or put in the wrong place reads as an empty body or broken JSON.
   this->editor->handleRequest(&request);
-  EXPECT_EQ(request.response_code, 400) << request.response_body;
+  ASSERT_EQ(request.response_code, 400) << request.response_body;
+  JsonDocument answer;
+  ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
+  EXPECT_EQ(answer["error"].as<std::string>(), "Name is longer than 48 characters");
 }
 
 TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
@@ -323,6 +337,8 @@ TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
     body += std::string(i > 0 ? "," : "") + R"({"source":"delay","delay_ms":1000})";
   body += "]}";
   const size_t created = this->save(body, 200);
+  // Written: the file is part of what the peak counts.
+  EXPECT_EQ(this->files(), std::vector<std::string>{"many_steps.json"});
   const size_t taken = this->save(body, 400);
   std::printf("POST save, 270 actions (%zu B): peak alive %zu new (was 146 037), %zu taken (was 63 180)\n", body.size(),
               created, taken);

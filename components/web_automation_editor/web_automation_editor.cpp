@@ -47,6 +47,7 @@ static const Route ROUTES[] = {
 
 // What the editor may offer; the engine's parsers are the authority on each word. Climate only
 // with the hub: without it a climate action never builds, so it cannot be saved.
+static_assert(automations::NAME_MAX_LENGTH == 48, "the schema below names the limit");
 static const char *const SCHEMA = R"({
   "triggers": [
     {"type": "input", "subtypes": ["press", "release", "click", "state_change"]},
@@ -73,7 +74,8 @@ static const char *const SCHEMA = R"({
 #endif
                                   R"(
   ],
-  "cron_presets": ["daily", "hourly", "every_n_minutes", "weekly", "monthly", "custom"]
+  "cron_presets": ["daily", "hourly", "every_n_minutes", "weekly", "monthly", "custom"],
+  "name_max_length": 48
 })";
 
 // web_server_idf knows a handful of codes and turns every other one into a 500; send_error_

@@ -24,7 +24,7 @@ import type {
 } from '../types'
 import type { FetchImpl } from '../automationApi'
 import { normalizeCron, validateCronExpression } from '../cron'
-import { isNameTaken, nameProblem } from '../naming'
+import { isNameTaken, NAME_MAX_LENGTH, nameFits, nameProblem } from '../naming'
 
 // The firmware does NOT store what was posted — it parses the rule and RE-SERIALISES
 // it on every read, so a cron `1,7` comes back as `*/6` and an input or switch
@@ -193,7 +193,8 @@ export const seedSchema: AutomationSchema = {
     { type: 'delay' },
     { type: 'climate', subtypes: ['turn_on', 'turn_off', 'set_preset', 'set_target', 'follow'] }
   ],
-  cron_presets: ['daily', 'hourly', 'every_n_minutes', 'weekly', 'monthly', 'custom']
+  cron_presets: ['daily', 'hourly', 'every_n_minutes', 'weekly', 'monthly', 'custom'],
+  name_max_length: NAME_MAX_LENGTH
 }
 
 // --- What the device's deserialize refuses -----------------------------------
@@ -318,8 +319,6 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
-// automations' NAME_MAX_LENGTH, in characters.
-const NAME_MAX_LENGTH = 48
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -449,8 +448,8 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         }
         // As the device: a name's length in characters, checked on the parsed body before the rule.
         const name = (parsed as { name?: unknown } | null)?.name
-        if (typeof name === 'string' && [...name].length > NAME_MAX_LENGTH) {
-          return { status: 400, body: { success: false, error: 'Name is longer than 48 characters' } }
+        if (typeof name === 'string' && !nameFits(name)) {
+          return { status: 400, body: { success: false, error: `Name is longer than ${NAME_MAX_LENGTH} characters` } }
         }
         if (!validRule(parsed)) {
           return { status: 400, body: { success: false, error: 'Failed to parse automation config' } }

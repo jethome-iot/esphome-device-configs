@@ -563,6 +563,7 @@ TEST_F(Editor, SchemaOffersOnlyWhatTheEngineParses) {
   }
   // Every word above was checked, not an empty schema.
   EXPECT_EQ(words, 38);
+  EXPECT_EQ(reply["name_max_length"].as<size_t>(), automations::NAME_MAX_LENGTH);
 }
 
 // The issue's pump, with a switch in its condition: what goes in comes back, created and replaced,

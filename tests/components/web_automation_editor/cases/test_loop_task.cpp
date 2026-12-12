@@ -2,8 +2,10 @@
 
 // The rule list belongs to the loop task: a lambda may call add_automation() or
 // remove_automation() there, and either reallocates the vector these routes walk. A request
-// arrives on the HTTP server's own task, so every route that touches the list hands its whole
-// read -- and whatever it decides from it -- over, and answers from what came back.
+// arrives on the HTTP server's own task, so every route that touches the list reads it there.
+// Get, save, run and delete hand their whole read -- and whatever they decide from it -- over in
+// one job; the list and the export take the ids in one job and the rules in the jobs after it,
+// leaving out a rule gone meanwhile.
 namespace esphome::web_automation_editor::testing {
 
 TEST_F(Editor, EveryRuleRouteGoesOverToTheLoopTask) {

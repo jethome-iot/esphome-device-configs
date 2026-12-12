@@ -62,8 +62,9 @@ overflows ESPHome's default 8192 B (#345). Below 12288 B the build warns.
 
 A name is any text in any script, without control characters, of at most 48 characters
 (characters, not bytes: 48 Cyrillic letters fit), as for thermostats and schedules. A rule an
-older firmware saved with a longer name still loads, runs and is exported; a save of it is refused
-until the name is shortened, and so is an import of it. Entities are named by their
+older firmware saved with a longer name still loads, runs, is exported and is enabled or disabled
+(`set_enable_automation`); a save of it is refused until the name is shortened, and so is an import
+of it. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
@@ -185,7 +186,8 @@ that cut.
 
 The folder is meant to be writable by hand, so what it holds is repaired at boot: a rule in a
 file named after something else is moved to its own file, a missing or repeated `id` is
-restamped, and a second rule claiming a taken name becomes `<name> 2`.
+restamped, and a second rule claiming a taken name becomes `<name> 2`, the name cut short where the
+number would take it past 48 characters.
 
 A file that is empty, larger than 16 KiB, not valid JSON, or that spells any of the words above
 in a way the engine does not know is refused whole and left exactly as it is: the log names the

@@ -191,8 +191,9 @@ Every failure is `{"success": false, "error"}`, with the sentence an editor show
 bad request, `404` for an unknown `id` or path, `405` for a `GET` or `POST` the route does not
 take, `409` for a name or a relay in use or reserved, a thermostat a newer firmware wrote or an id
 a file holds that the boot did not load, `413` for an oversized body or file, `500` when nothing
-could be written, `503` when the loop was busy and `507` at `max_controllers` or, for a new gain
-set, with less than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
+could be written, `503` when the loop was busy, an answer or a body did not fit the free memory or
+the gain sets were being read, and `507` at `max_controllers` or, for a new gain set, with less
+than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
 written`, or `Thermostat storage is not available`
 when the storage was not usable at boot — then every write gets it, a save or an import before
 its body is even read. A gain-set listing the device has no memory to answer is a `500` too,
@@ -349,8 +350,8 @@ or `rule` it does not know, a body that is not a JSON object with a string `name
   set without Ku and Pu (`This set has no Ku and Pu`). A derive whose apply is refused adds
   nothing;
 - `413` for a body over 8 KiB; `500` when the sets could not be written; `503` for `gains/rename`
-  and `gains/delete` while the gain sets of any thermostat are open for a reading, a `gains` listing
-  still going out among them (`The gain sets are being read; try again`), nothing changed;
+  and `gains/delete` while another task, a lambda's call say, has the gain sets of any thermostat
+  open for a reading (`The gain sets are being read; try again`), nothing changed;
 - `507` for a new set, added or derived, when less than 64 KiB is free on the storage: `Less than
   64 KiB is free on the storage; delete gain sets or files to make room for another`. A
   calibration then saves no set, and its `set` stays `null`; its gains go into the thermostat all

@@ -1,6 +1,7 @@
 """Folds the case of names, the same way on the device and in the dashboard's clients.
 
-Nothing to configure: a component that compares names auto-loads it.
+It also counts and cuts a name's characters for the rules and the schedules, which limit a name
+to a number of them. Nothing to configure: a component that compares or limits names auto-loads it.
 """
 
 import esphome.config_validation as cv
