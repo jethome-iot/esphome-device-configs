@@ -196,7 +196,8 @@ Shared code and tooling stay at the repository root:
   carry the reasons of features a device may leave out: each owning package sets and clears its
   own bit from `esphome: on_loop` (`features/temperature.yaml` bit 0 of both,
   `features/climates.yaml` bit 1, `boards/jxd-d3-pm3-3-rev1.2.yaml` bit 2 of
-  `sensor_fault_bits`, `features/mqtt.yaml` bit 1 of `reboot_reason_bits`), so the status LED and
+  `sensor_fault_bits`, `features/mqtt.yaml` bit 1 and `features/mqtt-subscriptions.yaml` bit 2 of `reboot_reason_bits`),
+  so the status LED and
   `reboot_required` name none of those features. A new reason takes the next free bit, listed in
   the CPU package.
 - `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a

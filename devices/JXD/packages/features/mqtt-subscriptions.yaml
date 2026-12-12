@@ -17,3 +17,14 @@ mqtt_subscriptions:
   web_server:
     sorting_group_id: group_mqtt
     sorting_weight: 1
+
+# Its bit in the CPU package's reboot_reason_bits, every pass as the readers check it: saved
+# slots that differ from the ones running, or slots suspended after repeated crashes.
+esphome:
+  on_loop:
+    - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(mqtt_subs)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
