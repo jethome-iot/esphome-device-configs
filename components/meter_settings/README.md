@@ -88,17 +88,17 @@ user set; a field left out takes the YAML value:
 {"version": 1, "records": [{"phase": "A", "turns": 2998.5, "phase_shift": 0.12, "pga": "auto"}]}
 ```
 
-`turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`,
-`1x`, `2x` and `4x`. A record that breaks a rule is skipped and the rest load; of two records for
-one phase the later runs. A file that held such a record, a second record for a phase, a key this
-firmware does not know or a newer version is not written over: its records run, and changes and
-resets are refused until it is fixed and the device rebooted, since a write would drop the rest. A
-record the chip refuses at boot, and every record while the meter failed
-its own setup, are kept but not applied: the phase runs its YAML values, the dashboard shows the
-record stored and not applied, and every later write of the file keeps it, so a chip that refused
-once can take it at the next boot. A change or a reset on the phase settles it. A record for a phase
-without a transformer is kept in the file the same way and not run; the dashboard does not list such
-a phase, and changes and resets refuse it.
+`turns` is above 0 and at most 100000, `phase_shift` a number of degrees, `pga` one of `auto`, `1x`,
+`2x` and `4x`. A record that breaks a rule is skipped and the rest load; of two records for one
+phase the later runs. A file that held such a record, a second record for a phase, a key this
+firmware does not know or a `version` other than the number 1 is not written over: its records run,
+and changes and resets are refused until it is fixed and the device rebooted, since a write would
+drop the rest. A file without a `version` is version 1. A record the chip refuses at boot, and every
+record while the meter failed its own setup, are kept but not applied: the phase runs its YAML
+values, the dashboard shows the record stored and not applied, and every later write of the file
+keeps it, so a chip that refused once can take it at the next boot. A change or a reset on the phase
+settles it. A record for a phase without a transformer is kept in the file the same way and not run;
+the dashboard does not list such a phase, and changes and resets refuse it.
 
 Without the file every phase runs its YAML values. A file that is there but does not load leaves
 every phase at its YAML values too, and is not written over: changes and resets are refused until

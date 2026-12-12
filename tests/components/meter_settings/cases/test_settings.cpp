@@ -140,6 +140,10 @@ TEST_F(Settings, AFileThatDidNotLoadWholeRunsItsRecordsAndIsNotWrittenOver) {
       R"({"version":"2","records":[{"phase":"B","turns":1500}]})",
       R"({"version":0,"records":[{"phase":"B","turns":1500}]})",
       R"({"version":null,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":1.0,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":-1,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":4294967297,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":true,"records":[{"phase":"B","turns":1500}]})",
       R"({"version":1,"records":[{"phase":"B","turns":2000},{"phase":"B","turns":1500}]})",
   };
   for (const char *text : files) {
