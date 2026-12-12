@@ -74,6 +74,8 @@ const loads = (record: Partial<MeterTransformer>): boolean => {
     (record.pga === undefined || isPga(record.pga))
   )
 }
+// ArduinoJson writes a float with at most 6 decimals: 0.05, not Math.fround's 0.05000000074505806.
+const onWire = (value: number): number => Number(value.toFixed(6))
 // The ADC takes 720 mV rms at its input.
 const ADC_INPUT_MAX_VRMS = 0.72
 
@@ -138,14 +140,19 @@ export function createMeterMock(options: MeterMockOptions) {
   const refuse = (status: number, error: string): MockReply => ({ status, body: { success: false, error } })
 
   function settings(): MeterSettings {
-    const phases: MeterPhase[] = options.phases.map((m) => ({
-      phase: m.phase,
-      ...(waiting.has(m.phase) ? m.defaults : merge(m, records.get(m.phase))),
-      defaults: { ...m.defaults },
-      stored: records.has(m.phase),
-      applied: !waiting.has(m.phase)
-    }))
-    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: maxShift }, can_save: fileLoaded }
+    const phases: MeterPhase[] = options.phases.map((m) => {
+      const runs = waiting.has(m.phase) ? m.defaults : merge(m, records.get(m.phase))
+      return {
+        phase: m.phase,
+        ...runs,
+        turns: onWire(runs.turns),
+        phase_shift: onWire(runs.phase_shift),
+        defaults: { ...m.defaults },
+        stored: records.has(m.phase),
+        applied: !waiting.has(m.phase)
+      }
+    })
+    return { phases, limits: { turns_max: MAX_TURNS, phase_shift_max: onWire(maxShift) }, can_save: fileLoaded }
   }
   const ok = (): MockReply => ({ status: 200, body: settings() as unknown as Record<string, unknown> })
 

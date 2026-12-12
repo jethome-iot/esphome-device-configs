@@ -76,7 +76,8 @@ class MeterSettings : public Component {
   /// The phase's transformer as set: the record over the YAML values. active() says what runs.
   Setting setting(uint8_t phase) const;
   /// What the meter runs on the phase now: the setting, unless the chip did not take a record kept
-  /// at boot. Without a working meter, the YAML values.
+  /// at boot or the meter's set_current_transformer action wrote it since. Without a working meter,
+  /// the YAML values.
   Setting active(uint8_t phase) const;
   /// The phase has a record: the one meter.json loaded, or a change since, kept or not.
   bool stored(uint8_t phase) const { return !this->file_.record(phase).empty(); }
