@@ -200,8 +200,9 @@ word and the file. Nothing is loaded from it, so a rule with one typo never runs
 says — and a repair never writes the engine's guess over what its author wrote.
 
 A removal or a rename that the partition refuses to carry out leaves the file empty rather than
-whole, so the rule does not come back at the next boot. A name short enough to be that file
-stays taken until it is deleted by hand.
+whole, so the rule does not come back at the next boot; when the file cannot be blanked either, the
+removal or the update says so (`persisted` false), and the rule does come back. A name short enough
+to be that file stays taken until it is deleted by hand.
 
 ## Memory
 
@@ -234,8 +235,10 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   three times what the rule holds in memory (its config, the rule built from it and the document
   its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
   after a boot that loaded rules up to its floor: what a save keeps, the next boot loads. An update
-  that holds no more than the rule it replaces takes no room, so a rule can always be switched off
-  or cut down. The reason is `Not enough free memory on the device to save this rule`.
+  that holds no more than the rule it replaces takes no room, so switching a rule off or cutting it
+  down is never refused for the 98 KiB; its file is still written first, and a document the memory
+  cannot hold refuses it then (see the API below). The reason is `Not enough free memory on the
+  device to save this rule`.
 
 What the rules take, measured on a JXD-R6-E1ETH-LCD with rules of 339 bytes and an API client, an
 `/events` stream and a dashboard poll connected (bytes of internal RAM):
@@ -283,9 +286,18 @@ callback, say) they refuse and return false.
 
 - `add_automation(config, &error)`: the assigned id, `0` on failure; `error`, when given, says
   why the rule cannot be built, when that is why, that memory is short (`NO_MEMORY_TO_SAVE`), or
-  that files wait on flash (`files_wait_reason()`)
-- `update_automation(id, config, &error)`, the same, the room weighed only when the rule grows, and
-  files waiting on flash refuse it only when it moves the rule to another file; `remove_automation(id)`
+  that files wait on flash (`files_wait_reason()`), or that its file could not be written
+  (`NOT_WRITTEN`): the partition refused it, or the memory could not hold its document. The file is
+  written before the rule is put in place, the folder made again if it is gone, so a refused add
+  leaves nothing behind
+- `update_automation(id, config, &error, persisted = nullptr)`, the same, the room weighed only when
+  the rule grows, and files waiting on flash refuse it only when it moves the rule to another file;
+  a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
+  rename left the old file whole, neither removed nor blanked: the rule comes back under its old
+  name at the next boot
+- `remove_automation(id, persisted = nullptr)`: the rule goes from memory either way; `persisted`
+  says whether its file is gone, or blanked so the loader refuses it. When it is neither, the rule
+  comes back at the next boot
 - `has_room_to_save(config, replaced = nullptr)`: whether a save of it keeps the room above,
   counting what the rule it replaces frees; true for an update that does not grow it
 - `left_on_flash()`: the files the boot left on flash for lack of memory, less those deleted or

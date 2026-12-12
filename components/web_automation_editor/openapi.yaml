@@ -197,6 +197,18 @@ paths:
                     error: >-
                       1 saved rule was not loaded for lack of memory; delete it,
                       or make room and restart, before adding or renaming a rule
+        "500":
+          description: >-
+            The rule's file could not be written, the partition refusing it or
+            the memory unable to hold its document; nothing changed. The file
+            is written before the rule is put in place.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                success: false
+                error: The automation's file could not be written
 
   /delete:
     post:
@@ -207,7 +219,13 @@ paths:
         - $ref: "#/components/parameters/IdQuery"
       responses:
         "200":
-          $ref: "#/components/responses/Success"
+          description: >-
+            Removed. `persisted` is false when the rule's file could be neither
+            removed nor blanked: the rule comes back at the next boot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -747,10 +765,19 @@ components:
           enum: [true]
         message:
           type: string
-          enum: [Automation created, Automation updated]
+          enum:
+            - Automation created
+            - Automation updated
+            - Automation updated; its old file could not be removed, so it comes back under its old name at the next boot
         id:
           type: integer
           description: The assigned id; present on create only.
+        persisted:
+          type: boolean
+          description: >-
+            On update only: false when a rename left the old file neither
+            removed nor blanked, so the rule comes back under its old name at
+            the next boot.
       example:
         success: true
         message: Automation created
@@ -889,6 +916,26 @@ components:
           items:
             type: string
 
+    DeleteResult:
+      type: object
+      required: [success, message, persisted]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+          enum:
+            - Automation deleted
+            - Automation deleted; its file could not be removed, so it comes back at the next boot
+        persisted:
+          type: boolean
+          description: Whether the rule stays deleted after a reboot.
+      example:
+        success: true
+        message: Automation deleted
+        persisted: true
+
     SuccessEnvelope:
       type: object
       required: [success, message]
@@ -900,7 +947,7 @@ components:
           type: string
       example:
         success: true
-        message: Automation deleted
+        message: Automation started
 
     ErrorEnvelope:
       type: object

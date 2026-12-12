@@ -86,6 +86,72 @@ TEST_F(Editor, SaveCreatesARuleTheOtherRoutesThenSee) {
   EXPECT_EQ(this->files(), std::vector<std::string>{"fan_on_when_hot.json"});
 }
 
+// As the other stores answer it: a save whose file the folder refuses is a 500 and changes nothing,
+// a create or an update alike.
+TEST_F(Editor, ASaveTheFolderRefusesIs500AndChangesNothing) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  std::string other = PORCH_LIGHT;
+  other.replace(other.find("Porch light"), 11, "Hall light");
+  std::string renamed = other;
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  chmod(this->rules().c_str(), 0500);
+  for (const std::string &body : {other, renamed}) {
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, 500) << reply.body;
+    EXPECT_EQ(reply.error(), "The automation's file could not be written");
+  }
+  chmod(this->rules().c_str(), 0755);
+  Reply list = this->get("list");
+  ASSERT_EQ(list["automations"].size(), 1u);
+  EXPECT_EQ(list["automations"][0]["name"].as<std::string>(), "Porch light");
+  EXPECT_EQ(this->files(), std::vector<std::string>{"porch_light.json"});
+}
+
+// A delete is done whatever the flash does; the answer says whether it lasts, as the thermostats'
+// and the schedules' do.
+TEST_F(Editor, ADeleteThatCannotReachItsFileSaysItComesBack) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  chmod(this->rules().c_str(), 0500);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0444);
+  Reply reply = this->post("delete?id=" + std::to_string(id));
+  chmod(this->rules().c_str(), 0755);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0644);
+  EXPECT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(reply.message(), "Automation deleted; its file could not be removed, so it comes back at the next boot");
+  ASSERT_TRUE(reply.json["persisted"].is<bool>()) << reply.body;
+  EXPECT_FALSE(reply.json["persisted"].as<bool>()) << reply.body;
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+}
+
+// A rename whose old file can be neither removed nor blanked is saved, and says the rule comes back
+// under its old name at the next boot, as a delete says it.
+TEST_F(Editor, ARenameThatCannotDropTheOldFileSaysItComesBack) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  this->engine->undeletable.push_back("porch_light.json");
+  chmod((this->rules() + "/porch_light.json").c_str(), 0444);
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  renamed.replace(renamed.find("Porch light"), 11, "Hall light");
+  Reply reply = this->post("save", renamed);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0644);
+  this->engine->undeletable.clear();
+  ASSERT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(reply.message(),
+            "Automation updated; its old file could not be removed, so it comes back under its old name at the next "
+            "boot");
+  ASSERT_TRUE(reply.json["persisted"].is<bool>()) << reply.body;
+  EXPECT_FALSE(reply.json["persisted"].as<bool>());
+}
+
 TEST_F(Editor, SaveWithAnIdUpdatesThatRule) {
   const uint32_t id = this->create(PORCH_LIGHT);
   ASSERT_GT(id, 0u);
@@ -97,6 +163,7 @@ TEST_F(Editor, SaveWithAnIdUpdatesThatRule) {
   ASSERT_EQ(reply.code, 200) << reply.body;
   EXPECT_EQ(reply.message(), "Automation updated");
   EXPECT_FALSE(reply.json["id"].is<uint32_t>());
+  EXPECT_TRUE(reply.json["persisted"].as<bool>()) << reply.body;
 
   Reply list = this->get("list");
   ASSERT_EQ(list["automations"].size(), 1u);
@@ -392,6 +459,7 @@ TEST_F(Editor, DeleteRemovesTheRuleAndItsFile) {
   Reply reply = this->post("delete?id=" + std::to_string(id));
   EXPECT_EQ(reply.code, 200) << reply.body;
   EXPECT_EQ(reply.message(), "Automation deleted");
+  EXPECT_TRUE(reply.json["persisted"].as<bool>()) << reply.body;
   EXPECT_TRUE(this->files().empty());
   EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
 

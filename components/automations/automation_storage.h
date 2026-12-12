@@ -56,6 +56,8 @@ static constexpr size_t SAVE_HEAP_FACTOR = 3;
 extern const char *const NO_MEMORY_TO_SAVE;
 /// How the reason an add or a rename is refused with while files wait on flash ends.
 extern const char *const FILES_WAIT_REASON_END;
+/// The reason an add or an update whose file could not be written is refused with: nothing changed.
+extern const char *const NOT_WRITTEN;
 
 /// Internal RAM as heap_caps reports it.
 struct HeapRoom {
@@ -75,14 +77,21 @@ class AutomationStorage : public Component {
   float get_setup_priority() const override { return setup_priority::DATA - 1; }
 
   /// Returns the assigned id, 0 on failure. The config's own id is ignored. A rule that cannot be
-  /// built, an entity or a thermostat it names missing, is refused, and `error` says why.
+  /// built, an entity or a thermostat it names missing, is refused, and `error` says why. Both write
+  /// the rule's file before they change the rule in memory: a write that fails (NOT_WRITTEN) leaves
+  /// it as it was. An update's `persisted` is false when a rename left the old file whole, neither
+  /// removed nor blanked: the rule comes back under its old name at the next boot.
   uint32_t add_automation(const AutomationConfig &config, std::string *error = nullptr);
-  bool update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error = nullptr);
+  bool update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error = nullptr,
+                         bool *persisted = nullptr);
   /// The same for a config the caller is done with: moved through to the storage, never copied, so
   /// a rule of 16 KiB is held once on the way.
   uint32_t add_automation(AutomationConfig &&config, std::string *error = nullptr);
-  bool update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error = nullptr);
-  bool remove_automation(uint32_t id);
+  bool update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error = nullptr,
+                         bool *persisted = nullptr);
+  /// False when no rule carries that id. `persisted` reports whether the rule's file is gone: when
+  /// it can be neither removed nor blanked, the rule comes back at the next boot.
+  bool remove_automation(uint32_t id, bool *persisted = nullptr);
   /// False when no rule carries that id. `persisted` reports whether the change also reached
   /// flash: it can fail on its own, leaving the rule live but back as it was after a reboot.
   bool set_enable_automation(uint32_t id, bool enable, bool *persisted = nullptr);
@@ -179,8 +188,8 @@ class AutomationStorage : public Component {
   void leave_on_flash_(const std::string &filename);
   // Both take the config out of what they are given once its checks pass.
   uint32_t add_automation_(AutomationConfig &config, std::string *error);
-  bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error);
-  bool remove_automation_(uint32_t id);
+  bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error, bool *persisted);
+  bool remove_automation_(uint32_t id, bool *persisted);
   bool set_enable_automation_(uint32_t id, bool enable, bool *persisted);
   void reset_all_();
   RunResult run_automation_(uint32_t id);
@@ -229,7 +238,8 @@ class AutomationStorage : public Component {
   bool load_automation_from_file_(const std::string &filepath, bool *no_memory = nullptr);
   bool fits_a_file_(const AutomationConfig &config) const;
   bool save_automation_to_file_(const AutomationConfig &config);
-  void delete_file_(const std::string &filename);
+  // Whether the file is gone, or blank so the loader refuses it: either way the rule stays deleted.
+  bool delete_file_(const std::string &filename);
   // Seam: no host filesystem lets a test refuse one file, and that is the case worth testing.
   virtual bool remove_file_(const std::string &filepath);
   std::vector<bool> resolve_duplicates_();

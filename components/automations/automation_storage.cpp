@@ -31,6 +31,7 @@ static const char *const TAG = "automations";
 
 const char *const NO_MEMORY_TO_SAVE = "Not enough free memory on the device to save this rule";
 const char *const FILES_WAIT_REASON_END = ", or make room and restart, before adding or renaming a rule";
+const char *const NOT_WRITTEN = "The automation's file could not be written";
 
 // AutomationConfigStorage indexes by uint8_t.
 static const uint32_t MAX_AUTOMATIONS = 255;
@@ -659,22 +660,31 @@ uint32_t AutomationStorage::add_automation(AutomationConfig &&config, std::strin
   return ran ? *assigned : 0;
 }
 
-bool AutomationStorage::update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error) {
-  return this->update_automation(id, AutomationConfig(new_config), error);
+bool AutomationStorage::update_automation(uint32_t id, const AutomationConfig &new_config, std::string *error,
+                                          bool *persisted) {
+  return this->update_automation(id, AutomationConfig(new_config), error, persisted);
 }
 
-bool AutomationStorage::update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error) {
+bool AutomationStorage::update_automation(uint32_t id, AutomationConfig &&new_config, std::string *error,
+                                          bool *persisted) {
   auto copy = std::make_shared<AutomationConfig>(std::move(new_config));
   auto why = std::make_shared<std::string>();
-  const bool ok =
-      this->run_on_loop_([this, id, copy, why]() { return this->update_automation_(id, *copy, why.get()); });
+  auto lasts = std::make_shared<bool>(false);
+  const bool ok = this->run_on_loop_(
+      [this, id, copy, why, lasts]() { return this->update_automation_(id, *copy, why.get(), lasts.get()); });
   if (error != nullptr)
     *error = *why;
+  if (persisted != nullptr)
+    *persisted = ok && *lasts;
   return ok;
 }
 
-bool AutomationStorage::remove_automation(uint32_t id) {
-  return this->run_on_loop_([this, id]() { return this->remove_automation_(id); });
+bool AutomationStorage::remove_automation(uint32_t id, bool *persisted) {
+  auto gone = std::make_shared<bool>(false);
+  const bool ok = this->run_on_loop_([this, id, gone]() { return this->remove_automation_(id, gone.get()); });
+  if (persisted != nullptr)
+    *persisted = ok && *gone;
+  return ok;
 }
 
 bool AutomationStorage::set_enable_automation(uint32_t id, bool enable, bool *persisted) {
@@ -757,20 +767,25 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
     ESP_LOGE(TAG, "Failed to create automation '%s'", cfg.name.c_str());
     return 0;
   }
+  // The file first, as the other stores do: a rule that would not survive a reboot is not added.
+  if (!this->save_automation_to_file_(cfg)) {
+    ESP_LOGE(TAG, "Refusing to add '%s': its file could not be written", cfg.name.c_str());
+    if (error != nullptr)
+      *error = NOT_WRITTEN;
+    return 0;
+  }
   this->subscribe_(*automation);
 
   this->config_storage_.add_config(std::move(cfg));
   this->automations_.push_back(std::move(automation));
   const AutomationConfig &added = this->config_storage_.get_all_configs().back();
-
-  if (!this->save_automation_to_file_(added))
-    ESP_LOGW(TAG, "Automation '%s' (id=%u) created but not saved", added.name.c_str(), static_cast<unsigned>(added.id));
   ESP_LOGD(TAG, "Added automation '%s' id=%u", added.name.c_str(), static_cast<unsigned>(added.id));
   this->start_watching_(*this->automations_.back());
   return added.id;
 }
 
-bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error) {
+bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error,
+                                           bool *persisted) {
   int found = this->find_automation_index_by_id_(id);
   if (found < 0) {
     ESP_LOGW(TAG, "Automation id=%u not found", static_cast<unsigned>(id));
@@ -837,24 +852,29 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     ESP_LOGE(TAG, "Failed to create updated automation '%s' id=%u", cfg.name.c_str(), static_cast<unsigned>(id));
     return false;
   }
+  // The new file first, then the rule, then the old file: a write that fails leaves the rule as it
+  // was, running and on flash, as the other stores do.
+  if (!this->save_automation_to_file_(cfg)) {
+    ESP_LOGE(TAG, "Refusing to update automation id=%u: its file could not be written", static_cast<unsigned>(id));
+    if (error != nullptr)
+      *error = NOT_WRITTEN;
+    return false;
+  }
   this->subscribe_(*automation);
 
   this->automations_[index] = std::move(automation);
   this->config_storage_.update_config(static_cast<uint8_t>(index), std::move(cfg));
   const AutomationConfig &updated = this->config_storage_.get_all_configs()[index];
-
-  // Write the new file before dropping the old one.
-  if (!this->save_automation_to_file_(updated)) {
-    ESP_LOGW(TAG, "Automation '%s' id=%u updated but not saved", updated.name.c_str(), static_cast<unsigned>(id));
-  } else if (renaming) {
-    this->delete_file_(old_file);
-  }
+  // The old file left whole brings the rule back under its old name at the next boot.
+  const bool lasts = !renaming || this->delete_file_(old_file);
+  if (persisted != nullptr)
+    *persisted = lasts;
   ESP_LOGD(TAG, "Updated automation '%s' id=%u", updated.name.c_str(), static_cast<unsigned>(id));
   this->start_watching_(*this->automations_[index]);
   return true;
 }
 
-bool AutomationStorage::remove_automation_(uint32_t id) {
+bool AutomationStorage::remove_automation_(uint32_t id, bool *persisted) {
   int found = this->find_automation_index_by_id_(id);
   if (found < 0) {
     ESP_LOGW(TAG, "Automation id=%u not found", static_cast<unsigned>(id));
@@ -867,7 +887,10 @@ bool AutomationStorage::remove_automation_(uint32_t id) {
 
   this->automations_.erase(this->automations_.begin() + found);
   this->config_storage_.remove_config(static_cast<uint8_t>(index));
-  this->delete_file_(file);
+  // The rule is gone from memory either way; the caller says whether it stays gone.
+  const bool gone = this->delete_file_(file);
+  if (persisted != nullptr)
+    *persisted = gone;
   ESP_LOGD(TAG, "Removed automation '%s' id=%u", name.c_str(), static_cast<unsigned>(id));
   return true;
 }
@@ -1193,6 +1216,9 @@ bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config)
              config.name.c_str());
     return false;
   }
+  // The file API can delete the folder while the device runs: made again, as the other stores do.
+  if (!this->ensure_directory_exists_(this->get_folder_path_()))
+    return false;
 
   JsonDocument doc;
   JsonObject obj = doc.to<JsonObject>();
@@ -1228,22 +1254,24 @@ bool AutomationStorage::save_automation_to_file_(const AutomationConfig &config)
 
 bool AutomationStorage::remove_file_(const std::string &filepath) { return remove(filepath.c_str()) == 0; }
 
-void AutomationStorage::delete_file_(const std::string &filename) {
+bool AutomationStorage::delete_file_(const std::string &filename) {
   const std::string filepath = this->get_folder_path_() + "/" + filename;
   if (this->remove_file_(filepath)) {
     ESP_LOGD(TAG, "Deleted automation file: %s", filepath.c_str());
-    return;
+    return true;
   }
   // Gone already — someone deleted it over the file API — and there is nothing to drop.
   // Writing here would put a file the loader refuses back under a name nothing can reuse.
   if (!file_exists(filepath))
-    return;
+    return true;
   // Blank it: left whole, the loader reads it back at the next boot and the rule this call
   // was dropping returns — beside its rename as a second copy, or from the dead.
   ESP_LOGW(TAG, "Failed to delete file: %s", filepath.c_str());
   FILE *blank = fopen(filepath.c_str(), "w");
-  if (blank == nullptr || fclose(blank) != 0)
+  const bool blanked = blank != nullptr && fclose(blank) == 0;
+  if (!blanked)
     ESP_LOGE(TAG, "Failed to blank stale automation file: %s", filepath.c_str());
+  return blanked;
 }
 
 // The folder is writable by hand, so ids and names are re-established from what was loaded.
