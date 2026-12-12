@@ -152,15 +152,18 @@ TEST_F(LargeAnswers, ExportLeavesOutARuleDeletedOnTheWay) {
   const uint32_t sent = ids[0];
   const int before = this->engine->jobs;
   // Job 1 takes the ids, job 2 the first rules, job 3 the next.
-  this->engine->before_job = [this, before, ahead, sent](int jobs) {
-    if (jobs == before + 2)
-      EXPECT_TRUE(this->engine->remove_automation(ahead));
-    if (jobs == before + 3)
-      EXPECT_TRUE(this->engine->remove_automation(sent));
+  int removed = 0;
+  this->engine->before_job = [this, before, ahead, sent, &removed](int jobs) {
+    if (jobs == before + 2 || jobs == before + 3) {
+      EXPECT_TRUE(this->engine->remove_automation(jobs == before + 2 ? ahead : sent));
+      removed++;
+    }
   };
   Reply exported = this->get("export");
   this->engine->before_job = nullptr;
   ASSERT_EQ(exported.code, 200);
+  // Both ran: with fewer jobs the second never fires, and a walk by index would pass as well.
+  ASSERT_EQ(removed, 2);
   std::vector<uint32_t> want;
   for (uint32_t id : ids) {
     if (id != ahead)

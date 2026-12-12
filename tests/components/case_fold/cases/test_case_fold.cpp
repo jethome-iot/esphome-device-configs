@@ -163,6 +163,9 @@ TEST(CountChars, CountsCharactersNotBytes) {
   EXPECT_TRUE(control) << "C1";
   for (const char *broken : {"\xC0\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xD0", "\x80", "\xFF"})
     EXPECT_FALSE(count_chars(broken, &chars, &control)) << hex(static_cast<uint8_t>(broken[0]));
+  // The count stops where the text breaks; the automations' early length check reads it.
+  ASSERT_FALSE(count_chars("ab\xff", &chars, &control));
+  EXPECT_EQ(chars, 2u);
 }
 
 TEST(CutChars, NeverSplitsACharacter) {

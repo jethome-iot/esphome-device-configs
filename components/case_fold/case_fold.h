@@ -21,7 +21,8 @@ std::string fold_case(std::string_view text);
 bool next_char(std::string_view text, size_t *i, uint32_t *out);
 
 // The characters of `text`, as the rules and the schedules count a name's length; false for one
-// that is not UTF-8. `control` says whether a C0, DEL or C1 character is among them.
+// that is not UTF-8, `chars` then counting those before the first byte that breaks it. `control`
+// says whether a C0, DEL or C1 character is among them.
 bool count_chars(std::string_view text, size_t *chars, bool *control);
 
 // At most `chars` characters of `text`, never half of one; it stops where `text` is not UTF-8.

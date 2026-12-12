@@ -608,6 +608,7 @@ TEST(Names, FitsCountsWhatItCanOfAnyName) {
   EXPECT_FALSE(AutomationStorage::name_fits(repeat("\U0001F600", 48) + "a", &error));
   EXPECT_EQ(error, "Name is longer than 48 characters");
   EXPECT_TRUE(AutomationStorage::name_fits("Bad \xff byte")) << "check_name() refuses it";
+  EXPECT_FALSE(AutomationStorage::name_fits(std::string(49, 'a') + "\xff")) << "counted up to the break";
   error.clear();
   EXPECT_FALSE(AutomationStorage::name_fits("\xff" + std::string(192, 'a'), &error));
   EXPECT_EQ(error, "Name is longer than 48 characters");
