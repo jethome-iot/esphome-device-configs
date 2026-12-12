@@ -20,6 +20,8 @@ static constexpr int64_t DEFAULT_DECIMALS = 1;
 // The file layout this firmware writes, and the newest it reads.
 static constexpr int64_t FILE_VERSION = 1;
 static constexpr size_t FILE_MAX = 16 * 1024;
+// Dropped entries of one file logged one by one; the rest are counted in one line.
+static constexpr size_t DROPPED_LOGGED = 8;
 
 // Domain names: the dashboard joins slots to entities on them.
 enum class SlotKind : uint8_t { SENSOR, BINARY_SENSOR, TEXT_SENSOR };
