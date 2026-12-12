@@ -20,6 +20,7 @@ littlefs_storage:
   id: user_storage
 
 web_server:
+  version: 3
   sorting_groups:
     - id: group_mqtt
       name: "MQTT"
@@ -43,7 +44,7 @@ mqtt_subscriptions:
 | `folder_path`    | `mqtt`  | One folder name below the storage. Not a folder another component keeps on the same storage (`automations`, `climate_hub`, `schedules`, `crash_report`, `config_json`) |
 | `max_slots`      | `16`    | 1 to 16 |
 | `units`          | 27 common units (`°C`, `%`, `W`, `kWh`, `ppm`, `µg/m³`, …) | What a Number slot may show: up to 32, each 1 to 16 bytes without a NUL, none twice |
-| `web_server`     |         | The sorting group and weight of the slots' entities; slot N sorts at weight + N − 1 |
+| `web_server`     |         | The sorting group and weight of the slots' entities; slot N sorts at weight + N − 1. Needs `web_server` version 3 |
 | `mqtt_config_id` | the one `mqtt_config` | The MQTT settings whose client it subscribes through |
 
 Every slot takes a place in each of the sensor, binary sensor and text sensor tables, so

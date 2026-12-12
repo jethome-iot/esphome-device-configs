@@ -32,9 +32,10 @@ static constexpr size_t ANSWER_INTERNAL = 8 * 1024;
 // share of the pages. The host's slots and pages are twice and four times the device's.
 static constexpr size_t ANSWER_DOCUMENT_FIXED = 4 * 1024;
 static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1536;
-// What a write takes besides the copy of the slots, as measured on the host (test_memory.cpp):
-// the document holds a copy of every string besides its pool pages; the text is measured first
-// and built in one block of its own size; the stream fopen() opens keeps a buffer.
+// What a write takes besides the copy of the slots: the document, as measured on the host
+// (test_memory.cpp), holds a copy of every string besides its pool pages; the text is measured
+// first and built in one block of its own size. The buffer of the stream fopen() opens is an
+// allowance, not a measurement: the host's stdio buffers differently.
 static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // PSRAM a document leaves to the rest of the device, and the block its pool pages and strings
@@ -247,7 +248,8 @@ std::string MqttSubscriptions::name_conflict_(size_t index, const SlotConfig &sl
       return "'name' gives the same id as the subscription '" + others[j]->name + "'; add a Latin letter or a digit";
   }
 
-  // The slots' own entities are covered above, by what is saved rather than what runs.
+  // The slots' own entities are judged above, by the slots in `others`: every saved one at a
+  // save, only the running ones at boot.
   const auto skip = [this](const EntityBase *entity) { return this->is_ours_(entity); };
   const EntityBase *taken;
   switch (slot.kind) {

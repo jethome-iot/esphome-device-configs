@@ -576,8 +576,8 @@ export interface TemperatureSlotLabelResult extends Omit<MutationResponse, 'rebo
 
 // --- Virtual inputs ---
 
-/** One virtual input in use: a `binary_sensor` that follows a physical input through an on and an
- *  off delay. `slot` numbers from 1, as its name does. */
+/** One virtual input in use: a `binary_sensor` that follows a physical input or an On/Off MQTT
+ *  subscription through an on and an off delay. `slot` numbers from 1, as its name does. */
 export interface VirtualInput {
   slot: number
   /** `virtual_input_<slot>`, whatever the label: what rules, bindings and the entity settings name
@@ -587,7 +587,7 @@ export interface VirtualInput {
   name: string
   /** What the panel and the page show in place of `name`, `''` for none: the entity settings'. */
   label: string
-  /** The physical input it follows, by object id. */
+  /** The physical input or On/Off MQTT subscription it follows, by object id. */
   source: string
   /** Seconds the source has to stay on before it turns on. */
   on_delay: number
@@ -637,8 +637,8 @@ export interface VirtualInputs {
  *  lowest free one nothing names (no rule, no relay's binding), else the lowest free one, and
  *  `409` when none is free. A delay left out is `0` on a new slot and kept on one in
  *  use. Written and in force at once, no confirmation: the delays count from the save. `400` for a
- *  slot out of range, a `source` that is not a physical input's object id (a virtual input, a
- *  relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
+ *  slot out of range, a `source` that is not the object id of a physical input or of an On/Off
+ *  MQTT subscription that runs this boot (a virtual input, a relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
  *  `503` when `can_save` is false or the loop task is busy, `500` when the write fails. */
 export interface VirtualInputSavePayload {
   slot?: number
@@ -954,7 +954,9 @@ export interface MqttSlotStatus {
 export interface MqttSlot extends MqttSlotFields {
   /** 1-based. */
   slot: number
-  /** The saved slot differs from what runs: it changes at the next restart. */
+  /** The next restart changes what the slot runs: it is saved enabled and differs from what
+   *  runs, or it runs and the saved slot differs. One that runs nothing and is saved disabled is
+   *  never pending. */
   pending: boolean
   entity: MqttSlotEntity | null
   status: MqttSlotStatus
@@ -962,7 +964,8 @@ export interface MqttSlot extends MqttSlotFields {
 
 /** `newer_firmware`: saves are refused; a boot that finds it runs no slot, while slots that ran
  *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
- *  next save or restart sets it aside. The renamed form: set aside, at boot or by a save whatever
+ *  next save or restart sets it aside, or, when it cannot be renamed, leaves it, runs no slot and
+ *  refuses every save until it is moved or replaced. The renamed form: set aside, at boot or by a save whatever
  *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
  *  mounted, or the file could not be read just now and is left as it is; the slots are those of
  *  the last read (empty when there was none), so read them again before sending one back. */
@@ -982,7 +985,7 @@ export interface MqttReservedNames {
 /** GET /mqtt/subscriptions. */
 export interface MqttSubscriptions {
   max_slots: number
-  /** A saved slot differs from what runs, or the slots are suspended and a restart retries them. */
+  /** A slot is pending, or the slots are suspended and a restart retries them. */
   reboot_required: boolean
   /** After two crashes in a row while connected, nothing is subscribed this boot. */
   suspended: boolean

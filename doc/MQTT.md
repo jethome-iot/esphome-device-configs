@@ -181,7 +181,8 @@ pointed at the new name.
 - The first value an On/Off subscription gets after a start, usually the retained message, and
   the first after a message that left it unknown (one it could not read, an empty one, a JSON
   null) set its state without counting as a press or a release. A Follow binding takes them all
-  the same, and while the subscription is unknown, or MQTT is down, the relay stays as it is.
+  the same, and while the subscription is unknown, or MQTT is down, the relay stays as it is
+  (a flip of its `Inverted` can re-report the last level: [ENTITY_SETTINGS.md](ENTITY_SETTINGS.md)).
   The same value again after a reconnect is no change, so a relay switched by hand meanwhile
   stays as it was switched, as it would for a board input.
 - A value stays until the next message: it does not expire when the publisher or the broker

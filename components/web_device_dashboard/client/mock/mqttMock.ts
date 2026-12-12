@@ -203,7 +203,7 @@ function saysJson(contentType: string | undefined): boolean {
   return (contentType ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json'
 }
 
-// --- Reading a message the way a slot does (payload.cpp, without its byte-level corners) ---
+// --- Reading a message the way a slot does (payload.cpp; the header names where it differs) ---
 
 interface SlotReading {
   /** null: unknown. undefined: leave the value as it was. */

@@ -551,7 +551,8 @@ paths:
           description: >-
             Nothing was written: the storage is not mounted, the file could not be
             read just now, a broken file could not be renamed aside, the write failed,
-            or the file rewritten whole would pass the 16 KiB a read takes, which no
+            memory ran short while the file was parsed or built after the room check
+            below, or the file rewritten whole would pass the 16 KiB a read takes, which no
             retry mends: clear or shorten a slot (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
             (`Device is low on memory; try again`), which is checked before the name
