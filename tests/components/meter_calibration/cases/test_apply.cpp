@@ -32,6 +32,7 @@ TEST(NoRecord, ABlankEepromLeavesTheYamlCalibrationAndLogsOneNote) {
   EXPECT_TRUE(log().has_info("No factory calibration (the EEPROM carries no board header)"));
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_IGAINC), YAML_CURRENT_GAIN);
+  EXPECT_EQ(pga_of(*rig, 2), 0);
 }
 
 TEST(NoRecord, NothingIsReadOrLoggedAfterBoot) {
@@ -150,7 +151,7 @@ TEST(Record, ATransformersGainDerivesFromTheRecord) {
   // B: 3000 turns at 4X: 31655 x 3 x 2 / 4 = 47482.5, rounded away from zero.
   EXPECT_EQ(pga_of(*rig, 1), 2);
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_IGAINB), 47483);
-  // C has no transformer: the record's gain and PGA as they are.
+  // C has no transformer: the record's gain and PGA as they are, 4X over the YAML's 1X.
   EXPECT_EQ(pga_of(*rig, 2), 2);
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_IGAINC), 31540);
 }
@@ -179,6 +180,7 @@ TEST(Record, AMinimalRecordChangesNoGain) {
   EXPECT_TRUE(rig->calibration.is_applied());
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_UGAINA), YAML_VOLTAGE_GAIN);
   EXPECT_EQ(rig->reg(ATM90E32_REGISTER_IGAINC), YAML_CURRENT_GAIN);
+  EXPECT_EQ(pga_of(*rig, 2), 0);
 }
 
 TEST(Record, APlconstOtherThanTheFirmwaresIsLoggedAndNotWritten) {

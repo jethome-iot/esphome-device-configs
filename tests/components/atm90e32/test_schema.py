@@ -470,7 +470,7 @@ class CurrentTransformer(unittest.TestCase):
         return conf
 
     def test_upstream_s_current_peak_check_uses_the_derived_gain(self):
-        # 1000 turns at 4X: gain 16332, room for about 46 A, where gain_ct would allow 141 A.
+        # 1000 turns at 4X: gain 16332, room for about 46 A, where gain_ct would allow 139 A.
         low = {"turns": 1000.0, "reference_turns": 3000.0, "pga": self.MODES("4X")}
         with self.assertRaisesRegex(cv.Invalid, "gain_ct: 16332"):
             atm90e32._validate_thresholds(self.thresholds_config(low, 60.0))

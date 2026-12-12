@@ -159,7 +159,8 @@ struct Rig {
     }
     this->meter.set_line_freq(50);
     this->meter.set_current_phases(3);
-    this->meter.set_pga_gain(0x2A);
+    // 4X on A and B, 1X on C: apart from the record's 4X there, so a case can tell which runs.
+    this->meter.set_pga_gain(0x0A);
     this->meter.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
     this->meter.set_current_transformer(0, 3000, 0.0f, ATM90E32Component::PGA_AUTO);
     this->meter.set_current_transformer_model(1, 3000, 2, 0.0f, 0.0f);

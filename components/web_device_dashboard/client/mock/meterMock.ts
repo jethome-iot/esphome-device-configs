@@ -74,8 +74,13 @@ const loads = (record: Partial<MeterTransformer>): boolean => {
     (record.pga === undefined || isPga(record.pga))
   )
 }
-// ArduinoJson writes a float with at most 6 decimals: 0.05, not Math.fround's 0.05000000074505806.
-const onWire = (value: number): number => Number(value.toFixed(6))
+// ArduinoJson writes a float with 6 decimals less one per integral digit past the first: 0.05 and
+// 2987.35, not Math.fround's 0.05000000074505806 and 2987.35009765625. Turns and shifts stay within
+// the range it writes without an exponent.
+const onWire = (value: number): number => {
+  const integralDigits = Math.max(1, String(Math.trunc(Math.abs(value))).length)
+  return Number(value.toFixed(Math.max(0, 7 - integralDigits)))
+}
 // The ADC takes 720 mV rms at its input.
 const ADC_INPUT_MAX_VRMS = 0.72
 
