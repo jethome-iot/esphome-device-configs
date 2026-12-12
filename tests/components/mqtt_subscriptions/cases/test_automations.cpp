@@ -144,13 +144,18 @@ TEST_F(SlotsDriveTest, AnOnOffSlotIsABoundInput) {
   EXPECT_TRUE(entities().relay2.state);
   this->deliver("z2m/door", "OFF");
   EXPECT_FALSE(entities().relay2.state);
-  // So it stays while MQTT is down, and the value after the reconnect is taken.
+  // The retained value a reconnect brings back, equal to the last, is no new state: a relay
+  // switched by hand while MQTT was down stays as it is, as it would for a board input.
   this->deliver("z2m/door", "ON");
   this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
-  EXPECT_TRUE(entities().relay2.state);
+  entities().relay2.turn_off();
   this->online();
-  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "ON");
   EXPECT_FALSE(entities().relay2.state);
+  // The binding still holds: a change drives the relay again.
+  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay2.state);
   bindings->remove_binding(fnv1_hash("relay_2"));
 }
 

@@ -1925,8 +1925,9 @@ paths:
       description: >-
         Every slot of the firmware's `virtual_inputs` that follows a source, in
         slot order, numbered from 1 as the `Virtual input N` binary sensors are,
-        and the inputs a slot may follow: physical inputs and On/Off MQTT
-        subscriptions. A slot's `state` is the one
+        and the inputs a slot may follow: physical inputs and the On/Off MQTT
+        subscriptions that run this boot, a saved one from the restart that
+        starts it. A slot's `state` is the one
         it had when read; live, it is the binary sensor's state on
         `web_server`'s `/events`, matched by `name`. Its label is the entity
         settings' (type `binary_sensor`, keyed by `object_id`), set through
@@ -1983,8 +1984,8 @@ paths:
         reconnect a moment later. Saving what a slot holds already is a success
         with nothing written. The label is not here: it goes through
         `/entity-settings`. Refused before anything happens: a slot out of
-        range, a `source` that is not the object id of a physical input or an
-        On/Off MQTT subscription, or a delay
+        range, a `source` that is not the object id of a physical input or of
+        an On/Off MQTT subscription that runs this boot, or a delay
         that is not a whole number of seconds from 0 to `max_delay` (`400`);
         no free slot (`409`); storage that cannot keep it (`503`).
       requestBody:
@@ -3226,10 +3227,12 @@ components:
             slot:
               type: integer
               minimum: 1
-              description: 1 to `max_slots`.
+              description: 1 to `max_slots`, written without a fraction (`1.0` is refused).
             decimals:
               type: integer
-              description: 0 to 4 for a `sensor`; the other kinds ignore it.
+              description: >-
+                0 to 4 for a `sensor`, written without a fraction; the other kinds
+                ignore it.
             pending:
               description: Ignored, so a slot as the read answers it can be sent back.
             status:
@@ -3255,6 +3258,7 @@ components:
         slot:
           type: integer
           minimum: 1
+          description: 1 to `max_slots`, written without a fraction (`1.0` is refused).
         action:
           type: string
           enum: [clear]
@@ -3362,6 +3366,12 @@ components:
             entities but nothing is subscribed this boot.
         file_error:
           type: [string, "null"]
+          enum:
+            - newer_firmware
+            - unreadable
+            - "unreadable: renamed to subscriptions.json.bad"
+            - unavailable
+            - null
           description: >-
             `newer_firmware`: the file was written by newer firmware and saves are
             refused; a boot that finds it runs no slot, while slots that ran when
@@ -4660,8 +4670,9 @@ components:
           description: >-
             Why it is off whatever its source does, or has no state yet; `""`
             while it follows its source. A source the firmware does not have,
-            from a file edited by hand or a build without that input, is
-            `Source 'input_9' not found`.
+            from a file edited by hand, a build without that input, or an
+            On/Off MQTT subscription cleared, disabled or renamed before the
+            restart, is `Source 'input_9' not found`.
           example: ""
         used_by:
           type: object

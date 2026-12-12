@@ -174,14 +174,18 @@ pointed at the new name.
 
 - They sit in the MQTT group on the Entities page and reach Home Assistant through the native
   API. They are never published back over MQTT.
-- In automations a Number subscription works as a temperature and an On/Off subscription as an
-  input ([AUTOMATIONS.md](AUTOMATIONS.md)). An On/Off subscription can also be a relay's Bound
+- In automations a Number subscription works as a sensor in its own unit and an On/Off
+  subscription as an input ([AUTOMATIONS.md](AUTOMATIONS.md)). An On/Off subscription can also be a relay's Bound
   input or a virtual input's Source ([ENTITY_SETTINGS.md](ENTITY_SETTINGS.md)): then whoever can
   publish to that topic switches the relay.
 - The first value an On/Off subscription gets after a start, usually the retained message, and
   the first after a message that left it unknown (one it could not read, an empty one, a JSON
   null) set its state without counting as a press or a release. A Follow binding takes them all
   the same, and while the subscription is unknown, or MQTT is down, the relay stays as it is.
+  The same value again after a reconnect is no change, so a relay switched by hand meanwhile
+  stays as it was switched, as it would for a board input.
+- A value stays until the next message: it does not expire when the publisher or the broker
+  falls silent, and rules and bindings go on with it.
 
 ### Topics and large messages
 
