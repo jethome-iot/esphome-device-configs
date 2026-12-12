@@ -1,10 +1,12 @@
 """The YAML surface the two components add over upstream's: the options, the back action,
-the item weights and the submenu that may stay empty."""
+the item weights and the submenu that may stay empty; and our display packages built on it: the
+R6's menu order across its packages and the board page the buttons call."""
 
+import re
 import unittest
 from pathlib import Path
 
-from esphome import automation, loader
+from esphome import automation, loader, yaml_util
 from esphome.config import resolve_extend_remove
 from esphome.config_helpers import Extend, merge_config
 import esphome.config_validation as cv
@@ -233,6 +235,149 @@ class WeightAcrossPackages(unittest.TestCase):
         serial = lambda: extends_info(label("Serial"))  # noqa: E731
 
         self.assertEqual(self.info_rows(base, serial, network), ["Serial", "IP", "MAC"])
+
+
+REPO = Path(__file__).resolve().parents[3]
+DISPLAY = REPO / "devices/JXD/packages/display"
+# The packages every device with the display carries, in the R6 LCD config's order.
+SHARED = [
+    "menu.yaml",
+    "menu-firmware.yaml",
+    "menu-items-network.yaml",
+    "menu-serial.yaml",
+    "menu-timezone.yaml",
+]
+# The relay board's and its features' rows, in the R6 LCD config's order.
+BOARD = [
+    "menu-relays.yaml",
+    "menu-temperatures.yaml",
+    "menu-automations.yaml",
+    "menu-thermostats.yaml",
+    "menu-schedules.yaml",
+    "menu-modbus.yaml",
+]
+
+
+class OurMenuPackages(unittest.TestCase):
+    """The R6's menu rows come from several packages and keep their order through weights alone,
+    so a device that leaves the relay board's packages out, or lists them elsewhere, does not
+    move the rows it keeps."""
+
+    def rows(self, files):
+        merged = {}
+        for name in files:
+            doc = yaml_util.load_yaml(DISPLAY / name)
+            merged = merge_config(
+                merged, {"graphical_display_menu": doc["graphical_display_menu"]}
+            )
+        resolve_extend_remove(merged)
+        root = display_menu_base.sort_by_weight(
+            merged["graphical_display_menu"]["items"]
+        )
+        settings = next(item for item in root if item.get("id") == "menu_settings_id")
+        return (
+            [item["text"] for item in root],
+            [
+                item["text"]
+                for item in display_menu_base.sort_by_weight(settings["items"])
+            ],
+        )
+
+    def test_the_lists_are_the_r6_lcd_configs_menu_packages(self):
+        config = (REPO / "devices/JXD/jxd-r6-e1eth-lcd.yaml").read_text()
+        self.assertEqual(
+            re.findall(r"!include \$\{display\}/(menu[\w-]*\.yaml)", config),
+            SHARED + BOARD,
+        )
+
+    def test_the_r6_rows_keep_their_order_wherever_the_board_packages_are_listed(self):
+        expected = (
+            [
+                "Relays",
+                "Inputs",
+                "Temperatures",
+                "Automations",
+                "Thermostats",
+                "Schedules",
+                "Info",
+                "Settings",
+            ],
+            [
+                "Display off",
+                "Network",
+                "ESPHome OTA",
+                "Modbus",
+                "Firmware",
+                "Temp sensors",
+                "Forget HA",
+                "Reset WiFi creds",
+                "Reboot device",
+                "Factory reset",
+            ],
+        )
+        for name, files in (
+            ("as the R6 lists them", SHARED + BOARD),
+            ("board packages reversed", SHARED + BOARD[::-1]),
+            ("board packages first", BOARD + SHARED),
+        ):
+            with self.subTest(packages=name):
+                self.assertEqual(self.rows(files), expected)
+
+    def test_without_the_board_packages_only_the_shared_rows_are_left(self):
+        self.assertEqual(
+            self.rows(SHARED),
+            (
+                ["Info", "Settings"],
+                [
+                    "Display off",
+                    "Network",
+                    "ESPHome OTA",
+                    "Firmware",
+                    "Forget HA",
+                    "Reset WiFi creds",
+                    "Reboot device",
+                    "Factory reset",
+                ],
+            ),
+        )
+
+
+class BoardPage(unittest.TestCase):
+    """The buttons reach the board's own page only through board_page_show and
+    board_page_key; the R6's status page provides both."""
+
+    def test_the_buttons_name_nothing_of_the_relay_board(self):
+        buttons = (DISPLAY / "buttons.yaml").read_text()
+        for name in (
+            "relays",
+            "inputs",
+            "status_page",
+            "status_relay_sel",
+            "status_temp_scroll",
+            "switch_hold",
+        ):
+            with self.subTest(id=name):
+                self.assertNotRegex(buttons, rf"\b{name}\b")
+        self.assertIn("id(board_page_show)->execute()", buttons)
+
+    def test_the_status_page_provides_both_scripts(self):
+        scripts = {
+            script["id"]: script
+            for script in yaml_util.load_yaml(DISPLAY / "status-page.yaml")["script"]
+        }
+        self.assertNotIn("parameters", scripts["board_page_show"])
+        self.assertEqual(scripts["board_page_key"]["parameters"], {"button": "string"})
+
+    def test_every_key_the_buttons_pass_is_one_the_status_page_handles(self):
+        buttons = (DISPLAY / "buttons.yaml").read_text()
+        passed = re.findall(r'id\(board_page_key\)->execute\("(\w+)"\)', buttons)
+        self.assertEqual(sorted(passed), ["center", "down", "left", "right", "up"])
+        # The keys the branch conditions of board_page_key test, not the ones the branches use.
+        conditions = re.findall(
+            r"if \((.*)\) \{", (DISPLAY / "status-page.yaml").read_text()
+        )
+        handled = set(re.findall(r'button == "(\w+)"', " ".join(conditions)))
+        self.assertEqual(handled, set(passed))
 
 
 if __name__ == "__main__":

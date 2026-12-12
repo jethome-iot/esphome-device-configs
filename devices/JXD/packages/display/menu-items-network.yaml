@@ -46,10 +46,10 @@ graphical_display_menu:
           text: "Network"
           select: network_mode
 
-        # 20: erases data, so it sits with the other destructive rows of menu.yaml.
+        # 22: erases data, after Temp sensors and Forget HA.
         - type: menu
           text: "Reset WiFi creds"
-          weight: 20
+          weight: 22
           items:
             - type: label
               text: "Reset?"
