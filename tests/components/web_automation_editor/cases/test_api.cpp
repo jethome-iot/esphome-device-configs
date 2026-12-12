@@ -1,6 +1,8 @@
 #include "common.h"
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include "esphome/components/automations/automation_config.h"
 
 namespace esphome::web_automation_editor::testing {
@@ -207,6 +209,53 @@ TEST_F(Editor, ABodyTheParserRunsOutOfHeapOnIsRefused) {
   EXPECT_EQ(reply.code, 503);
   EXPECT_EQ(reply.error(), "Device is low on memory; try again");
   EXPECT_TRUE(this->files().empty());
+}
+
+// A name is at most 48 characters, counted as characters: 48 Cyrillic letters pass. A longer one
+// is refused from the parsed body, before the engine sees it.
+TEST_F(Editor, ANameIsAtMost48Characters) {
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string fits = PORCH_LIGHT;
+  fits.replace(fits.find("Porch light"), 11, cyrillic);
+  EXPECT_EQ(this->post("save", fits).code, 200);
+
+  for (const std::string &name : {cyrillic + "ы", std::string(49, 'n')}) {
+    std::string body = PORCH_LIGHT;
+    body.replace(body.find("Porch light"), 11, name);
+    this->engine->jobs = 0;
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, 400) << name;
+    EXPECT_EQ(reply.error(), "Name is longer than 48 characters") << name;
+    EXPECT_EQ(this->engine->jobs, 0) << name;
+  }
+  EXPECT_EQ(this->files().size(), 1u);
+}
+
+// A rule an older firmware saved with a longer name still loads and is exported; a save of it is
+// refused until the name is shortened.
+TEST_F(Editor, ALongNameFromBeforeTheLimitWaitsForARename) {
+  mkdir(this->rules().c_str(), 0755);
+  const std::string long_name(60, 'p');
+  std::string old = PORCH_LIGHT;
+  old.replace(old.find("Porch light"), 11, long_name);
+  old.replace(1, 0, "\"id\":7,");
+  {
+    std::ofstream file(this->rules() + "/old.json");
+    file << old;
+  }
+  this->engine->load_file(this->rules() + "/old.json");
+  Reply exported = this->get("export");
+  ASSERT_EQ(exported.json["automations"].size(), 1u);
+  EXPECT_EQ(exported.json["automations"][0]["name"].as<std::string>(), long_name);
+
+  Reply saved = this->post("save", old);
+  EXPECT_EQ(saved.code, 400);
+  EXPECT_EQ(saved.error(), "Name is longer than 48 characters");
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(1, 0, "\"id\":7,");
+  EXPECT_EQ(this->post("save", renamed).code, 200);
 }
 
 // web_server_idf never reaches handleRequest when the receive fails midway, so the buffer

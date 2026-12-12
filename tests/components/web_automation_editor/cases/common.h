@@ -61,6 +61,13 @@ class TestEngine : public automations::AutomationStorage {
     this->automations_.clear();
     this->config_storage_.clear();
   }
+  // A rule read from its file as a boot reads it, past the checks a save makes: one an older
+  // firmware wrote.
+  void load_file(const std::string &path) {
+    ASSERT_TRUE(this->load_automation_from_file_(path)) << path;
+    automations::AutomationConfig *config = this->config_storage_.get_config(this->config_storage_.size() - 1);
+    this->automations_.push_back(automations::RuntimeAutomation::build(this, *config, &config->build_error));
+  }
 
   // A host build has one task, so every job runs inline and a handler that read the list where
   // it stands would answer exactly like one that handed the read over. What crossed is counted

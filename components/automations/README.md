@@ -60,7 +60,10 @@ overflows ESPHome's default 8192 B (#345). Below 12288 B the build warns.
 }
 ```
 
-A name is any text in any script, without control characters. Entities are named by their
+A name is any text in any script, without control characters, of at most 48 characters
+(characters, not bytes: 48 Cyrillic letters fit), as for thermostats and schedules. A rule an
+older firmware saved with a longer name still loads, runs and is exported; a save of it is refused
+until the name is shortened, and so is an import of it. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
@@ -235,9 +238,10 @@ callback, say) they refuse and return false.
   engine failed at boot, the loop never took it, or the call came from inside a rule's own
   action)
 - `is_name_taken(name, exclude_id = 0)`: names collide by the file name they spell before the cut
-- `check_name(name, &error)`: false for a name that is not UTF-8 or carries a control character;
-  `add_automation` refuses such a name with that reason, and so does `update_automation` unless
-  the rule already had it
+- `check_name(name, &error)`: false for a name that is not UTF-8, is longer than 48 characters
+  or carries a control character; `add_automation` refuses such a name with that reason, and so
+  does `update_automation` unless the rule already had it and it is not too long
+- `name_fits(name, &error)`: false for a name longer than 48 characters
 - `rules_naming_binary_sensor(key)`: the names of the rules whose trigger or condition names the
   binary sensor with that object id hash, built or not; loop task
 - `rebuild_rules_naming_binary_sensor(key)`: that sensor came or went, so those rules are built or

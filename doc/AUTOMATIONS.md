@@ -81,7 +81,9 @@ A timetable, what relays and thermostats do by the time of day and the day of th
 Rules are `/littlefs/automations/<name>.json` on the LittleFS partition from
 `features/storage.yaml`, one file per rule, named after the rule. Two rules cannot share a
 name, whatever the spacing and the case of Latin, Greek and Cyrillic letters: `Свет на кухне`
-and `СВЕТ НА КУХНЕ` are one. OTA updates keep the files; a factory reset —
+and `СВЕТ НА КУХНЕ` are one. A name is at most 48 characters, as a thermostat's or a schedule's;
+a rule saved by an older firmware with a longer one keeps running, and is saved again once its
+name is shortened. OTA updates keep the files; a factory reset —
 **Settings → Factory reset → Confirm** on
 the display, the FN button held for 10 seconds, or `POST /api/device/system/factory-reset` —
 formats the partition, so the rules go with it.

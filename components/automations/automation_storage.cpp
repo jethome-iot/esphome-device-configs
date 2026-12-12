@@ -40,42 +40,6 @@ static const int64_t MAX_DST_SHIFT = 3600;
 // boards/jxd-cpu-e1eth.yaml sizes it, an /events state event at the deepest included (#345).
 static const uint8_t MAX_DISPATCH_DEPTH = 8;
 
-// The code point at `i`, moving past it; false where the bytes are not UTF-8.
-static bool next_code_point(const std::string &text, size_t *i, uint32_t *out) {
-  auto byte = [&text](size_t at) { return static_cast<unsigned char>(text[at]); };
-  const unsigned char lead = byte(*i);
-  size_t width;
-  uint32_t c;
-  if (lead < 0x80) {
-    width = 1;
-    c = lead;
-  } else if (lead >= 0xC2 && lead <= 0xDF) {
-    width = 2;
-    c = lead & 0x1F;
-  } else if (lead >= 0xE0 && lead <= 0xEF) {
-    width = 3;
-    c = lead & 0x0F;
-  } else if (lead >= 0xF0 && lead <= 0xF4) {
-    width = 4;
-    c = lead & 0x07;
-  } else {
-    return false;
-  }
-  if (*i + width > text.size())
-    return false;
-  for (size_t k = 1; k < width; k++) {
-    if ((byte(*i + k) & 0xC0) != 0x80)
-      return false;
-    c = (c << 6) | (byte(*i + k) & 0x3F);
-  }
-  // Overlong forms, surrogates and past U+10FFFF.
-  if ((width == 3 && c < 0x800) || (width == 4 && c < 0x10000) || (c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF)
-    return false;
-  *i += width;
-  *out = c;
-  return true;
-}
-
 // Cut to at most `limit` bytes without splitting a UTF-8 character.
 static std::string truncate_utf8(const std::string &text, size_t limit) {
   size_t cut = 0;
@@ -530,21 +494,33 @@ void AutomationStorage::drop_hold_() {
 
 // --- Mutators: any task in, loop task does the work ---
 
-bool AutomationStorage::check_name(const std::string &name, std::string *error) {
-  for (size_t i = 0; i < name.size();) {
-    uint32_t c;
-    if (!next_code_point(name, &i, &c)) {
-      if (error != nullptr)
-        *error = "Name is not valid UTF-8";
-      return false;
-    }
-    if (c < 0x20 || (c >= 0x7F && c <= 0x9F)) {
-      if (error != nullptr)
-        *error = "Name cannot contain control characters";
-      return false;
-    }
-  }
+static_assert(NAME_MAX_LENGTH == 48, "the sentence below names the limit");
+static const char *const NAME_TOO_LONG = "Name is longer than 48 characters";
+
+static bool name_refused(std::string *error, const char *why) {
+  if (error != nullptr)
+    *error = why;
+  return false;
+}
+
+bool AutomationStorage::check_name(std::string_view name, std::string *error) {
+  size_t chars;
+  bool control;
+  if (!case_fold::count_chars(name, &chars, &control))
+    return name_refused(error, "Name is not valid UTF-8");
+  if (chars > NAME_MAX_LENGTH)
+    return name_refused(error, NAME_TOO_LONG);
+  if (control)
+    return name_refused(error, "Name cannot contain control characters");
   return true;
+}
+
+bool AutomationStorage::name_fits(std::string_view name, std::string *error) {
+  size_t chars = 0;
+  bool control;
+  // A name that is not UTF-8 is check_name()'s to refuse; up to where it breaks it counts here.
+  case_fold::count_chars(name, &chars, &control);
+  return chars <= NAME_MAX_LENGTH || name_refused(error, NAME_TOO_LONG);
 }
 
 bool AutomationStorage::run_on_loop(std::function<bool()> &&job) {
@@ -643,7 +619,7 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
   }
   // The log and the panel show the name, so it carries nothing they cannot.
   if (!check_name(config.name, error)) {
-    ESP_LOGE(TAG, "Refusing to add a rule: its name is not UTF-8 or carries a control character");
+    ESP_LOGE(TAG, "Refusing to add a rule: its name is too long, not UTF-8 or carries a control character");
     return 0;
   }
   // A name short enough is its own file, so a second rule by that name would replace it.
@@ -695,9 +671,11 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
   }
   auto index = static_cast<size_t>(found);
 
-  // A name kept as it is passes: switching a rule on or off writes it back whole.
-  if (new_config.name != this->config_storage_.get_all_configs()[index].name && !check_name(new_config.name, error)) {
-    ESP_LOGE(TAG, "Refusing to update automation id=%u: its name is not UTF-8 or carries a control character",
+  // A name kept as it is passes, whatever an older firmware let it be, unless it is past the length
+  // limit: a long name is held a few times over through a save, so the rule waits to be renamed.
+  const bool renamed = new_config.name != this->config_storage_.get_all_configs()[index].name;
+  if (renamed ? !check_name(new_config.name, error) : !name_fits(new_config.name, error)) {
+    ESP_LOGE(TAG, "Refusing to update automation id=%u: its name is too long, not UTF-8 or carries a control character",
              static_cast<unsigned>(id));
     return false;
   }
