@@ -165,4 +165,11 @@ TEST(CountChars, CountsCharactersNotBytes) {
     EXPECT_FALSE(count_chars(broken, &chars, &control)) << hex(static_cast<uint8_t>(broken[0]));
 }
 
+TEST(CutChars, NeverSplitsACharacter) {
+  EXPECT_EQ("жж", cut_chars("жжж", 2));
+  EXPECT_EQ("abc", cut_chars("abc", 5));
+  EXPECT_EQ("", cut_chars("abc", 0));
+  EXPECT_EQ("a", cut_chars("a\xff", 5)) << "stops at what is not UTF-8";
+}
+
 }  // namespace esphome::case_fold::testing

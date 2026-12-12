@@ -141,4 +141,14 @@ bool count_chars(std::string_view text, size_t *chars, bool *control) {
   return true;
 }
 
+std::string cut_chars(std::string_view text, size_t chars) {
+  size_t i = 0;
+  for (size_t n = 0; n < chars && i < text.size(); n++) {
+    uint32_t c;
+    if (!next_char(text, &i, &c))
+      break;
+  }
+  return std::string(text.substr(0, i));
+}
+
 }  // namespace esphome::case_fold

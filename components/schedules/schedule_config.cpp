@@ -87,7 +87,7 @@ std::string color_rule() {
 // What a sentence quotes of the document: no more than a name may be, so a long word is not
 // copied whole into it.
 std::string quoted(std::string_view text) {
-  const std::string cut = cut_chars(text, NAME_MAX_LENGTH);
+  const std::string cut = case_fold::cut_chars(text, NAME_MAX_LENGTH);
   return "\"" + cut + (cut.size() < text.size() ? "…\"" : "\"");
 }
 
@@ -99,7 +99,6 @@ std::string point_at(uint16_t minute_of_week) {
 
 // A name's characters are counted as everywhere else on the device.
 using case_fold::count_chars;
-using case_fold::next_char;
 
 // The name rules of a mode, on a trimmed name, as the end of a sentence about it.
 bool check_mode_name(std::string_view name, const std::string &at, std::string *error) {
@@ -388,16 +387,6 @@ std::string name_key(std::string_view name) {
     out += c;
   }
   return case_fold::fold_case(out);
-}
-
-std::string cut_chars(std::string_view text, size_t chars) {
-  size_t i = 0;
-  for (size_t n = 0; n < chars && i < text.size(); n++) {
-    uint32_t c;
-    if (!next_char(text, &i, &c))
-      break;
-  }
-  return std::string(text.substr(0, i));
 }
 
 void ScheduleConfig::serialize(JsonObject root) const {

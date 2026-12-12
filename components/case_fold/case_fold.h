@@ -24,4 +24,7 @@ bool next_char(std::string_view text, size_t *i, uint32_t *out);
 // that is not UTF-8. `control` says whether a C0, DEL or C1 character is among them.
 bool count_chars(std::string_view text, size_t *chars, bool *control);
 
+// At most `chars` characters of `text`, never half of one; it stops where `text` is not UTF-8.
+std::string cut_chars(std::string_view text, size_t chars);
+
 }  // namespace esphome::case_fold

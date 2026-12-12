@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <utility>
+#include "esphome/components/case_fold/case_fold.h"
 #include "esphome/components/switch_hold/switch_hold.h"
 #include "esphome/components/time/real_time_clock.h"
 #include "esphome/core/application.h"
@@ -685,7 +686,7 @@ void ScheduleEngine::resolve_name_(ScheduleConfig *config) {
   std::string candidate;
   for (unsigned n = 2; candidate.empty() || this->is_name_taken(candidate, config->id, nullptr); n++) {
     const std::string tail = " " + std::to_string(n);
-    candidate = trim_name(cut_chars(original, NAME_MAX_LENGTH - tail.size())) + tail;
+    candidate = trim_name(case_fold::cut_chars(original, NAME_MAX_LENGTH - tail.size())) + tail;
   }
   config->name = candidate;
   config->revision++;
