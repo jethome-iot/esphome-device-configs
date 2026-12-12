@@ -98,7 +98,7 @@ template<size_t N> static bool unknown_keys(JsonObject obj, const char *const (&
   return false;
 }
 
-bool MeterFile::parse_json(JsonObject root, uint32_t version) {
+bool MeterFile::parse_json(JsonObject root, uint32_t /*version*/) {
   static const char *const ROOT_KEYS[] = {"version", "records"};
   static const char *const RECORD_KEYS[] = {"phase", "turns", "phase_shift", "pga"};
   this->table_.fill(PhaseRecord{});
@@ -107,9 +107,11 @@ bool MeterFile::parse_json(JsonObject root, uint32_t version) {
     ESP_LOGE(TAG, "'records' must be an array");
     return false;
   }
-  if (version > config_json::SETTINGS_FILE_VERSION) {
-    ESP_LOGW(TAG, "Version %u is newer than this firmware's %u", static_cast<unsigned>(version),
-             static_cast<unsigned>(config_json::SETTINGS_FILE_VERSION));
+  // The loader reads a version that is not a number as this firmware's: look at the field itself.
+  // A file without one is taken as this version, as the loader does.
+  JsonVariant stored = root["version"];
+  if (!stored.isUnbound() && (!stored.is<uint32_t>() || stored.as<uint32_t>() != config_json::SETTINGS_FILE_VERSION)) {
+    ESP_LOGW(TAG, "A version this firmware does not read");
     this->whole_ = false;
   }
   if (unknown_keys(root, ROOT_KEYS)) {

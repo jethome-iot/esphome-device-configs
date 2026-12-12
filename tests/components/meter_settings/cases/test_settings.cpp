@@ -137,6 +137,9 @@ TEST_F(Settings, AFileThatDidNotLoadWholeRunsItsRecordsAndIsNotWrittenOver) {
       R"({"version":1,"records":[{"phase":"B","turns":1500,"polarity":"reversed"}]})",
       R"({"version":1,"records":[{"phase":"B","turns":1500}],"note":"kept"})",
       R"({"version":2,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":"2","records":[{"phase":"B","turns":1500}]})",
+      R"({"version":0,"records":[{"phase":"B","turns":1500}]})",
+      R"({"version":null,"records":[{"phase":"B","turns":1500}]})",
       R"({"version":1,"records":[{"phase":"B","turns":2000},{"phase":"B","turns":1500}]})",
   };
   for (const char *text : files) {
@@ -160,13 +163,21 @@ TEST_F(Settings, AFileThatDidNotLoadWholeRunsItsRecordsAndIsNotWrittenOver) {
 }
 
 TEST_F(Settings, AWholeFileIsWrittenOver) {
-  write_file(R"({"version":1,"records":[{"phase":"B","turns":1500}]})");
-  this->rig->boot();
-  EXPECT_TRUE(this->rig->settings.file_loaded());
-  EXPECT_FALSE(log().has_error("meter.json"));
-  std::string error;
-  EXPECT_EQ(this->rig->settings.change(1, turns(2000), &error), OK) << error;
-  EXPECT_NE(read_file().find("2000"), std::string::npos);
+  // Version 1, or none, which the loader takes as 1.
+  for (const char *text :
+       {R"({"version":1,"records":[{"phase":"B","turns":1500}]})", R"({"records":[{"phase":"B","turns":1500}]})"}) {
+    SCOPED_TRACE(text);
+    write_file(text);
+    log().clear();
+    this->rig = new Rig();
+    rigs().push_back(this->rig);
+    this->rig->boot();
+    EXPECT_TRUE(this->rig->settings.file_loaded());
+    EXPECT_FALSE(log().has_error("meter.json"));
+    std::string error;
+    EXPECT_EQ(this->rig->settings.change(1, turns(2000), &error), OK) << error;
+    EXPECT_NE(read_file().find("2000"), std::string::npos);
+  }
 }
 
 TEST_F(Settings, AFileThatDoesNotParseLeavesTheYamlValuesAndTheFile) {
