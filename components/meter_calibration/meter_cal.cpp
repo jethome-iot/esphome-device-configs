@@ -444,7 +444,8 @@ Outcome check_schema(JsonObjectConst root, MeterCal &cal, std::string &reason) {
 
 }  // namespace
 
-Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string &reason) {
+Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string &reason,
+                   ArduinoJson::Allocator *allocator) {
   // Step 6: an erased or zeroed file is no record.
   if (std::all_of(data, data + size, [](uint8_t b) { return b == 0x00; }) ||
       std::all_of(data, data + size, [](uint8_t b) { return b == 0xFF; })) {
@@ -460,9 +461,14 @@ Outcome parse_file(const uint8_t *data, size_t size, MeterCal &out, std::string 
   scan.skip_space();
   if (!scan.done())
     return corrupt(reason, "not JSON: bytes after the value");
-  JsonDocument doc;
+  JsonDocument doc = allocator != nullptr ? JsonDocument(allocator) : JsonDocument();
   const DeserializationError error =
       deserializeJson(doc, reinterpret_cast<const char *>(data), size, DeserializationOption::NestingLimit(MAX_DEPTH));
+  // The scanner took the bytes as JSON: a parser short of heap says nothing about the file.
+  if (error == DeserializationError::NoMemory) {
+    reason = "no memory to parse it";
+    return Outcome::UNREADABLE;
+  }
   if (error)
     return corrupt(reason, std::string("not JSON: ") + error.c_str());
   if (count_keys(doc.as<JsonVariantConst>()) != scan.keys)
