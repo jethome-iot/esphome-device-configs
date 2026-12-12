@@ -35,6 +35,10 @@ static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1024;
 // still held while it moves; the stream fopen() opens keeps a buffer.
 static constexpr size_t WRITE_DOCUMENT_FIXED = 4 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
+// PSRAM a document leaves to the rest of the device, and the block its pool pages and strings
+// take at most: below either, its allocations fall back to internal RAM.
+static constexpr size_t PSRAM_FLOOR = 16 * 1024;
+static constexpr size_t PSRAM_BLOCK = 4 * 1024;
 // One slot's entry in the file with every field at its limit and every character escaped,
 // rounded up: what a save may add to the file it read.
 static constexpr size_t SLOT_TEXT_MAX = 1024;
@@ -377,10 +381,14 @@ MqttSubscriptions::Heap MqttSubscriptions::heap_() const {
   // loads can use, so a check would pass on bytes no allocation here can take.
   heap.free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   heap.largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  // json::SpiRamAllocator takes PSRAM first and falls back to internal RAM.
-  heap.psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 0;
+  heap.psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  heap.psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
 #endif
   return heap;
+}
+
+bool MqttSubscriptions::psram_takes(const Heap &heap, size_t size) {
+  return heap.psram_largest >= PSRAM_BLOCK && heap.psram_free >= size + PSRAM_FLOOR;
 }
 
 bool MqttSubscriptions::room_to_read_(size_t size) const {
@@ -388,7 +396,8 @@ bool MqttSubscriptions::room_to_read_(size_t size) const {
   // The text in one block, the slot vectors read_file_ and parse_file hold at once, the slots'
   // strings (no more than the text) and, without PSRAM, the parsed document (about twice it).
   const size_t vectors = 2 * this->max_slots_ * sizeof(SlotConfig);
-  const size_t need = (size + 1) + vectors + size + (heap.psram ? 0 : 2 * size);
+  const size_t document = 2 * size;
+  const size_t need = (size + 1) + vectors + size + (psram_takes(heap, document) ? 0 : document);
   return heap.largest >= size + 1 && heap.free >= need + HEAP_FLOOR;
 }
 
@@ -403,12 +412,14 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
   // The text's last block is up to twice the file, in one piece.
-  return heap.largest >= 2 * size + 1 && heap.free >= this->write_need_(size, heap.psram) + HEAP_FLOOR;
+  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size / 4);
+  return heap.largest >= 2 * size + 1 && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
 bool MqttSubscriptions::room_to_answer() const {
   const Heap heap = this->heap_();
-  const size_t need = ANSWER_INTERNAL + (heap.psram ? 0 : this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT);
+  const size_t document = this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT;
+  const size_t need = ANSWER_INTERNAL + (psram_takes(heap, document) ? 0 : document);
   return heap.free >= need + HEAP_FLOOR;
 }
 

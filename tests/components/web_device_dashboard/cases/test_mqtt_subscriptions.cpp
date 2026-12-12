@@ -336,7 +336,7 @@ TEST_F(SlotsDashboard, AHostileAnswerLeavesInChunksWithNoBlockOfItsSize) {
 // With too little internal RAM left for the answer the read is refused before it starts.
 TEST_F(SlotsDashboard, TheReadIsRefusedWhenTheHeapIsLow) {
   TestSlots &s = this->boot();
-  s.heap.psram = true;
+  s.heap.psram_free = s.heap.psram_largest = 4 * 1024 * 1024;
   s.heap.free = 16 * 1024;
   Reply reply = this->get(SLOTS);
   EXPECT_EQ(reply.code, 503);
