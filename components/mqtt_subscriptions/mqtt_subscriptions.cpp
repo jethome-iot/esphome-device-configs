@@ -27,8 +27,11 @@ static constexpr size_t HEAP_FLOOR = 16 * 1024;
 // What an answer takes from internal RAM besides its document: a slot's value text at a time
 // and the TCP send buffer the chunks queue in (TCP_SND_BUF, 5760 bytes).
 static constexpr size_t ANSWER_INTERNAL = 8 * 1024;
-// The answer's document where PSRAM does not take it, a slot's stored strings at their longest.
-static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1024;
+// The answer's document where PSRAM does not take it, every string at its longest, as measured on
+// the host (test_memory.cpp): its first pool page and the root, then each slot's strings and its
+// share of the pages. The host's slots and pages are twice and four times the device's.
+static constexpr size_t ANSWER_DOCUMENT_FIXED = 4 * 1024;
+static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1536;
 // What a write takes besides the copy of the slots, as measured on the host (test_memory.cpp):
 // the document holds a copy of every string besides its pool pages; the text is measured first
 // and built in one block of its own size; the stream fopen() opens keeps a buffer.
@@ -422,9 +425,13 @@ bool MqttSubscriptions::room_to_write_(size_t size) const {
   return heap.largest >= write_text_(size) && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
+size_t MqttSubscriptions::answer_document_() const {
+  return ANSWER_DOCUMENT_FIXED + this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT;
+}
+
 bool MqttSubscriptions::room_to_answer() const {
   const Heap heap = this->heap_();
-  const size_t document = this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT;
+  const size_t document = this->answer_document_();
   const size_t need = ANSWER_INTERNAL + (psram_takes(heap, document) ? 0 : document);
   return heap.free >= need + HEAP_FLOOR;
 }

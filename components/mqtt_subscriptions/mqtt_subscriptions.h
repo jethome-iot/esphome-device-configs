@@ -140,6 +140,8 @@ class MqttSubscriptions : public Component {
   // write_need_() is what that takes beyond the floor.
   bool room_to_write_(size_t size) const;
   size_t write_need_(size_t size, bool psram) const;
+  // The answer's document, every slot at its longest: what room_to_answer() counts for it.
+  size_t answer_document_() const;
   // The block the text of a file of about `size` bytes is built in.
   static size_t write_text_(size_t size);
   // Reads and parses the file; a broken one is renamed to .bad when `rename_bad`. One that

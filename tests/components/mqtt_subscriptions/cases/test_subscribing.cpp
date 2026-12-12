@@ -12,9 +12,8 @@ static std::vector<std::string> topics(size_t begin, size_t end) {
   return out;
 }
 
-// Twelve slots on topics t0…t11, four of each kind, as many as the test's entity tables hold,
-// and four command topics of the client's own: one entry more than the pool lets out
-// unanswered, (15 + 1) * 2 > 31.
+// Twelve slots on topics t0…t11, four of each kind, and four command topics of the client's own:
+// one entry more than the pool lets out unanswered, (15 + 1) * 2 > 31.
 class SubscribingTest : public SlotsTest {
  protected:
   static constexpr size_t SLOTS = 12;
