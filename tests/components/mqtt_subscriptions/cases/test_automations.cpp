@@ -138,12 +138,19 @@ TEST_F(SlotsDriveTest, AnOnOffSlotIsABoundInput) {
   EXPECT_FALSE(entities().relay2.state);
   this->deliver("z2m/door", "ON");
   EXPECT_TRUE(entities().relay2.state);
-  // And the first value after a message the slot could not read.
-  this->deliver("z2m/door", "OFF");
+  // While a message the slot could not read leaves it unknown, the relay stays as it is; the
+  // first value after it is taken.
   this->deliver("z2m/door", "open");
-  EXPECT_FALSE(entities().relay2.state);
-  this->deliver("z2m/door", "ON");
   EXPECT_TRUE(entities().relay2.state);
+  this->deliver("z2m/door", "OFF");
+  EXPECT_FALSE(entities().relay2.state);
+  // So it stays while MQTT is down, and the value after the reconnect is taken.
+  this->deliver("z2m/door", "ON");
+  this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
+  EXPECT_TRUE(entities().relay2.state);
+  this->online();
+  this->deliver("z2m/door", "OFF");
+  EXPECT_FALSE(entities().relay2.state);
   bindings->remove_binding(fnv1_hash("relay_2"));
 }
 
@@ -192,10 +199,15 @@ TEST_F(SlotsDriveTest, AnOnOffSlotIsAVirtualInputsSource) {
   EXPECT_TRUE(input->state);
   this->deliver("z2m/door", "OFF");
   EXPECT_FALSE(input->state);
-  this->deliver("z2m/door", "open");
-  EXPECT_FALSE(this->subs->binary(0)->has_state());
   this->deliver("z2m/door", "ON");
   EXPECT_TRUE(input->state);
+  // The input keeps its value while the slot has none.
+  this->deliver("z2m/door", "open");
+  EXPECT_FALSE(this->subs->binary(0)->has_state());
+  EXPECT_TRUE(input->has_state());
+  EXPECT_TRUE(input->state);
+  this->deliver("z2m/door", "OFF");
+  EXPECT_FALSE(input->state);
 }
 
 }  // namespace esphome::mqtt_subscriptions::testing

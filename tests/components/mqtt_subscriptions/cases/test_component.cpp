@@ -353,10 +353,13 @@ TEST_F(ComponentTest, AFailedWriteChangesNothing) {
   rmdir((this->file() + ".tmp").c_str());
 }
 
-TEST_F(ComponentTest, AFolderThatCannotBeMadeIsUnavailableStorage) {
+// The folder's name is taken, so no folder is made and the write cannot open its file under it.
+// A folder that cannot be made is AStorageGoneFromUnderneathTakesNoSave.
+TEST_F(ComponentTest, AFileWhereTheFolderGoesTakesNoSave) {
   this->boot();
   write_text(this->folder(), "a file where the folder goes");
   EXPECT_EQ(this->post(R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})").result, Result::STORAGE);
+  EXPECT_EQ(LogCapture::instance().count(("Opening " + this->file() + ".tmp failed").c_str()), 1u);
   std::remove(this->folder().c_str());
 }
 
@@ -425,10 +428,12 @@ TEST_F(ComponentTest, AnOversizedFileIsSetAside) {
   EXPECT_TRUE(exists(this->file() + ".bad"));
 }
 
+// The folder cannot be made: the one it goes in is gone.
 TEST_F(ComponentTest, AStorageGoneFromUnderneathTakesNoSave) {
   this->boot();
   remove_tree(this->storage.get_base_path());
   EXPECT_EQ(this->post(R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})").result, Result::STORAGE);
+  EXPECT_EQ(LogCapture::instance().count(("Creating " + this->folder() + " failed").c_str()), 1u);
 }
 
 TEST_F(ComponentTest, AnUnmountedStorageRunsNothingAndTakesNoSave) {
@@ -911,7 +916,7 @@ TEST_F(ComponentTest, AFileRewrittenBehindItsBackIsNoticed) {
   std::this_thread::sleep_for(std::chrono::milliseconds(30));
   App.scheduler.call(millis());
   EXPECT_TRUE(s.reboot_required());
-  // Unchanged since: nothing to read again.
+  // Put back as it booted: the GET's look reads it, and the reboot is no longer due.
   this->plant({outdoor()});
   JsonDocument doc = this->get();
   EXPECT_FALSE(doc["reboot_required"].as<bool>());

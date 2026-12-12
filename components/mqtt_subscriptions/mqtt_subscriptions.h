@@ -61,17 +61,18 @@ class MqttSubscriptions : public Component {
   // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file again only
   // when it changed since the last look.
   void write_api_json(JsonObject root);
-  // Room in internal RAM for the GET's answer now; the dashboard answers 503 without it.
-  bool room_to_answer() const;
   // POST /mqtt/subscriptions: saves or clears one slot. `message` is the answer either way.
   Result post(JsonObjectConst body, std::string *message, bool *reboot_required);
 
-  // --- Any task ---
+  // --- Any task: they read only what codegen set, the heap and atomics ---
   // A saved slot differs from what runs, or the crash guard suspended the slots this boot.
   bool reboot_required() const { return this->pending_any_.load(); }
+  // Room in internal RAM for the GET's answer now; the dashboard asks before it goes to the loop
+  // task, and answers 503 without it.
+  bool room_to_answer() const;
+  size_t max_slots() const { return this->max_slots_; }
 
   // --- Loop task; slots 0-based, out of range is off and empty ---
-  size_t max_slots() const { return this->max_slots_; }
   // Has an entity this boot.
   bool active(size_t slot) const;
   // The running name, "" when not active.

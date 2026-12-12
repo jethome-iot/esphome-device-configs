@@ -25,11 +25,21 @@ TEST_F(DisplayTest, EachKindAsTheRowShowsIt) {
   EXPECT_EQ(s.name(2), "Weather");
 
   this->online();
+  // A slot's first message arrived, but the value it carried is unknown.
+  this->deliver("o", "unavailable");
+  this->deliver("d", "maybe");
+  for (size_t i = 0; i < 2; i++) {
+    SCOPED_TRACE(i);
+    EXPECT_TRUE(s.has_value(i));
+    EXPECT_EQ(s.value_text(i), "");
+  }
+  EXPECT_FALSE(s.has_value(2));
+
   this->deliver("o", "21.46");
   this->deliver("d", "ON");
   this->deliver("w", "Sunny");
   this->deliver("c", "7.6");
-  EXPECT_TRUE(s.has_value(0));
+  EXPECT_TRUE(s.has_value(2));
   EXPECT_EQ(s.value_text(0), "21.5 °C");
   EXPECT_EQ(s.value_text(1), "On");
   EXPECT_EQ(s.value_text(2), "Sunny");
@@ -37,10 +47,9 @@ TEST_F(DisplayTest, EachKindAsTheRowShowsIt) {
   this->deliver("d", "OFF");
   EXPECT_EQ(s.value_text(1), "Off");
 
-  // A message arrived, but the value it carried is unknown.
+  // A known value goes once a message carries an unknown one.
   this->deliver("o", "unavailable");
   this->deliver("d", "maybe");
-  EXPECT_TRUE(s.has_value(0));
   EXPECT_EQ(s.value_text(0), "");
   EXPECT_EQ(s.value_text(1), "");
 }
