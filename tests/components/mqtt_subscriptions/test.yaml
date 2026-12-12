@@ -39,7 +39,7 @@ external_components:
       [mqtt_config, mqtt_subscriptions, filesystem_storage_abstract, case_fold, automations, loop_job,
        bindings, switch_hold, config_base, config_json, virtual_inputs]
   - source: ../../harness/components
-    components: [mqtt, dir_storage]
+    components: [mqtt, dir_storage, web_server_base, web_server]
 
 time:
   - platform: host
@@ -67,12 +67,25 @@ mqtt:
 mqtt_config:
   id: mqtt_settings
 
+# As devices/JXD/packages/features/mqtt-subscriptions.yaml: the sorting block compiles in the
+# slots handing their entities' sorting to the server. The cases hand them a server of their own.
+web_server_base: {}
+
+web_server:
+  sorting_groups:
+    - id: group_mqtt
+      name: "MQTT"
+      sorting_weight: 37
+
 # Four slots: four places in each of the three entity lists, on top of what is declared below.
 mqtt_subscriptions:
   id: mqtt_subs
   storage: test_storage
   max_slots: 4
   units: ["°C", "%"]
+  web_server:
+    sorting_group_id: group_mqtt
+    sorting_weight: 1
 
 # A Number slot as an automation's temperature, an On/Off slot as its input and as a relay's
 # bound input: the cases run both against slot entities.

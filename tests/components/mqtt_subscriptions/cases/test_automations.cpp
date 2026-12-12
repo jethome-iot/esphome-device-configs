@@ -7,9 +7,10 @@
 namespace esphome::mqtt_subscriptions::testing {
 
 // A Number slot is a "Temperature" to the rule engine and an On/Off slot an "Input"; an On/Off
-// slot can be a relay's bound input and a virtual input's source. Each runs here in boot order:
-// the slots at 803, the virtual inputs at 802, the binding the switch settings set at 801,
-// bindings at 600, the engine at 599.
+// slot can be a relay's bound input and a virtual input's source. On the device the config keeper
+// sets up at 805, the slots at 803, the virtual inputs at 802, the switch settings (which set the
+// binding) at 801, bindings at 599.25 (DATA - 0.75) and the engine at 599, all before the client
+// connects. Here the keeper comes with the pool, after the slots, which read nothing of it.
 class SlotsDriveTest : public SlotsTest {
  protected:
   void SetUp() override {
@@ -63,9 +64,9 @@ TEST_F(SlotsDriveTest, ANumberSlotIsATemperatureTrigger) {
              R"("actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})");
   this->plant({slot_of("Outdoor", "z2m/outdoor")});
   this->boot();
-  this->online();
   automations::AutomationStorage &engine = this->engine();
   ASSERT_EQ(engine.configs().size(), 1u);
+  this->online();
   this->deliver("z2m/outdoor", "21");
   EXPECT_FALSE(entities().relay1.state);
   this->deliver("z2m/outdoor", "26.5");
@@ -78,28 +79,94 @@ TEST_F(SlotsDriveTest, AnOnOffSlotIsAnInputTrigger) {
                           R"("actions":[{"source":"switch","type":"toggle","object_id":"relay_1"}]})");
   this->plant({slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR)});
   this->boot();
-  this->online();
   this->engine();
+  this->online();
   // The retained state on connect is a level, not a press.
   this->deliver("z2m/door", "ON");
   EXPECT_FALSE(entities().relay1.state);
   this->deliver("z2m/door", "OFF");
   this->deliver("z2m/door", "ON");
   EXPECT_TRUE(entities().relay1.state);
+  // So is the first value after a message the slot could not read, whatever came before it.
+  this->deliver("z2m/door", "open");
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay1.state);
+  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "open");
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay1.state);
+  // Edges count again after it.
+  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "ON");
+  EXPECT_FALSE(entities().relay1.state);
+}
+
+TEST_F(SlotsDriveTest, AnOnOffSlotsFirstOffIsNoRelease) {
+  this->rule("door.json", R"({"id":3,"name":"Door","enabled":true,"mode":"single",)"
+                          R"("triggers":[{"source":"input","type":"release","object_id":"door"}],)"
+                          R"("actions":[{"source":"switch","type":"toggle","object_id":"relay_1"}]})");
+  this->plant({slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR)});
+  this->boot();
+  this->engine();
+  this->online();
+  // The retained state on connect is a level, not a release.
+  this->deliver("z2m/door", "OFF");
+  EXPECT_FALSE(entities().relay1.state);
+  this->deliver("z2m/door", "ON");
+  this->deliver("z2m/door", "OFF");
+  EXPECT_TRUE(entities().relay1.state);
+  // Nor is an OFF after a message the slot could not read.
+  this->deliver("z2m/door", "ON");
+  this->deliver("z2m/door", "open");
+  this->deliver("z2m/door", "OFF");
+  EXPECT_TRUE(entities().relay1.state);
 }
 
 TEST_F(SlotsDriveTest, AnOnOffSlotIsABoundInput) {
   this->plant({slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR)});
   this->boot();
-  this->online();
   // One per boot, as on the device, and never freed: this boot's Door keeps a callback into it.
   auto *bindings = new bindings::BindingsManager();
   bindings->set_binding(fnv1_hash("relay_2"), fnv1_hash("door"), bindings::BindingMode::FOLLOW);
+  entities().relay2.publish_state(true);
   bindings->setup();
+  // No message yet, so no level: the relay keeps the state it started in.
+  EXPECT_TRUE(entities().relay2.state);
+  this->online();
   // Follow takes the first value too: it is the state the relay should be in.
+  this->deliver("z2m/door", "OFF");
+  EXPECT_FALSE(entities().relay2.state);
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay2.state);
+  // And the first value after a message the slot could not read.
+  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "open");
+  EXPECT_FALSE(entities().relay2.state);
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay2.state);
+  bindings->remove_binding(fnv1_hash("relay_2"));
+}
+
+// Toggle goes by rising edges, so neither the first value nor the first after a message the slot
+// could not read flips the relay.
+TEST_F(SlotsDriveTest, AnOnOffSlotIsAToggleBindingsInput) {
+  this->plant({slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR)});
+  this->boot();
+  auto *bindings = new bindings::BindingsManager();
+  bindings->set_binding(fnv1_hash("relay_2"), fnv1_hash("door"), bindings::BindingMode::TOGGLE);
+  bindings->setup();
+  this->online();
+  this->deliver("z2m/door", "ON");
+  EXPECT_FALSE(entities().relay2.state);
+  this->deliver("z2m/door", "OFF");
   this->deliver("z2m/door", "ON");
   EXPECT_TRUE(entities().relay2.state);
   this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "open");
+  this->deliver("z2m/door", "ON");
+  EXPECT_TRUE(entities().relay2.state);
+  this->deliver("z2m/door", "OFF");
+  this->deliver("z2m/door", "ON");
   EXPECT_FALSE(entities().relay2.state);
   bindings->remove_binding(fnv1_hash("relay_2"));
 }

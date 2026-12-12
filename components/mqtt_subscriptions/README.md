@@ -34,7 +34,7 @@ mqtt_subscriptions:
 
 | Option           | Default | Meaning |
 | ---------------- | ------- | ------- |
-| `id`             |         | The component, for the device API and the display menu |
+| `id`             |         | The component, for lambdas                             |
 | `storage`        | required | The filesystem storage the slots are saved on |
 | `folder_path`    | `mqtt`  | One folder name below the storage. Not a folder another component keeps on the same storage (`automations`, `climate_hub`, `schedules`, `crash_report`, `config_json`) |
 | `max_slots`      | `16`    | 1 to 16 |
@@ -73,7 +73,8 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
   until it is moved or replaced. One that could not be read just now (the storage, or too little
   memory left to read it) is left as it is: a save is refused and the next look tries again. At
   boot that means no slot runs; later, the slots that run go on until the reboot.
-- A read of the slots looks at the file and reads it again only when its size or time changed. It
+- A read of the slots looks at the file and reads it again only when its size or time changed, or
+  when the last read did not finish. It
   is refused with a `503` when the device has too little internal memory left to answer, and so
   is a save that would leave too little to write the file anew.
 - A file written by newer firmware is left as it is and saves are refused. A boot that finds it

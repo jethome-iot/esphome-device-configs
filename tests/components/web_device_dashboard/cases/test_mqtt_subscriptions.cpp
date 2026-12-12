@@ -52,6 +52,8 @@ class SlotsMqttConfig : public mqtt_config::MqttConfig {
 
 class TestSlots : public MqttSubscriptions {
  public:
+  // A clock the case moves: a value's age on the wall clock would grow with any stall.
+  uint64_t now{1000};
   // Internal RAM as the device would report it; the host's default has no limit.
   using MqttSubscriptions::Heap;
   Heap heap{};
@@ -63,6 +65,7 @@ class TestSlots : public MqttSubscriptions {
   }
 
  protected:
+  uint64_t now_ms_() const override { return this->now; }
   Heap heap_() const override { return this->heap; }
 };
 
@@ -177,8 +180,11 @@ TEST_F(SlotsDashboard, AFreshDeviceListsEveryEmptySlot) {
 TEST_F(SlotsDashboard, TheReadShowsWhatRunsAndWhatItRead) {
   this->plant(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":"Outdoor","topic":"t","kind":"sensor",)"
               R"("unit":"°C"}]})");
-  this->boot().online(this->client.get());
+  TestSlots &slots = this->boot();
+  slots.online(this->client.get());
+  slots.now = 5000;
   this->client->deliver_for_test("t", "21.46");
+  slots.now = 17500;
   Reply reply = this->get(SLOTS);
   JsonObject slot = reply["slots"][0];
   EXPECT_EQ(slot["entity"]["domain"].as<std::string>(), "sensor");
@@ -186,7 +192,7 @@ TEST_F(SlotsDashboard, TheReadShowsWhatRunsAndWhatItRead) {
   EXPECT_EQ(slot["status"]["state"].as<std::string>(), "ok");
   EXPECT_EQ(slot["status"]["value"].as<std::string>(), "21.5 °C");
   EXPECT_EQ(slot["status"]["raw"].as<std::string>(), "21.46");
-  EXPECT_EQ(slot["status"]["age_s"].as<int>(), 0);
+  EXPECT_EQ(slot["status"]["age_s"].as<int>(), 12);
 }
 
 TEST_F(SlotsDashboard, TheReadIsBusyWhenTheLoopDoesNotTakeIt) {

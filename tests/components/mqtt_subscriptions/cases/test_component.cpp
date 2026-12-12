@@ -12,10 +12,6 @@ static std::string name_of(const EntityBase *entity) {
   return entity->get_name_to(buf).str();
 }
 
-static mqtt_config::CrashGuardRecord armed_streak(uint8_t streak) {
-  return mqtt_config::CrashGuardRecord{mqtt_config::CRASH_GUARD_MAGIC, streak, 1, {0, 0}};
-}
-
 static SlotConfig outdoor() {
   SlotConfig slot = slot_of("Outdoor temperature", "zigbee2mqtt/outdoor");
   slot.json_path = "temperature";
@@ -32,6 +28,29 @@ TEST_F(ComponentTest, SetsUpBetweenTheMountAndEntitySettings) {
   EXPECT_GT(subs.get_setup_priority(), setup_priority::HARDWARE + 1.0f);   // entity settings apply
   EXPECT_LT(subs.get_setup_priority(), setup_priority::HARDWARE + 10.0f);  // the storage mounts
   EXPECT_EQ(global_mqtt_subscriptions, &subs);
+}
+
+// Slot N sorts at the weight + N - 1 in the group, so the page lists the slots in their order.
+// Every other case boots with no server, which the hand-over must skip.
+TEST_F(ComponentTest, EachRunningSlotSortsByItsNumberInTheGroup) {
+  SlotConfig disabled = slot_of("Spare", "spare");
+  disabled.enabled = false;
+  this->plant({outdoor(), disabled, slot_of("Garage door", "z2m/garage", SlotKind::BINARY_SENSOR),
+               slot_of("Weather", "weather/text", SlotKind::TEXT_SENSOR)});
+  web_server::WebServer server;
+  const uint64_t group = 0x4D515454u;
+  TestSubscriptions &s =
+      this->boot([&server, group](TestSubscriptions &s) { s.set_web_server_sorting(&server, group, 1.0f); });
+  ASSERT_FALSE(s.active(1));
+  EXPECT_EQ(server.sorting_entitys_.size(), 3u);
+  for (size_t slot : {size_t{0}, size_t{2}, size_t{3}}) {
+    SCOPED_TRACE(slot);
+    ASSERT_TRUE(s.active(slot));
+    const auto sorting = server.sorting_entitys_.find(s.entity(slot));
+    ASSERT_NE(sorting, server.sorting_entitys_.end());
+    EXPECT_FLOAT_EQ(sorting->second.weight, 1.0f + slot);
+    EXPECT_EQ(sorting->second.group_id, group);
+  }
 }
 
 TEST_F(ComponentTest, EachEnabledSlotIsAnEntityOfItsKind) {
@@ -184,7 +203,7 @@ TEST_F(ComponentTest, AMessageAtTheCapIsRead) {
 }
 
 // A retained value is a level: plain callbacks (automation edges) skip it, full-state ones
-// (bindings) get it.
+// (bindings) get it. So is the first value after a message the slot could not read.
 TEST_F(ComponentTest, AnOnOffSlotsFirstValueIsALevel) {
   this->plant({slot_of("Door", "d", SlotKind::BINARY_SENSOR)});
   TestSubscriptions &s = this->boot();
@@ -202,6 +221,15 @@ TEST_F(ComponentTest, AnOnOffSlotsFirstValueIsALevel) {
   this->deliver("d", "maybe");
   EXPECT_FALSE(s.binary(0)->has_state());
   EXPECT_EQ(s.error(0), "neither ON nor OFF");
+  EXPECT_EQ(plain, 1);
+  EXPECT_EQ(full, 3);  // the state going unknown
+  // OFF, unknown, ON: a level again, not a press.
+  this->deliver("d", "ON");
+  EXPECT_TRUE(s.binary(0)->state);
+  EXPECT_EQ(plain, 1);
+  EXPECT_EQ(full, 4);
+  this->deliver("d", "OFF");
+  EXPECT_EQ(plain, 2);
 }
 
 TEST_F(ComponentTest, AFullEntityTableLeavesTheSlotOff) {
@@ -345,6 +373,9 @@ TEST_F(ComponentTest, AFolderWhereTheFileGoesTakesNoSave) {
 
 // A full filesystem shows at the close: the old file stays, and the temporary goes.
 TEST_F(ComponentTest, AWriteThatCannotFinishLeavesTheOldFile) {
+  // Without it the link dangles and the open fails instead, which leaves the link behind.
+  if (!exists("/dev/full"))
+    GTEST_SKIP() << "no /dev/full";
   this->plant({outdoor()});
   this->boot();
   const std::string before = read_text(this->file());
@@ -409,13 +440,22 @@ TEST_F(ComponentTest, AnUnmountedStorageRunsNothingAndTakesNoSave) {
   });
   EXPECT_FALSE(s.active(0));
   // Nothing to look at, so the check looks at nothing.
+  const size_t looks = s.looks;
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   App.scheduler.call(millis());
+  EXPECT_EQ(s.looks, looks);
   EXPECT_FALSE(s.reboot_required());
   const Answer answer = this->post(R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})");
   EXPECT_EQ(answer.result, Result::STORAGE);
   EXPECT_EQ(answer.message, "Storage unavailable");
   EXPECT_EQ(this->get()["file_error"], "unavailable");
+  // The same check over a mounted storage looks, and finds the slot the next boot would run: the
+  // pass above did run.
+  s.set_storage(&this->storage);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  App.scheduler.call(millis());
+  EXPECT_GT(s.looks, looks);
+  EXPECT_TRUE(s.reboot_required());
 }
 
 TEST_F(ComponentTest, AnUnreadableFileIsSetAsideAtBoot) {
@@ -604,18 +644,28 @@ TEST_F(ComponentTest, ASaveWhileTheFileCannotBeReadChangesNothing) {
   EXPECT_EQ(parse_file(text.data(), text.size(), 4).slots[1], door);
 }
 
-TEST_F(ComponentTest, AStatThatFailsIsNoVerdictEither) {
+TEST_F(ComponentTest, AStatThatFailsAtBootIsNoVerdictEither) {
   this->plant({outdoor()});
-  TestSubscriptions &s = this->boot([](TestSubscriptions &s) {
-    s.fail_stat = true;
-    s.set_check_interval(10);
-  });
+  const std::string before = read_text(this->file());
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.fail_stat = true; });
   EXPECT_FALSE(s.active(0));
   EXPECT_EQ(this->post(R"({"slot":2,"action":"clear"})").result, Result::STORAGE);
+  EXPECT_EQ(read_text(this->file()), before);
+  EXPECT_FALSE(exists(this->file() + ".bad"));
+}
+
+// Taken for a missing file, it would empty what the next boot runs and ask for a reboot.
+TEST_F(ComponentTest, AStatThatFailsWhileSlotsRunIsNoVerdictEither) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_check_interval(10); });
+  ASSERT_TRUE(s.active(0));
+  ASSERT_EQ(s.file_status(), SlotFile::Status::OK);
+  s.fail_stat = true;
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   App.scheduler.call(millis());
+  EXPECT_EQ(s.file_status(), SlotFile::Status::FAILED);
   EXPECT_FALSE(s.reboot_required());
-  EXPECT_TRUE(exists(this->file()));
+  EXPECT_TRUE(s.active(0));
 }
 
 // What was last seen of the file stays as it was, so the next look tries again.
@@ -626,8 +676,10 @@ TEST_F(ComponentTest, TheCheckTriesAgainAfterAReadThatFailed) {
   moved.topic = "zigbee2mqtt/outdoor_sensor";
   this->plant({moved});
   s.fail_reads = true;
+  const size_t reads = s.reads;
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   App.scheduler.call(millis());
+  EXPECT_GT(s.reads, reads);  // the pass tried, and the read failed
   EXPECT_FALSE(s.reboot_required());
   s.fail_reads = false;
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -670,6 +722,47 @@ TEST_F(ComponentTest, NewerFirmwaresFileIsLeftAsItIs) {
   LogCapture::instance().clear();
   s.dump_config();
   EXPECT_EQ(LogCapture::instance().count("The file is newer firmware's; nothing runs"), 1u);
+}
+
+// Restored from newer firmware while slots run: they go on until the reboot, which runs none.
+TEST_F(ComponentTest, ANewerFileAppearingWhileSlotsRunLeavesThemRunningUntilTheReboot) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  this->online();
+  const std::string newer =
+      R"({"version":2,"slots":[{"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor","qos":1}]})";
+  this->plant_text(newer);
+  JsonDocument doc = this->get();
+  EXPECT_EQ(doc["file_error"], "newer_firmware");
+  EXPECT_TRUE(doc["reboot_required"].as<bool>());
+  EXPECT_EQ(doc["slots"][0]["topic"], "");
+  EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
+  EXPECT_EQ(doc["slots"][0]["entity"]["name"], "Outdoor temperature");
+  EXPECT_TRUE(s.active(0));
+  EXPECT_EQ(this->subscriptions_to("zigbee2mqtt/outdoor"), 1u);
+  this->deliver("zigbee2mqtt/outdoor", R"({"temperature":21.5})");
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 21.5f);
+  EXPECT_EQ(this->post(R"({"slot":2,"action":"clear"})").result, Result::NEWER_FILE);
+  EXPECT_EQ(read_text(this->file()), newer);
+
+  TestSubscriptions &next = this->reboot();
+  EXPECT_FALSE(next.active(0));
+  EXPECT_FALSE(next.reboot_required());
+}
+
+// Deleted while slots run: the same, as the next boot would run none.
+TEST_F(ComponentTest, AFileDeletedWhileSlotsRunLeavesThemRunningUntilTheReboot) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  ASSERT_EQ(std::remove(this->file().c_str()), 0);
+  JsonDocument doc = this->get();
+  EXPECT_TRUE(doc["file_error"].isNull());
+  EXPECT_TRUE(doc["reboot_required"].as<bool>());
+  EXPECT_EQ(doc["slots"][0]["topic"], "");
+  EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
+  EXPECT_FALSE(doc["slots"][0]["entity"].isNull());
+  EXPECT_TRUE(s.active(0));
+  EXPECT_FALSE(this->reboot().active(0));
 }
 
 // --- Saves, clears and what waits for a reboot ---

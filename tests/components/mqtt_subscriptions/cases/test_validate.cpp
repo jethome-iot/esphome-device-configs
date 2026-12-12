@@ -4,6 +4,12 @@ namespace esphome::mqtt_subscriptions::testing {
 
 static const std::vector<std::string> UNITS = {"°C", "%"};
 
+// App drops a registration past its list's size without a word.
+static bool registered(const sensor::Sensor *sensor) {
+  const auto &sensors = App.get_sensors();
+  return std::find(sensors.begin(), sensors.end(), sensor) != sensors.end();
+}
+
 static std::string check(const std::function<void(SlotConfig &)> &change, SlotKind kind = SlotKind::SENSOR) {
   SlotConfig slot = slot_of("Outdoor", "zigbee2mqtt/outdoor", kind);
   change(slot);
@@ -144,6 +150,19 @@ TEST(SlotRules, ObjectIdsAreWhatEntityBaseMakes) {
   // Every byte outside [a-z0-9_-] is one '_', so equal byte lengths collide.
   EXPECT_EQ(object_id_of("Дверь"), object_id_of("Окно!!"));
   EXPECT_EQ(object_id_of("Дверь").size(), std::strlen("Дверь"));
+  // The name clash rule holds only while the two agree: each against an entity of that name.
+  entities();
+  const esphome::testing::EntityTableMark mark;
+  static sensor::Sensor named[4];
+  const char *const names[] = {"Garage Door-2", "a.b/c", "Дверь", "Окно!!"};
+  for (size_t i = 0; i < 4; i++) {
+    SCOPED_TRACE(names[i]);
+    App.register_sensor(&named[i], names[i], 0, 0);
+    ASSERT_TRUE(registered(&named[i]));
+    char buf[OBJECT_ID_MAX_LEN];
+    EXPECT_EQ(named[i].get_object_id_to(buf).str(), object_id_of(names[i]));
+  }
+  mark.restore();
 }
 
 // --- What another entity, another slot or a probe already has ---
@@ -187,8 +206,16 @@ TEST_F(NamesTest, AnInternalEntityTakesNoName) {
   }();
   this->boot();
   App.register_sensor(hidden, "Hidden", 0, 1u << ENTITY_FIELD_INTERNAL_SHIFT);
-  EXPECT_EQ(this->post(R"({"slot":1,"enabled":true,"name":"Hidden","topic":"a","kind":"sensor"})").message,
-            "Saved; applies after a reboot");
+  // Dropped, the save would pass on no entity at all.
+  ASSERT_TRUE(registered(hidden));
+  ASSERT_TRUE(hidden->is_internal());
+  const char *body = R"({"slot":1,"enabled":true,"name":"Hidden","topic":"a","kind":"sensor"})";
+  EXPECT_EQ(this->post(body).message, "Saved; applies after a reboot");
+  // One of that name that is shown takes it.
+  static sensor::Sensor *shown = new sensor::Sensor();
+  App.register_sensor(shown, "Hidden", 0, 0);
+  ASSERT_TRUE(registered(shown));
+  EXPECT_EQ(this->post(body).message, "'name' gives the same id as the entity 'Hidden'");
 }
 
 // The running entities are this component's own: what is saved decides, not what runs.

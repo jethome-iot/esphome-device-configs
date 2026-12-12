@@ -108,6 +108,11 @@ struct Board {
   bool panic{false};
 };
 
+// The RTC record of a boot that crashed while connected, after `streak` such crashes in a row.
+inline mqtt_config::CrashGuardRecord armed_streak(uint8_t streak) {
+  return mqtt_config::CrashGuardRecord{mqtt_config::CRASH_GUARD_MAGIC, streak, 1, {0, 0}};
+}
+
 // mqtt_config with its ESP-IDF seams on the board above; nothing is ever stored in NVS.
 class GuardConfig : public mqtt_config::MqttConfig {
  public:
@@ -140,8 +145,10 @@ class TestSubscriptions : public MqttSubscriptions {
   using MqttSubscriptions::Heap;
   using MqttSubscriptions::write_need_;
   Heap heap{};
-  // Reads of the file's bytes, so a case can tell a look from a read.
+  // Reads of the file's bytes, so a case can tell a look from a read; looks at it, so it can tell
+  // a look from none.
   mutable size_t reads{0};
+  mutable size_t looks{0};
   // Called at every look at the heap: where a room check stands in the code.
   std::function<void()> on_heap;
 
@@ -157,10 +164,13 @@ class TestSubscriptions : public MqttSubscriptions {
   }
   const std::string &error(size_t slot) const { return this->running_[slot].error; }
   const std::string &raw(size_t slot) const { return this->running_[slot].raw; }
+  // What the last look found, without the look a GET would take first.
+  SlotFile::Status file_status() const { return this->file_status_; }
 
  protected:
   uint64_t now_ms_() const override { return this->now; }
   Seen stat_file_() const override {
+    this->looks++;
     if (!this->fail_stat)
       return MqttSubscriptions::stat_file_();
     Seen seen;
@@ -269,9 +279,7 @@ class SlotsTest : public ::testing::Test {
   TestSubscriptions &boot(const std::function<void(TestSubscriptions &)> &before_setup = nullptr) {
     this->shutdown();
     this->mark->restore();
-    this->client = std::make_unique<mqtt::MQTTClientComponent>();
-    this->client->set_enable_on_boot(false);
-    this->client->set_clean_session(true);
+    this->client = compiled_client();
     this->config = std::make_unique<GuardConfig>(this->client.get(), &this->board);
     this->config->set_preference_hash(0x5CB5u);
     this->subs = std::make_unique<TestSubscriptions>();
@@ -289,6 +297,25 @@ class SlotsTest : public ::testing::Test {
     this->client->setup();
     return s;
   }
+  // What codegen makes of features/mqtt.yaml for a node of this name, which takes no MAC suffix:
+  // the prefix and the status topics are the node name.
+  static std::unique_ptr<mqtt::MQTTClientComponent> compiled_client() {
+    auto client = std::make_unique<mqtt::MQTTClientComponent>();
+    client->set_broker_address("");
+    client->set_enable_on_boot(false);
+    client->set_broker_port(1883);
+    client->set_clean_session(true);
+    client->set_discovery_info("homeassistant", mqtt::MQTT_MAC_ADDRESS_UNIQUE_ID_GENERATOR,
+                               mqtt::MQTT_NONE_OBJECT_ID_GENERATOR, true, false);
+    client->set_topic_prefix(NODE);
+    client->set_birth_message(mqtt::MQTTMessage{std::string(NODE) + "/status", "online", 0, true});
+    client->set_last_will(mqtt::MQTTMessage{std::string(NODE) + "/status", "offline", 0, true});
+    client->set_shutdown_message(mqtt::MQTTMessage{std::string(NODE) + "/status", "offline", 0, true});
+    client->disable_log_message();
+    client->set_reboot_timeout(0);
+    return client;
+  }
+
   // The next boot: the directory and the RTC record stay, everything else is built again.
   TestSubscriptions &reboot(const std::function<void(TestSubscriptions &)> &before_setup = nullptr) {
     return this->boot(before_setup);

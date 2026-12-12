@@ -186,52 +186,56 @@ TEST(SlotFileFormat, ItReadsBackWhatItWrote) {
   EXPECT_EQ(file.slots, slots);
 }
 
-// Hands out at most `budget` bytes, then nothing: a heap running out mid-build.
-class StarvedAllocator : public ArduinoJson::Allocator {
+// Counts its calls and refuses every one from the `fail_at`-th on (0-based): the heap running out
+// at any point of a build. ArduinoJson's first call takes a whole pool, so a byte budget below
+// a pool would fail only there and never reach the strings copied later.
+class FailingAllocator : public ArduinoJson::Allocator {
  public:
-  explicit StarvedAllocator(size_t budget) : budget_(budget) {}
-  void *allocate(size_t size) override {
-    if (size > this->budget_)
-      return nullptr;
-    this->budget_ -= size;
-    return std::malloc(size);
-  }
+  explicit FailingAllocator(size_t fail_at = SIZE_MAX) : fail_at_(fail_at) {}
+  void *allocate(size_t size) override { return this->calls++ >= this->fail_at_ ? nullptr : std::malloc(size); }
   void deallocate(void *pointer) override { std::free(pointer); }
   void *reallocate(void *pointer, size_t size) override {
-    if (size > this->budget_)
-      return nullptr;
-    this->budget_ -= size;
-    return std::realloc(pointer, size);
+    return this->calls++ >= this->fail_at_ ? nullptr : std::realloc(pointer, size);
   }
 
+  size_t calls{0};
+
  protected:
-  size_t budget_;
+  size_t fail_at_;
 };
 
-// What serializeJson() would make of a document that ran out of memory is cut short: no text.
+// What serializeJson() would make of a document that ran out of memory is cut short: no text,
+// wherever in the build the memory ran out.
 TEST(SlotFileFormat, ADocumentThatRanOutOfMemoryGivesNoText) {
   std::vector<SlotConfig> slots(4);
   slots[0] = slot_of("Outdoor", "z2m/outdoor");
+  slots[0].json_path = "temperature";
+  slots[0].unit = "°C";
   slots[1] = slot_of("Door", "z2m/door", SlotKind::BINARY_SENSOR);
-  for (size_t budget : {size_t{0}, size_t{64}, size_t{512}}) {
-    SCOPED_TRACE(budget);
-    StarvedAllocator allocator(budget);
+  FailingAllocator counting;
+  {
+    JsonDocument doc(&counting);
+    std::string out;
+    ASSERT_EQ(serialize_into(doc, slots, out), Serialized::OK);
+    EXPECT_EQ(parse_file(out.data(), out.size(), 4).slots[1].name, "Door");
+  }
+  // The pool and the copied strings: a failure past the first call is one mid-build.
+  ASSERT_GT(counting.calls, 2u);
+  for (size_t fail_at = 0; fail_at < counting.calls; fail_at++) {
+    SCOPED_TRACE(fail_at);
+    FailingAllocator allocator(fail_at);
     JsonDocument doc(&allocator);
     std::string out = "untouched";
     EXPECT_EQ(serialize_into(doc, slots, out), Serialized::NO_MEMORY);
     EXPECT_EQ(out, "untouched");
   }
-  StarvedAllocator plenty(1 << 20);
-  JsonDocument doc(&plenty);
-  std::string out;
-  EXPECT_EQ(serialize_into(doc, slots, out), Serialized::OK);
-  EXPECT_EQ(parse_file(out.data(), out.size(), 4).slots[1].name, "Door");
 }
 
-// The devices' 16 slots, each as large as the rules let it be once written: '"' is the most a
-// valid byte grows to in JSON, and an On/Off slot carries the most text. Well inside a read.
-TEST(SlotFileFormat, SixteenSlotsAtTheirLargestFitAReadWithRoomToSpare) {
-  std::vector<SlotConfig> slots(16);
+// The devices' slots, each as large as the rules let it be once written: '"' is the most a valid
+// byte grows to in JSON, and an On/Off slot carries the most text. MAX_SLOTS of them stay under
+// three quarters of FILE_MAX, so a rewritten file is never set aside whole at the next boot.
+TEST(SlotFileFormat, EverySlotAtItsLargestFitsAReadWithRoomToSpare) {
+  std::vector<SlotConfig> slots(MAX_SLOTS);
   for (size_t i = 0; i < slots.size(); i++) {
     const std::string code = {static_cast<char>('a' + i / 10), static_cast<char>('0' + i % 10)};
     SlotConfig &slot = slots[i];
@@ -246,9 +250,10 @@ TEST(SlotFileFormat, SixteenSlotsAtTheirLargestFitAReadWithRoomToSpare) {
   }
   std::string text;
   ASSERT_EQ(serialize_file(slots, text), Serialized::OK);
-  std::printf("subscriptions.json, 16 slots at their largest: %zu bytes of %zu\n", text.size(), FILE_MAX);
+  std::printf("subscriptions.json, %u slots at their largest: %zu bytes of %zu\n", static_cast<unsigned>(MAX_SLOTS),
+              text.size(), FILE_MAX);
   EXPECT_LT(text.size(), FILE_MAX * 3 / 4);
-  const SlotFile back = parse_file(text.data(), text.size(), 16);
+  const SlotFile back = parse_file(text.data(), text.size(), MAX_SLOTS);
   EXPECT_EQ(back.status, SlotFile::Status::OK);
   EXPECT_EQ(back.slots, slots);
 }
@@ -292,6 +297,7 @@ TEST(SlotFileFormat, BadEntriesGoAndTheRestStays) {
       {"slot":3,"enabled":true,"name":"First","topic":"a","kind":"sensor"},
       {"slot":3,"enabled":true,"name":"Second","topic":"b","kind":"sensor"},
       {"slot":4,"enabled":true,"name":"","topic":"a+b","kind":"sensor"}]})";
+  LogCapture::instance().clear();
   const SlotFile file = parse_file(text, std::strlen(text), 4);
   ASSERT_EQ(file.status, SlotFile::Status::OK);
   EXPECT_TRUE(file.slots[0].empty());
@@ -299,6 +305,13 @@ TEST(SlotFileFormat, BadEntriesGoAndTheRestStays) {
   EXPECT_EQ(file.slots[2].name, "First");
   // Kept as written: validation at boot keeps it from running and says why.
   EXPECT_EQ(file.slots[3].topic, "a+b");
+  // The log is the only trace of why a slot went: a line for each entry dropped.
+  EXPECT_EQ(LogCapture::instance().count("Slot 9 is past the 4 this firmware has"), 1u);
+  EXPECT_EQ(LogCapture::instance().count("Slot 0 is past the 4 this firmware has"), 1u);
+  EXPECT_EQ(LogCapture::instance().count("A slot entry without a slot number was dropped"), 2u);
+  EXPECT_EQ(LogCapture::instance().count("Slot 2 was dropped: 'enabled' must be true or false"), 1u);
+  EXPECT_EQ(LogCapture::instance().count("Slot 3 is listed twice; the first entry stands"), 1u);
+  EXPECT_EQ(LogCapture::instance().count("more slot entries were dropped"), 0u);
 }
 
 // A hand-made file of a thousand bad entries logs a few of them and a count, not a line each:

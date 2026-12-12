@@ -5,10 +5,6 @@ namespace esphome::mqtt_subscriptions::testing {
 // A relay's command topic, which the client subscribes itself on every connect.
 static const char *const COMMAND = "mqtt-subscriptions-test/switch/relay_1/command";
 
-static mqtt_config::CrashGuardRecord armed_streak(uint8_t streak) {
-  return mqtt_config::CrashGuardRecord{mqtt_config::CRASH_GUARD_MAGIC, streak, 1, {0, 0}};
-}
-
 static std::vector<std::string> topics(size_t begin, size_t end) {
   std::vector<std::string> out;
   for (size_t i = begin; i < end; i++)
@@ -72,13 +68,20 @@ TEST_F(SubscribingTest, TheSlotsJoinTheClientsListOnceAtSetup) {
 TEST_F(SubscribingTest, AConnectSendsTheWholeListAsThePoolHasRoom) {
   this->boot_twelve();
   const std::vector<std::string> all = everything();
+  this->deliver("t1", "ON");  // no connection, so no message
+  EXPECT_FALSE(this->subs->binary(1)->has_state());
   this->client->connect_for_test();
   EXPECT_EQ(this->client->sent_subscribes, std::vector<std::string>(all.begin(), all.begin() + 15));
   EXPECT_EQ(this->client->resubscribe_for_test(), 0u);  // nothing answered yet
+  // The last entry's SUBSCRIBE has not gone out, so the broker sends nothing on its topic.
+  this->deliver(all.back(), "ON");
+  EXPECT_EQ(this->commands_heard, 0);
 
   this->client->answer_subscribes_for_test();
   EXPECT_EQ(this->client->resubscribe_for_test(), 1u);
   EXPECT_EQ(this->client->sent_subscribes, all);
+  this->deliver(all.back(), "ON");
+  EXPECT_EQ(this->commands_heard, 1);
   this->client->answer_subscribes_for_test();
   EXPECT_EQ(this->client->resubscribe_for_test(), 0u);
 
@@ -93,6 +96,8 @@ TEST_F(SubscribingTest, AReconnectSendsEveryEntryAgainOnce) {
   this->client->drop_for_test(mqtt::MQTTClientDisconnectReason::TCP_DISCONNECTED);
   EXPECT_EQ(this->ours_in_the_list(), SLOTS);
   EXPECT_EQ(this->subscriptions_to(COMMAND), 1u);
+  this->deliver("t4", "ON");  // dropped, so no message
+  EXPECT_FALSE(this->subs->binary(4)->has_state());
 
   this->client->sent_subscribes.clear();
   this->client->connect_for_test();

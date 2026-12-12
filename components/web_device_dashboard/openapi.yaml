@@ -462,11 +462,14 @@ paths:
         `enabled`, `name`, `topic` and `kind` are required, the rest take their
         defaults, and the fields the kind does not use are reset. `{"slot",
         "action": "clear"}` empties it. The keys a read answers with that are
-        not slot fields (`pending`, `status`, `entity`) are ignored, so a slot
-        can be sent back as read. Reading the file, judging the slot and writing
-        the file are one step on the device's main loop: on a `503` no slot was
-        saved, though a broken file the read found may have been set aside as
-        `subscriptions.json.bad`. A saved slot applies after a restart. The
+        not slot fields (`pending`, `status`, `entity`) are ignored, so a
+        configured slot can be sent back as read; an empty one reads with no
+        name and is emptied with `action: clear`. Reading the file, judging the
+        slot and writing the file are one step on the device's main loop: on a
+        `503` no slot was saved, and on any answer after the read, a `400` for
+        the name and a `200` `Nothing changed` included, a broken file the read
+        found may have been set aside as `subscriptions.json.bad`. A saved slot
+        applies after a restart. The
         request must say `Content-Type: application/json`.
       requestBody:
         required: true
@@ -529,7 +532,7 @@ paths:
                 name:
                   value:
                     success: false
-                    error: "'name' gives the same id as the entity 'Relay 1'"
+                    error: "'name' gives the same id as the entity 'Input 1'"
                 other_subscription:
                   value:
                     success: false
@@ -547,8 +550,9 @@ paths:
         "503":
           description: >-
             Nothing was written: the storage is not mounted, the file could not be
-            read just now, a broken file could not be renamed aside, or the write failed
-            (`Storage unavailable`); the device
+            read just now, a broken file could not be renamed aside, the write failed,
+            or the file rewritten whole would pass the 16 KiB a read takes, which no
+            retry mends: clear or shorten a slot (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
             (`Device is low on memory; try again`); the file was written by newer firmware and is
             left as it is; the device was too busy (`Device busy`); or the
@@ -3203,8 +3207,7 @@ components:
               description: 1 to `max_slots`.
             decimals:
               type: integer
-              minimum: 0
-              maximum: 4
+              description: 0 to 4 for a `sensor`; the other kinds ignore it.
       example:
         slot: 3
         enabled: true
@@ -3334,7 +3337,8 @@ components:
             refused; a boot that finds it runs no slot, while slots that ran when
             it appeared run on until the restart. `unreadable`: the file was read
             and is broken; the next save or restart sets it aside. `unreadable:
-            renamed to subscriptions.json.bad`: it was set aside at boot.
+            renamed to subscriptions.json.bad`: it was set aside, at boot or by a
+            save whatever that save answered; a save that writes the file clears it.
             `unavailable`: the storage is not mounted, or the file could not be
             read just now; it is left as it is and read again later, and the
             slots are those of the last read (empty when there was none), so read
@@ -3364,7 +3368,7 @@ components:
           items:
             $ref: "#/components/schemas/MqttSlot"
       example:
-        max_slots: 16
+        max_slots: 2
         reboot_required: false
         suspended: false
         file_error: null
@@ -3393,6 +3397,24 @@ components:
               raw: '{"battery":97,"temperature":21.4,"humidity":48}'
               error: null
               age_s: 12
+          - slot: 2
+            enabled: false
+            name: ""
+            topic: ""
+            kind: sensor
+            json_path: ""
+            unit: ""
+            decimals: 1
+            payload_on: "ON"
+            payload_off: "OFF"
+            pending: false
+            entity: null
+            status:
+              state: "off"
+              value: ""
+              raw: ""
+              error: null
+              age_s: null
 
     MqttSlotSaveResult:
       allOf:

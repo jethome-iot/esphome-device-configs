@@ -76,7 +76,7 @@ under `/api/device/` `404`, a body over 4 KiB `413`, and every failure
 | Method | Path | |
 |---|---|---|
 | GET | `/api/device/info` | `{"name", "base_mac_address", "mac_address", "version"}`; with `board_info_id` also `serial_number`, `device_model`, `hw_revision` and `board` — what `jethome_board_info` read, verbatim, plus the chip's eFuses |
-| GET | `/api/device/status` | `{"ha_connected", "uptime_s", "reset_reason", "connection_type", "rssi", "ip_address", "reboot_required", "reboot_reasons"}`: `reboot_reasons` names what waits for a restart — `temperature_slots` after a forget or an assign, `mqtt` while a saved MQTT setting or subscription slot waits — and is absent when nothing does; with an `mqtt_config` also the client's `mqtt` block |
+| GET | `/api/device/status` | `{"ha_connected", "uptime_s", "reset_reason", "connection_type", "rssi", "ip_address", "reboot_required", "reboot_reasons"}`: `reboot_reasons` names what waits for a restart — `temperature_slots` after a forget or an assign, `mqtt` while a saved MQTT setting or subscription slot waits, or MQTT or its subscriptions are held back after repeated crashes — and is absent when nothing does; with an `mqtt_config` also the client's `mqtt` block |
 | GET | `/api/device/network` | `{"hostname", "connection_type", "ip_address", "gateway", "subnet", "dns1", "dns2", "ssid", "rssi", "ethernet_connected"}` |
 | GET | `/api/device/capabilities` | what this firmware has, below |
 | POST | `/api/device/system/reboot` | restart, nothing cleared; what waits for a restart applies |

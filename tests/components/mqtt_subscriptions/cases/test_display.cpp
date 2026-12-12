@@ -2,7 +2,8 @@
 
 namespace esphome::mqtt_subscriptions::testing {
 
-// What the display's MQTT rows read: the running slots, by 0-based index.
+// The loop-task accessors, by 0-based index: the dashboard's read takes value_text() and state();
+// active(), name() and has_value() wait for display rows no firmware has yet.
 class DisplayTest : public SlotsTest {};
 
 TEST_F(DisplayTest, EachKindAsTheRowShowsIt) {

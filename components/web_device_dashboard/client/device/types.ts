@@ -936,7 +936,8 @@ export interface MqttSlotStatus {
   state: MqttSlotState
   /** As the device shows it: `21.5 °C`, `On`, the text; '' while unknown. */
   value: string
-  /** The first 64 bytes of the last message, stray bytes and control characters as `?`. */
+  /** The first 64 bytes of the last message: a tab, LF or CR as a space, stray bytes and other
+   *  control characters as `?`. */
   raw: string
   /** Why the slot does not run (`invalid: …`, `no room in the entity table`) or why the last
    *  message could not be read (`not JSON`, `key 'a.b' not found`, `not a number`, `neither ON
@@ -957,9 +958,11 @@ export interface MqttSlot extends MqttSlotFields {
   status: MqttSlotStatus
 }
 
-/** `newer_firmware`: no slot runs and saves are refused. `unreadable`: the file was read and is
- *  broken; the next save sets it aside. The renamed form: set aside at boot. `unavailable`: the
- *  storage is not mounted, or the file could not be read just now and is left as it is. */
+/** `newer_firmware`: saves are refused; a boot that finds it runs no slot, while slots that ran
+ *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
+ *  next save or restart sets it aside. The renamed form: set aside, at boot or by a save whatever
+ *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
+ *  mounted, or the file could not be read just now and is left as it is. */
 export type MqttSlotFileError =
   | 'newer_firmware'
   | 'unreadable'
