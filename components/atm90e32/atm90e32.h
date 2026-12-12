@@ -157,6 +157,119 @@ class ATM90E32Component final : public PollingComponent,
   void set_warnout_pin(GPIOPin *pin) { this->jh_warnout_pin_ = pin; }
   void set_threshold_phase_loss_v(float voltage) { this->jh_threshold_phase_loss_v_ = voltage; }
   void set_threshold_neutral_current_a(float current) { this->jh_threshold_neutral_current_a_ = current; }
+  // JetHome: the calibration and input registers upstream leaves at power-on values (#383). Each is
+  // written only when configured.
+  void set_pga_code(int phase, uint8_t code) { this->jh_cal_[phase].pga = code; }
+  void set_phase_compensation(int phase, float degrees) { this->jh_cal_[phase].phase_degrees = degrees; }
+  void set_energy_gain(int phase, int16_t gain) { this->jh_cal_[phase].energy_gain = gain; }
+  void set_fundamental_power_offset(int phase, int16_t offset) {
+    this->jh_cal_[phase].fundamental_power_offset = offset;
+  }
+  void set_fundamental_power_gain(int phase, int16_t gain) { this->jh_cal_[phase].fundamental_power_gain = gain; }
+  void set_current_input(int phase, uint8_t source) { this->jh_cal_[phase].current_input = source; }
+  void set_voltage_input(int phase, uint8_t source) { this->jh_cal_[phase].voltage_input = source; }
+  void set_segment_compensation(int phase, uint8_t phi0, uint8_t phi1, uint8_t phi2, uint8_t gain0, uint8_t gain1,
+                                uint8_t gain2) {
+    this->jh_cal_[phase].segment = {phi0, phi1, phi2, gain0, gain1, gain2};
+  }
+  void set_voltage_temperature_compensation(int phase, uint8_t value) {
+    this->jh_cal_[phase].voltage_temperature = value;
+  }
+  void set_compensation_reference(uint16_t f0, int8_t t0, uint8_t log_irms0, uint8_t log_irms1, uint8_t phi_freq) {
+    this->jh_compensation_reference_ = {f0, t0, log_irms0, log_irms1, phi_freq};
+  }
+  // PhiX (48H/4AH/4CH): delay cycles of 2.048 MHz in bits 7:0, bit 15 set to delay the voltage
+  // instead of the current. Positive degrees delay the current.
+  static uint16_t phase_compensation_register(float degrees, int line_freq);
+  // What a run-time write changes on one phase; a field left empty keeps its value.
+  struct JetHomeCalibrationUpdate {
+    optional<uint16_t> voltage_gain;
+    optional<uint16_t> current_gain;
+    optional<uint8_t> pga;
+    optional<float> phase_degrees;
+    optional<int16_t> energy_gain;
+    optional<int16_t> fundamental_power_offset;
+    optional<int16_t> fundamental_power_gain;
+  };
+  // Writes the update to the chip at once and reads it back: true when every
+  // register holds what was written. Nothing is stored across a reboot.
+  // written, when given, is set once the first register write is sent: false means a refusal
+  // left the chip untouched.
+  bool apply_phase_calibration(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written = nullptr);
+
+  // JetHome: a phase's current transformer (#383). The phase's gain_ct holds for reference_turns at
+  // reference_pga; the gain for other turns and another PGA scales from it. pga_design_current is
+  // the current the automatic PGA sizes the input for, not a limit on what is measured.
+  static constexpr uint8_t PGA_AUTO = 0xFF;
+  void set_current_transformer_model(int phase, float reference_turns, uint8_t reference_pga, float burden_ohm,
+                                     float pga_design_current) {
+    auto &ct = this->jh_ct_[phase];
+    ct.enabled = true;
+    ct.reference_turns = reference_turns;
+    ct.reference_pga = reference_pga;
+    ct.burden_ohm = burden_ohm;
+    ct.pga_design_current = pga_design_current;
+  }
+  void set_current_transformer(int phase, float turns, float phase_shift, uint8_t pga) {
+    auto &ct = this->jh_ct_[phase];
+    ct.turns = turns;
+    ct.phase_shift = phase_shift;
+    ct.pga = pga;
+  }
+  // The current gain and PGA code for a transformer, or false when no PGA gives a gain that fits
+  // 16 bits (and, in auto, keeps the design current within the ADC's 720 mV rms).
+  static bool current_transformer_gain(uint16_t reference_gain, float reference_turns, uint8_t reference_pga,
+                                       float burden_ohm, float pga_design_current, float turns, uint8_t pga,
+                                       uint16_t &gain_out, uint8_t &pga_out);
+  // Changes a phase's transformer at run time: its turns, its phase shift, and its PGA (a code, or
+  // PGA_AUTO). Writes through apply_phase_calibration(); false when refused or not read back.
+  bool apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga);
+  // JetHome: whether apply_current_transformer() would pass every check it makes before its first
+  // write, so a caller can tell a setting the meter cannot take from a write that fails. Writes nothing.
+  bool can_apply_current_transformer(uint8_t phase, float turns, float phase_shift, uint8_t pga) const;
+  struct CurrentTransformerSetting {
+    float turns;
+    float phase_shift;
+    uint8_t pga;
+  };
+  // What the phase's transformer is set to now; all zero for a phase without one.
+  CurrentTransformerSetting get_current_transformer(uint8_t phase) const {
+    if (phase > 2 || !this->jh_ct_[phase].enabled)
+      return {0, 0, 0};
+    const auto &ct = this->jh_ct_[phase];
+    return {ct.turns, ct.phase_shift, ct.pga};
+  }
+  // JetHome: the board's phase in degrees, which the phase's transformer shift adds to in PhiX; 0
+  // for a phase without a transformer.
+  float get_board_phase(uint8_t phase) const {
+    return phase > 2 || !this->jh_ct_[phase].enabled ? 0.0f : this->jh_ct_[phase].board_phase;
+  }
+  // JetHome: the measuring board's factory calibration (#383), which meter_calibration reads from
+  // meter.cal. Each field applies when present; one left out keeps what the YAML set.
+  struct BoardPhaseCalibration {
+    optional<uint16_t> voltage_gain;
+    optional<uint16_t> current_gain;  // read directly, it measures a transformer of current_scale turns at pga
+    optional<int16_t> voltage_offset;
+    optional<int16_t> current_offset;
+    optional<int16_t> active_power_offset;
+    optional<int16_t> reactive_power_offset;
+    optional<int16_t> energy_gain;
+    optional<int16_t> phase_cycles;  // cycles of 2.048 MHz; positive delays the current
+    uint8_t pga{0};                  // the PGA code current_gain holds for
+  };
+  struct BoardCalibration {
+    BoardPhaseCalibration phase[3];
+    float current_scale{1};
+  };
+  // Writes the board's calibration at run time, at once, and reads it back. On a phase with
+  // a current transformer the current gain becomes the transformer's reference, gain_ct for
+  // current_scale turns at pga, and the gain and PGA the turns call for are derived from it; on one
+  // without, the gain and PGA are written as given. phase_cycles is the board's phase, which a
+  // transformer's shift adds to. The station calibrates on the power-on channel maps, so a phase
+  // reading another input is refused, as is anything the chip cannot run: nothing is then written.
+  // False also when a register does not read back; written, when given, then says the chip holds
+  // part or all of it.
+  bool apply_board_calibration(const BoardCalibration &calibration, bool *written = nullptr);
   void set_total_forward_fundamental_energy_sensor(sensor::Sensor *obj) {
     this->jh_chip_.total_forward_fundamental_energy_sensor = obj;
   }
@@ -409,6 +522,56 @@ class ATM90E32Component final : public PollingComponent,
   void configure_jethome_();
   void dump_jethome_config_();
   void write_jethome_thresholds_(uint16_t min_voltage_gain);
+  struct JetHomeSegment {
+    uint8_t phi[3];
+    uint8_t gain[3];
+  };
+  struct JetHomeCalibration {
+    optional<uint8_t> pga;
+    optional<float> phase_degrees;
+    optional<int16_t> energy_gain;
+    optional<int16_t> fundamental_power_offset;
+    optional<int16_t> fundamental_power_gain;
+    optional<uint8_t> current_input;
+    optional<uint8_t> voltage_input;
+    optional<JetHomeSegment> segment;
+    optional<uint8_t> voltage_temperature;
+  } jh_cal_[3];
+  struct JetHomeCompensationReference {
+    uint16_t f0;
+    int8_t t0;
+    uint8_t log_irms0;
+    uint8_t log_irms1;
+    uint8_t phi_freq;
+  };
+  optional<JetHomeCompensationReference> jh_compensation_reference_;
+  struct JetHomeRegister {
+    uint16_t address;
+    uint16_t value;
+  };
+  static constexpr uint8_t JH_MAX_CALIBRATION = 40;
+  uint8_t collect_jethome_calibration_(JetHomeRegister (&out)[JH_MAX_CALIBRATION]) const;
+  struct JetHomeCurrentTransformer {
+    bool enabled{false};
+    float reference_turns{0};
+    uint8_t reference_pga{0};
+    float burden_ohm{0};
+    float pga_design_current{0};
+    float turns{0};
+    float phase_shift{0};
+    uint8_t pga{PGA_AUTO};
+    float board_phase{0};        // the phase's own phase_compensation, which the shift adds to
+    uint16_t reference_gain{0};  // gain_ct as configured
+  } jh_ct_[3];
+  void prepare_jethome_ct_();
+  bool apply_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update, bool *written);
+  // JetHome: the checks before the first write of the two above; each logs why it refuses.
+  bool check_phase_calibration_(uint8_t phase, const JetHomeCalibrationUpdate &update) const;
+  bool current_transformer_update_(uint8_t phase, float turns, float phase_shift, uint8_t pga,
+                                   JetHomeCalibrationUpdate &update) const;
+  void write_jethome_calibration_();
+  bool verify_jethome_calibration_();
+  bool verify_jethome_thresholds_();
   void loop_jethome_();
   void update_jethome_phase_(uint8_t phase);
   void update_jethome_chip_();

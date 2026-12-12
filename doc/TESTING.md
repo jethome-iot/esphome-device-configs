@@ -19,6 +19,8 @@ tests/
   harness/
     main.cpp                # upstream's tests/components/main.cpp: runs the tests instead of setup()
     environment.cpp         # constructs App, which that setup would have done
+    fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
+                            # lists it in its includes
     components/
       dir_storage           # test-only storage backend: a directory on the host
       display_menu_host     # test-only key that pulls display_menu_base into a host build
@@ -59,6 +61,11 @@ tests/
                               # upstream refuses on the host platform
     littlefs_storage/         # test_schema.py alone: the C++ is ESP-IDF only
     loop_job/
+    meter_calibration/        # meter.cal from a fake EEPROM through jethome_board_info to the
+                              # harness's fake ATM90E32AS, booted in the firmware's priority order;
+                              # vectors/ holds jeefs's test vectors, as copied
+    meter_settings/           # the settings over the harness's fake ATM90E32AS, booted in the
+                              # firmware's priority order, and web_device_dashboard's meter routes
     modbus_map/               # test_schema.py alone: the class only holds what the build derived,
                               # and web_device_dashboard's suite reads one
     modbus_tcp/               # MBAP framing, requests answered by a server built like the relay

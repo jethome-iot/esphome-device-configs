@@ -21,6 +21,7 @@ class ATM90E32CalibrationTestAccess {
   void configure_chip() { this->component.configure_chip_(); }
   void update_phase(uint8_t phase) { this->component.update_jethome_phase_(phase); }
   void update_chip() { this->component.update_jethome_chip_(); }
+  float peak_current(uint8_t phase) { return this->component.get_phase_peak_current_(phase); }
   void drain_energy() { this->component.drain_jethome_energy_(); }
   // The count behind the total forward active energy, to start a case near a boundary.
   uint64_t &total_forward_active_count() { return this->component.jh_chip_.forward_active_energy; }
@@ -33,6 +34,10 @@ class ATM90E32CalibrationTestAccess {
 #ifdef USE_BINARY_SENSOR
   void poll_status() { this->component.poll_jethome_status_(); }
 #endif
+  uint16_t voltage_gain(uint8_t phase) const { return this->component.gain_phase_[phase].voltage_gain; }
+  uint16_t current_gain(uint8_t phase) const { return this->component.gain_phase_[phase].current_gain; }
+  uint16_t ct_reference_gain(uint8_t phase) const { return this->component.jh_ct_[phase].reference_gain; }
+  float ct_reference_turns(uint8_t phase) const { return this->component.jh_ct_[phase].reference_turns; }
   // The gains the component holds as written to the chip, as setup or a restore leaves them.
   void set_applied_gains(uint8_t phase, uint16_t voltage, uint16_t current) {
     this->component.gain_phase_[phase].voltage_gain = voltage;

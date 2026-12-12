@@ -38,8 +38,9 @@ the `url_prefix` of a `web_file_browser`, a `web_automation_editor` and a `web_c
 off the config and reports whichever of them this firmware has in `/api/device/capabilities`.
 A [`modbus_map`](../modbus_map/README.md) is picked up the same way, and so are a
 [`timezone_settings`](../timezone_settings/README.md), which brings `/api/device/time`, with
-beside it an [`ntp_servers`](../ntp_servers/README.md), which adds the NTP servers there, and a
-[`virtual_inputs`](../virtual_inputs/README.md), which brings `/api/device/virtual-inputs`.
+beside it an [`ntp_servers`](../ntp_servers/README.md), which adds the NTP servers there, a
+[`virtual_inputs`](../virtual_inputs/README.md), which brings `/api/device/virtual-inputs`, and a
+[`meter_settings`](../meter_settings/README.md), which brings `/api/device/meter`.
 
 The **Settings → Network** and **Settings → Modbus** tabs show the entities of the `web_server`
 sorting groups named `Network` and `Modbus`, and the Entities screen leaves those groups out. The
@@ -95,8 +96,8 @@ other slot is the *newer* firmware. It is there when
 after a serial flash, a failed or interrupted update, a rollback the bootloader did itself, or while
 a switch waits for its reboot. `forget_api_key` is there when the firmware keeps the key Home
 Assistant sets — `api: encryption:` with no `key:` — rather than one compiled in. `storage`, `files`,
-`automations`, `climates`, `entity_settings`, `board_info`, `temperature_slots`, `modbus`, `time`
-and `virtual_inputs` follow the components the firmware was built with.
+`automations`, `climates`, `entity_settings`, `board_info`, `temperature_slots`, `modbus`, `time`,
+`virtual_inputs` and `meter` follow the components the firmware was built with.
 `storage` says what the mount is, not how full it is: usage is live and this route is not polled,
 so the byte counts stay in the file API's own `info`. `modbus` is the Modbus server's address map
 as a `modbus_map` names it: the bit and register ranges, each with its first and last address, how
@@ -183,11 +184,20 @@ routes are `404`:
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/device/virtual-inputs` | `{"max_inputs", "max_delay", "can_save", "inputs": [{"slot", "object_id", "name", "label", "source", "on_delay", "off_delay", "state", "problem", "used_by": {"rules", "relays"}}], "sources": [{"object_id", "name", "label"}]}`: the slots in use, in slot order, and the physical inputs a slot may follow. `object_id` (`virtual_input_N`) and `name` (`Virtual input N`) stay whatever the label; `label` is the `binary_sensor` entity settings' record, set through `/api/device/entity-settings`. Delays are whole seconds up to `max_delay` (86400). `state` is the one it had when read, `null` until its source reported; `problem` says why one is off whatever its source does, `""` while it follows it. `used_by` is what a delete stops: the names of the rules whose trigger or condition names it, built or not, and the relays bound to it, by label or name. `can_save` is false when a write would be `503`. Read on the loop task: `503` when it does not get to it |
+| GET | `/api/device/virtual-inputs` | `{"max_inputs", "max_delay", "can_save", "inputs": [{"slot", "object_id", "name", "label", "source", "on_delay", "off_delay", "state", "problem", "used_by": {"rules", "relays"}}], "sources": [{"object_id", "name", "label"}]}`: the slots in use, in slot order, and the physical inputs a slot may follow. `object_id` (`virtual_input_N`) and `name` (`Virtual input N`) stay whatever the label; `label` is the `binary_sensor` entity settings' record, set through `/api/device/entity-settings`. Delays are whole seconds up to `max_delay` (86400). `state` is the one it had when read, `null` until its source reported; `problem` says why one is off whatever its source does, `""` while it follows it. `used_by` is what a delete stops: the names of the rules whose trigger or condition names it, built or not, and the relays bound to it, by label or name. `can_save` is false when a write would be `503` for want of storage or of a file that loaded. Read on the loop task: `503` when it does not get to it |
 | POST | `/api/device/virtual-inputs/save` | `{"slot": N, "source": "input_3", "on_delay": s, "off_delay": s}` sets up slot N or changes it, in force at once with its delays counted from the save; without `slot` it takes the lowest free one no rule and no relay's binding names, or the lowest free one when every free one is named. A delay left out is `0` on a new slot and kept on one in use. Answers `{"success", "message", "input"}`, the slot as it now stands. No confirmation. A slot out of range, a `source` that is not a physical input (a virtual input, a relay, nothing) or a delay that is not a whole number of seconds up to 86400 is `400`, no free slot `409`, a partition that did not mount or a file that did not load at boot `503`, a write that fails `500`, a loop task that does not take it `503` |
 | POST | `/api/device/virtual-inputs/delete` | `{"slot": N}` frees slot N: its binary sensor is hidden, its label dropped, and every relay bound to it loses that binding (Bind to: None) and stays as it is; a rule that names it stops until a virtual input is set up in that slot again. No confirmation. A slot out of range is `400`, a free one `409`, `503` and `500` as for a save |
 
 A new slot and a deleted one make Home Assistant reconnect a moment later, to list it or drop it.
+
+With a [`meter_settings`](../meter_settings/README.md), the meter's current transformers; without
+one these routes are `404`:
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/device/meter` | `{"phases": [{"phase", "turns", "phase_shift", "pga", "defaults": {"turns", "phase_shift", "pga"}, "stored", "applied"}], "limits": {"turns_max", "phase_shift_max"}, "can_save"}`: every phase of the meter with a current transformer, in phase order (`A`, `B`, `C`), as in force and, under `defaults`, as the YAML has it. `turns` may have a fraction, up to `turns_max` (100000); `phase_shift` is in degrees, and with the phase's own compensation in the YAML at most `phase_shift_max` either way (2.241 at 50 Hz); `pga` is `auto`, `1x`, `2x` or `4x`. `stored` says the user set something on the phase; `applied` is false while that record waits in `meter.json` without the chip running it (not taken at boot, or while the meter failed its setup), the values shown being what the chip runs. `can_save` is false when a write would be `503` for want of storage or of a file that loaded. Read on the loop task: `503` when it does not get to it |
+| POST | `/api/device/meter/save` | `{"phase": "A", "turns": 2500, "phase_shift": 0.1, "pga": "4x"}`, any of the three fields, the rest kept; on a phase whose record the chip does not run (`applied: false`) the fields go over the values shown. Written to the chip and, once the chip took it, to `meter.json`, at once, with no confirmation. Answers what `GET` would after it. Anything but `200` leaves the record and the file as they were, except a `500` for a file that was not written: the chip then runs the change until the next reboot, unless a later save or reset succeeds and writes it. A body that is not JSON, a `phase` that is not `A`, `B` or `C` or has no transformer, no field, a field out of range (`null` included), or a setting the chip cannot run — a gain past 16 bits, a phase shift past what the chip can delay, a gain that leaves no room for the over-current threshold — is `400`; a meter that failed its setup, a write the chip did not read back (its setting is written again; if that does not read back either, the chip may hold part of each) or a file that was not written `500`; a partition that did not mount, a `meter.json` that is there but did not load whole at boot (it waits for a person to fix it and a reboot) or a loop task that does not take it `503` |
+| POST | `/api/device/meter/reset` | `{"phase": "A"}` writes the phase's YAML values to the chip and, once the chip took them, drops what the user set from `meter.json`. Answers what `GET` would after it. A bad `phase` or one without a transformer is `400`; `400`, `500` and `503` otherwise as for a save |
 
 With a `config_json` store (`entity_config`'s `switch` and `binary_sensor` types), the entity
 settings too; without one these routes are `404`:
@@ -215,7 +225,9 @@ zones the Date & Time screen offers with the POSIX string each is sent as, is ge
 `scripts/build-timezones.py`. `client/mock/virtualInputsMock.ts` answers the virtual input routes
 for the dashboard's dev server, with the firmware's refusals and messages; it boots with slot 1
 following `motion` with a 10 min off delay, the input the automation mock's "Comfort while someone
-is home" rule follows.
+is home" rule follows. `client/mock/meterMock.ts` answers the meter routes the same way, over a
+model of each phase's transformer from which it refuses what the chip would; `PM380_PHASES` is the
+PM380's.
 
 ## Tests
 
@@ -229,7 +241,8 @@ temperature slots listed, forgotten and assigned and their offsets and labels se
 `dallas_scan` over the harness's 1-Wire bus, with `/status` reporting what waits, booted again to
 see what the table kept, the time route over a real `timezone_settings` on a clock the cases
 set and a real `ntp_servers`, every body it takes and refuses, and the virtual input routes over a real `virtual_inputs`
-whose file sits in a directory, every body they take and refuse. Out of reach there is the ESP-IDF half — the `Allow` header, URL
+whose file sits in a directory, every body they take and refuse. The meter routes are driven in
+`tests/components/meter_settings/`, over a real `meter_settings` and a fake meter chip. Out of reach there is the ESP-IDF half — the `Allow` header, URL
 decoding, the reset reason and the IP lookups, the eFuse block, a live WiFi or Ethernet link, the
 real reboot, the LittleFS format, and the rollback's reads and switch, which the tests stand
 in for; the rule that decides is covered by [`firmware_rollback`](../firmware_rollback/README.md)'s
