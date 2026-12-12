@@ -326,7 +326,9 @@ paths:
       summary: Copy a file or, recursively, a directory.
       description: >-
         Refuses to copy a path into its own subtree. Recursion is bounded at
-        four levels. Fields may also be passed in the query string.
+        four levels. Fields may also be passed in the query string. A copy
+        the device has no memory for answers 400 `Failed to copy`, with
+        nothing left behind; a retry may work.
       parameters:
         - $ref: "#/components/parameters/OldPathQuery"
         - $ref: "#/components/parameters/NewPathQuery"
@@ -471,7 +473,7 @@ components:
             success: false
             error: Method not allowed
     OutOfMemory:
-      description: The device could not allocate the streaming buffer.
+      description: The device had no memory to answer; nothing was sent, and a retry may work.
       content:
         application/json:
           schema:

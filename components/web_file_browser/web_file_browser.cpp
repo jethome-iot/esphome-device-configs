@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <new>
 
 #ifdef USE_ESP32
 #include <sys/stat.h>
@@ -286,10 +285,10 @@ void WebFileBrowser::handle_list_request_(AsyncWebServerRequest *request) {
   }
 
   // Fixed buffer, not a string that grows per entry: the partition holds far more
-  // empty files than the heap holds JSON, and a failed allocation aborts the
-  // firmware rather than the request. Allocated before any header is set.
+  // empty files than the heap holds JSON. Allocated before any header is set, so a
+  // heap that cannot spare it still gets the error envelope.
   static const size_t OUT_CHUNK = 4096;
-  auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[OUT_CHUNK + 1]);
+  auto buffer = this->buffer_(OUT_CHUNK + 1);
   if (buffer == nullptr) {
     ESP_LOGE(TAG, "Out of memory listing '%s'", full_path.c_str());
     closedir(dir);
@@ -473,9 +472,7 @@ void WebFileBrowser::handle_download_request_(AsyncWebServerRequest *request) {
   // Send file in chunks. Allocated before any header is set, so a failure can
   // still be answered as an error instead of half a response.
   static const size_t CHUNK_SIZE = 4096;  // 4KB chunks
-  // Exceptions are disabled in this build, so a throwing new would abort the
-  // whole firmware on a heap that cannot spare 4 KB. Fail the request instead.
-  auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK_SIZE]);
+  auto buffer = this->buffer_(CHUNK_SIZE);
   if (buffer == nullptr) {
     ESP_LOGE(TAG, "Out of memory serving '%s'", full_path.c_str());
     fclose(file);
@@ -503,7 +500,7 @@ void WebFileBrowser::handle_download_request_(AsyncWebServerRequest *request) {
       }
       break;
     }
-    if (httpd_resp_send_chunk(req, reinterpret_cast<const char *>(buffer.get()), read_bytes) != ESP_OK) {
+    if (httpd_resp_send_chunk(req, buffer.get(), read_bytes) != ESP_OK) {
       ESP_LOGE(TAG, "Failed to send chunk");
       break;
     }
@@ -597,10 +594,8 @@ void WebFileBrowser::handle_read_request_(AsyncWebServerRequest *request) {
   // else allocates for the rest of the response, whatever the file's size.
   static const size_t READ_CHUNK = 4096;
   static const size_t OUT_CHUNK = 4096;
-  // Exceptions are disabled in this build, so a throwing new would abort the
-  // whole firmware instead of failing the request. Allocated before any header
-  // is set, so a failure is still a clean error envelope.
-  auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[READ_CHUNK + OUT_CHUNK]);
+  // Allocated before any header is set, so a failure is still a clean error envelope.
+  auto buffer = this->buffer_(READ_CHUNK + OUT_CHUNK);
   if (buffer == nullptr) {
     ESP_LOGE(TAG, "Out of memory reading '%s'", full_path.c_str());
     fclose(file);
@@ -1114,6 +1109,15 @@ bool WebFileBrowser::delete_recursive_(const std::string &path, unsigned depth) 
 
 bool WebFileBrowser::copy_file_(const std::string &src, const std::string &dst) {
 #if defined(USE_ESP32) || defined(USE_HOST)
+  // Copy in chunks to avoid memory issues with large files. Taken before the
+  // destination is created, so a heap that cannot spare it leaves nothing behind.
+  static const size_t CHUNK_SIZE = 4096;  // 4KB chunks
+  auto buffer = this->buffer_(CHUNK_SIZE);
+  if (buffer == nullptr) {
+    ESP_LOGE(TAG, "Out of memory copying '%s'", src.c_str());
+    return false;
+  }
+
   FILE *in = fopen(src.c_str(), "rb");
   if (in == nullptr) {
     ESP_LOGE(TAG, "Failed to open source file for copy: %s", src.c_str());
@@ -1124,20 +1128,6 @@ bool WebFileBrowser::copy_file_(const std::string &src, const std::string &dst) 
   if (out == nullptr) {
     ESP_LOGE(TAG, "Failed to open destination file for copy: %s", dst.c_str());
     fclose(in);
-    return false;
-  }
-
-  // Copy in chunks to avoid memory issues with large files
-  static const size_t CHUNK_SIZE = 4096;  // 4KB chunks
-  // Exceptions are disabled in this build, so make_unique's throwing new would
-  // abort the firmware on a heap that cannot spare 4 KB — after the destination
-  // was already created. Fail the copy and roll it back instead.
-  auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK_SIZE]);
-  if (buffer == nullptr) {
-    ESP_LOGE(TAG, "Out of memory copying '%s'", src.c_str());
-    fclose(in);
-    fclose(out);
-    remove(dst.c_str());
     return false;
   }
   bool success = true;
@@ -1283,6 +1273,10 @@ void WebFileBrowser::discard_upload_() {
   this->upload_active_ = false;
   this->upload_written_ = 0;
   this->upload_created_ = false;
+}
+
+RAMUniquePtr<char[]> WebFileBrowser::buffer_(size_t size) {
+  return RAMAllocator<char>(RAMAllocator<char>::PREFER_INTERNAL).make_unique_array_for_overwrite(size);
 }
 
 void WebFileBrowser::send_json_error_(AsyncWebServerRequest *request, const std::string &message, int code) {

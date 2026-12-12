@@ -36,16 +36,23 @@ bool SettingsBaseJson::load_from_file(filesystem_storage_abstract::FilesystemSto
     return false;
   }
 
-  std::string json_data;
-  json_data.resize(file_size);
-  const size_t read_size = fread(&json_data[0], 1, file_size, file);
+  // A string's resize aborts the firmware on ESP-IDF when the heap cannot spare the file, and at
+  // boot that is a reboot loop. A file that does not fit is a load that failed instead, which the
+  // keeper leaves on disk as it is.
+  auto json_data = this->read_buffer_(static_cast<size_t>(file_size));
+  if (json_data == nullptr) {
+    ESP_LOGE(TAG, "No room to read '%s' (%ld bytes)", full_path.c_str(), file_size);
+    fclose(file);
+    return false;
+  }
+  const size_t read_size = fread(json_data.get(), 1, file_size, file);
   fclose(file);
   if (read_size != static_cast<size_t>(file_size)) {
     ESP_LOGE(TAG, "Failed to read file '%s' completely", full_path.c_str());
     return false;
   }
 
-  JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(json_data.c_str()), json_data.size());
+  JsonDocument doc = json::parse_json(json_data.get(), read_size);
   if (doc.overflowed() || doc.isNull() || !doc.is<JsonObject>()) {
     ESP_LOGE(TAG, "Failed to parse JSON from '%s'", full_path.c_str());
     return false;
@@ -60,6 +67,10 @@ bool SettingsBaseJson::load_from_file(filesystem_storage_abstract::FilesystemSto
   ESP_LOGI(TAG, "Loaded %s settings from '%s' (version %u)", this->get_key(), full_path.c_str(),
            static_cast<unsigned>(version));
   return true;
+}
+
+RAMUniquePtr<uint8_t[]> SettingsBaseJson::read_buffer_(size_t size) {
+  return RAMAllocator<uint8_t>(RAMAllocator<uint8_t>::PREFER_INTERNAL).make_unique_array_for_overwrite(size);
 }
 
 bool SettingsBaseJson::save_to_file(filesystem_storage_abstract::FilesystemStorageAbstract *storage,

@@ -192,7 +192,8 @@ could be written, `503` when the loop was busy and `507` at `max_controllers` or
 set, with less than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
 written`, or `Thermostat storage is not available`
 when the storage was not usable at boot — then every write gets it, a save or an import before
-its body is even read. The same contract,
+its body is even read. A gain-set listing the device has no memory to answer is a `500` too,
+`Out of memory`, with nothing sent; a retry may work. The same contract,
 machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 A rename reaches Home Assistant as a new entity, and a thermostat that starts, stops, is removed

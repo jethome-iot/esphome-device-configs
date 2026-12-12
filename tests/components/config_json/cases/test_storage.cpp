@@ -228,6 +228,21 @@ TEST_F(Storage, AnEditAfterAFailedLoadLeavesTheFileAsItWas) {
   EXPECT_EQ(read(), R"({"version":1,"records":[]})");
 }
 
+// A heap that cannot spare the file fails the load instead of aborting the boot, and the file is
+// then left as it was, as after any load that failed.
+TEST_F(Storage, AFileTheHeapCannotHoldIsAFailedLoad) {
+  write(VALID);
+  settings.short_heap = true;
+  boot();
+  EXPECT_EQ(settings.size(), 0u);
+  EXPECT_TRUE(log().has(log().errors, "No room to read"));
+  EXPECT_FALSE(keeper->file_loaded(&settings));
+  settings.update("sw_c", true, 9);
+  keeper->save_immediate();
+  EXPECT_EQ(read(), VALID);
+  settings.short_heap = false;
+}
+
 // A file that is not there, or that loads, takes the edits.
 TEST_F(Storage, AMissingOrLoadedFileTakesTheEdits) {
   boot();
