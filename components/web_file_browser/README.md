@@ -73,12 +73,14 @@ Fields are read from an urlencoded body first and from the query string second, 
 to a space. `list` and `info` answer bare JSON, `read` `{"success": true, "content"}` and
 `download` the file; every other success is `{"success": true, "message"}`, and every failure
 `{"success": false, "error"}` with a 400 — 404 when the path to read, download, delete, rename or
-copy does not exist, 405 with an `Allow` header for the wrong method. The same contract,
+copy does not exist, 405 with an `Allow` header for the wrong method, 500 `Out of memory` when
+`list`, `read` or `download` cannot have its buffer (nothing was sent; a retry may get one). The same contract,
 machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 `list`, `read` and `download` stream through a fixed 4 KB buffer and never hold a
 response-sized one, so `read`'s 1 MB ceiling is about the editor on the other end, not about the
-device's heap. A read that fails partway leaves the JSON unterminated (`list`, `read`) or drops
+device's heap. A `copy` takes its 4 KB buffer before it creates the destination: a heap that
+cannot spare it answers 400 `Failed to copy` and leaves nothing behind. A read that fails partway leaves the JSON unterminated (`list`, `read`) or drops
 the connection (`download`), so an incomplete answer cannot pass for a complete short one.
 `delete` and `copy` refuse a tree deeper than four directory levels, counting the one named in
 the request. `delete` measures the tree first, so an over-deep tree is an error rather than a

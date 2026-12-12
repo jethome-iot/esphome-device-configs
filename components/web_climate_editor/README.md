@@ -188,7 +188,7 @@ Every failure is `{"success": false, "error"}`, with the sentence an editor show
 bad request, `404` for an unknown `id` or path, `405` for a `GET` or `POST` the route does not
 take, `409` for a name or a relay in use or reserved, a thermostat a newer firmware wrote or an id
 a file holds that the boot did not load, `413` for an oversized body or file, `500` when nothing
-could be written, `503` when the loop was busy and `507` at `max_controllers` or, for a new gain
+could be written or a gain-set listing had no room for its buffer (`Out of memory`), `503` when the loop was busy and `507` at `max_controllers` or, for a new gain
 set, with less than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
 written`, or `Thermostat storage is not available`
 when the storage was not usable at boot — then every write gets it, a save or an import before

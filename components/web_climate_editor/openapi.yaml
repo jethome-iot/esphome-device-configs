@@ -789,6 +789,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          description: >-
+            The listing's 4 KB buffer could not be had (`Out of memory`);
+            nothing was sent, and a retry may get one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           $ref: "#/components/responses/Busy"
 

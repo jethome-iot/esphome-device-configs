@@ -326,7 +326,9 @@ paths:
       summary: Copy a file or, recursively, a directory.
       description: >-
         Refuses to copy a path into its own subtree. Recursion is bounded at
-        four levels. Fields may also be passed in the query string.
+        four levels. Fields may also be passed in the query string. A heap
+        that cannot spare the 4 KB copy buffer answers 400 `Failed to copy`,
+        with nothing created.
       parameters:
         - $ref: "#/components/parameters/OldPathQuery"
         - $ref: "#/components/parameters/NewPathQuery"
