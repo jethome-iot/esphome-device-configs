@@ -247,7 +247,7 @@ TEST(CurrentTransformer, SetCalibrationCannotTakeTheGainOrPgaFromTheTransformer)
 TEST(CurrentTransformer, TheCurrentPeakCheckTakesTheHighestGainOfEveryPhase) {
   Access access;
   access.component.set_threshold_current_peak_a(60.0f);
-  // Phase B runs 48995, room for about 141 A: phase A may go low as long as B stays highest.
+  // Phase B runs 48995, room for about 139 A: phase A may go low as long as B stays highest.
   access.component.set_current_transformer_model(0, 3000, 2, 4.8f, 100.0f);
   access.component.set_current_transformer(0, 3000, 0, 2);
   configure(access);

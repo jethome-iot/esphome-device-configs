@@ -162,6 +162,12 @@ TEST(BoardCalibration, WhatTheChipCannotRunIsRefusedBeforeTheFirstWrite) {
          a.component.set_threshold_voltage_sag_v(210.0f);
          cal.phase[1].voltage_gain = 7000;
        }},
+      {"no room for the phase loss",
+       [](Access &a, C::BoardCalibration &cal) {
+         // Held at the lowest voltage gain, as the sag: at 7000 the register holds 198 V at most.
+         a.component.set_threshold_phase_loss_v(210.0f);
+         cal.phase[1].voltage_gain = 7000;
+       }},
       {"no room for the voltage peak",
        [](Access &a, C::BoardCalibration &cal) {
          a.component.set_threshold_voltage_peak_v(1000.0f);
