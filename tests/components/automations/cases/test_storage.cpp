@@ -592,6 +592,19 @@ TEST_F(Storage, ANameIsAtMost48Characters) {
   EXPECT_EQ(engine->configs().size(), 3u);
 }
 
+// The early check on a body counts as far as it can without a copy: a name past four bytes a
+// character is too long whatever it holds, and one that is not UTF-8 counts up to where it breaks.
+TEST(Names, FitsCountsWhatItCanOfAnyName) {
+  std::string error;
+  EXPECT_TRUE(AutomationStorage::name_fits(repeat("\U0001F600", 48)));
+  EXPECT_FALSE(AutomationStorage::name_fits(repeat("\U0001F600", 48) + "a", &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+  EXPECT_TRUE(AutomationStorage::name_fits("Bad \xff byte")) << "check_name() refuses it";
+  error.clear();
+  EXPECT_FALSE(AutomationStorage::name_fits("\xff" + std::string(192, 'a'), &error));
+  EXPECT_EQ(error, "Name is longer than 48 characters");
+}
+
 // A name an older firmware took past the limit still loads and runs; a save of the rule waits for
 // it to be shortened, and one with a shorter name goes through. Switching it on or off writes
 // the file without a save.

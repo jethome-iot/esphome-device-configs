@@ -220,22 +220,34 @@ TEST_F(LargeAnswers, GetOfALargeRuleLeavesInChunksWithNoBlockOfItsSize) {
 // A name of 16 000 bytes is refused from the parsed body, before a config copies it and before
 // the loop task sees it: through a save it was held a few times over, and the board aborted (#402's
 // bench).
+// So is one that breaks UTF-8 at its first byte, and a name that is not a string is no name: neither
+// is copied whole into the config on the way.
 TEST_F(LargeAnswers, ALongNameIsRefusedBeforeTheEngineSeesIt) {
-  const std::string body =
-      R"({"name":")" + std::string(16000, 'n') +
-      R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
-  this->engine->jobs = 0;
-  AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
-  this->fetch(request);
-  ASSERT_EQ(request.response_code, 400);
-  std::printf("POST save, a 16000-byte name: %zu bytes; largest block %zu\n", request.response_body.size(),
-              largest_block.load());
-  JsonDocument answer;
-  ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
-  EXPECT_EQ(answer["error"].as<std::string>(), "Name is longer than 48 characters");
-  EXPECT_EQ(this->engine->jobs, 0);
-  // The body is 16 KB and its name a block of that size; nothing twice that.
-  EXPECT_LT(largest_block.load(), 30721u);
+  const std::string text(16000, 'n');
+  struct Case {
+    std::string name;
+    const char *error;
+  };
+  for (const Case &c : {Case{"\"" + text + "\"", "Name is longer than 48 characters"},
+                        Case{"\"\xff" + text + "\"", "Name is longer than 48 characters"},
+                        Case{R"({"a":")" + text + R"("})", "Failed to parse automation config"},
+                        Case{R"([")" + text + R"("])", "Failed to parse automation config"}}) {
+    const std::string body =
+        R"({"name":)" + c.name +
+        R"(,"triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+    this->engine->jobs = 0;
+    AsyncWebServerRequest request(HTTP_POST, "/automation-editor/api/save", body);
+    this->fetch(request);
+    ASSERT_EQ(request.response_code, 400) << c.name.substr(0, 8);
+    std::printf("POST save, a 16000-byte name %.8s: %zu bytes; largest block %zu\n", c.name.c_str(),
+                request.response_body.size(), largest_block.load());
+    JsonDocument answer;
+    ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
+    EXPECT_EQ(answer["error"].as<std::string>(), c.error) << c.name.substr(0, 8);
+    EXPECT_EQ(this->engine->jobs, 0) << c.name.substr(0, 8);
+    // The body is 16 KB and its name a block of that size; nothing twice that.
+    EXPECT_LT(largest_block.load(), 30721u) << c.name.substr(0, 8);
+  }
 }
 
 // A save holds the rule a few times over at most: the body until it is parsed, the parsed config,

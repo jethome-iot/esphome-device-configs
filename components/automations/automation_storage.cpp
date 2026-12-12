@@ -516,9 +516,12 @@ bool AutomationStorage::check_name(std::string_view name, std::string *error) {
 }
 
 bool AutomationStorage::name_fits(std::string_view name, std::string *error) {
+  // No character is more than four bytes, so past that many the name is too long whatever it
+  // holds. A name that is not UTF-8 is check_name()'s to refuse; up to where it breaks it counts.
+  if (name.size() > 4 * NAME_MAX_LENGTH)
+    return name_refused(error, NAME_TOO_LONG);
   size_t chars = 0;
   bool control;
-  // A name that is not UTF-8 is check_name()'s to refuse; up to where it breaks it counts here.
   case_fold::count_chars(name, &chars, &control);
   return chars <= NAME_MAX_LENGTH || name_refused(error, NAME_TOO_LONG);
 }

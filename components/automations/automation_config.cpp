@@ -638,7 +638,8 @@ void AutomationConfig::serialize(JsonObject &obj) const {
 }
 
 bool AutomationConfig::deserialize(const JsonObject &obj) {
-  if (obj["name"].isNull()) {
+  // Not as<std::string>() on anything else: it would write out a whole object or array as text.
+  if (!obj["name"].is<const char *>()) {
     return false;
   }
 

@@ -323,6 +323,13 @@ TEST(AutomationConfig, ElseActionsAreWrittenOnlyWhenPresent) {
 TEST(AutomationConfig, RefusesWhatItCannotKeep) {
   AutomationConfig c;
   EXPECT_FALSE(load(R"({"triggers":[{"source":"startup"}]})", c));
+  // A name that is not a string, rather than its text as a name.
+  for (const char *name : {"5", "true", R"({"a":"b"})", R"(["a"])"}) {
+    AutomationConfig other;
+    EXPECT_FALSE(load((R"({"name":)" + std::string(name) + R"(,"triggers":[{"source":"startup"}]})").c_str(), other))
+        << name;
+    EXPECT_EQ(other.name, "") << name;
+  }
   EXPECT_FALSE(load(R"({"name":"X","mode":"twice","triggers":[{"source":"startup"}]})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"},{"source":"inupt"}]})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"}],"condition":{"type":"and"}})", c));
