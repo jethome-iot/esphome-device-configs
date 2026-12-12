@@ -344,7 +344,7 @@ class OurMenuPackages(unittest.TestCase):
 
 class BoardPage(unittest.TestCase):
     """The buttons reach the board's own page only through board_page_show and
-    board_page_key; the R6's status page provides both."""
+    board_page_key; the R6's status page and the PM380's meter page provide both."""
 
     def test_the_buttons_name_nothing_of_the_relay_board(self):
         buttons = (DISPLAY / "buttons.yaml").read_text()

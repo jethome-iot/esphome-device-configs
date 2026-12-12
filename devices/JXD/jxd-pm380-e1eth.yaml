@@ -51,8 +51,8 @@ packages:
   meter_page: !include ${display}/meter-page.yaml
   time_page: !include ${display}/time-page.yaml
 
-# The metering board's chip select is GPIO15, which CPU board 1.4 routes to the connector rather
-# than to the Ethernet PHY's reset, so Ethernet runs without one.
+# The metering board's chip select is GPIO15. On CPU board 1.4, the board this is built for, it
+# goes to the connector and not to the Ethernet PHY's reset, so Ethernet runs without one.
 ethernet:
   power_pin: !remove
 

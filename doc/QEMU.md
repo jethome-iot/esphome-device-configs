@@ -97,8 +97,9 @@ ESP-IDF's own messages are compiled out below `ERROR` by default. To see driver-
 diagnosing an emulation problem, add `esp32: framework: log_level: DEBUG` to the overlay; ESPHome's
 `logger: logs: esp-idf:` cannot bring them back on its own.
 
-The board overlays in `packages/qemu/` replace what hangs off the I2C expanders, pulled in per
-device by `packages/qemu/qemu-<device>.yaml`, together with a room for the thermostats:
+The board overlays in `packages/qemu/` replace what hangs off the I2C expanders. Each device's
+`packages/qemu/qemu-<device>.yaml` pulls in the ones it needs, the R6's with a room for the
+thermostats, and stands in itself for what else the emulator lacks, as the PM380's does:
 
 | Overlay | |
 |---|---|

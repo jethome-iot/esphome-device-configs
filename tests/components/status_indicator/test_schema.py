@@ -563,7 +563,7 @@ class OurStatusFeatures(unittest.TestCase):
                 self.assertNotRegex(
                     text, rf"\bid\(\s*{flag}\s*\)\s*(\|=|&=|\^=|=(?!=))"
                 )
-                for feature_id in ("temps", "climates"):
+                for feature_id in ("temps", "climates", "atm90e32_meter"):
                     self.assertNotRegex(text, rf"\bid\({feature_id}\)")
 
     def test_each_owner_sets_and_clears_a_bit_of_its_own(self):
