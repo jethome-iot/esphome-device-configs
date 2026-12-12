@@ -202,4 +202,23 @@ TEST_F(MemoryTest, TheAnswerRoomCoversSixteenSlotsAnswer) {
   EXPECT_LE(took, static_cast<long>(this->subs->answer_document_()));
 }
 
+// A file written by hand may hold a name far past what a save allows. The slot does not start,
+// but the answer still copies the name, running and saved, so the room counts it.
+TEST_F(MemoryTest, TheAnswerRoomCoversStringsPastASavesLimits) {
+  ASSERT_TRUE(hooked());
+  const std::string name(12000, 'n');
+  this->plant_text(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + name +
+                   R"(","topic":"t","kind":"text_sensor"}]})");
+  this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
+  live.store(0);
+  peak.store(0);
+  counting.store(true);
+  const JsonDocument doc = this->get();
+  counting.store(false);
+  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), name);
+  // The document holds the name: less means the hooks counted nothing.
+  EXPECT_GT(peak.load(), static_cast<long>(name.size()));
+  EXPECT_LE(peak.load(), static_cast<long>(this->subs->answer_document_()));
+}
+
 }  // namespace esphome::mqtt_subscriptions::testing

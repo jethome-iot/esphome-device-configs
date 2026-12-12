@@ -141,7 +141,8 @@ class MqttSubscriptions : public Component {
   // write_need_() is what that takes beyond the floor.
   bool room_to_write_(size_t size) const;
   size_t write_need_(size_t size, bool psram) const;
-  // The answer's document, every slot at its longest: what room_to_answer() counts for it.
+  // The answer's document, every slot at its longest and the strings a hand-written file holds
+  // past a save's limits on top: what room_to_answer() counts for it.
   size_t answer_document_() const;
   // The block the text of a file of about `size` bytes is built in.
   static size_t write_text_(size_t size);
@@ -157,6 +158,8 @@ class MqttSubscriptions : public Component {
   // enabled in the file stays as it is, invalid or not.
   bool slot_pending_(size_t index) const;
   void update_pending_();
+  // Follows active_ and saved_ for answer_document_(), which any task asks.
+  void update_answer_excess_();
 
   void start_slot_(size_t index);
   EntityBase *create_entity_(size_t index, const SlotConfig &slot);
@@ -199,6 +202,7 @@ class MqttSubscriptions : public Component {
   // setup() fills it once and nothing resizes it after.
   std::vector<std::string> topics_;
   std::atomic<bool> pending_any_{false};
+  std::atomic<size_t> answer_excess_{0};  // update_answer_excess_()
 };
 
 extern MqttSubscriptions *global_mqtt_subscriptions;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
