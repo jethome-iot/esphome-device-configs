@@ -1,7 +1,7 @@
 // The firmware's MQTT settings rules (mqtt_config's validate() and parse_patch(), and the
 // messages a save answers with), with its messages verbatim, so a form can refuse what the
 // device would before the round trip. The device stays the authority: keep the two in step.
-import { JsonNumber, JsonObject, nodeOf } from './deviceJson'
+import { type JsonNode, JsonNumber, JsonObject, nodeOf } from './deviceJson'
 import type { MqttDiscoveryCleanup, MqttReservedNames, MqttSettingsUpdate, MqttSlotFields, MqttSlotKind } from './types'
 
 /** Size limits in UTF-8 bytes. broker and client_id take ASCII only, so their bytes are characters. */
@@ -251,7 +251,8 @@ export const SLOT_BODY_MESSAGES = {
   unknownKey: (key: string): string => `'${key}' is not a slot field`,
   notString: (key: SlotStringKey): string => `'${key}' must be a string`,
   notBoolean: "'enabled' must be true or false",
-  kind: "'kind' must be 'sensor', 'binary_sensor' or 'text_sensor'"
+  kind: "'kind' must be 'sensor', 'binary_sensor' or 'text_sensor'",
+  invalidJson: 'Invalid JSON'
 } as const
 
 /** A 200's `message`. */
@@ -427,11 +428,18 @@ export type SlotBodyResult =
  * `action`, then read_slot()'s types in the body's key order (an unknown key refused, the keys
  * a GET answers with skipped), then validate_slot(). The fields come back normalized. A
  * JsonObject from readJson() keeps the body's key order and its numbers' kinds; a plain object
- * is read as the device would have read it.
+ * is read as the device would have read it, and one it would refuse before post() (nested too
+ * deep, or not an object) answers `Invalid JSON` as read_json_body_ does.
  */
 export function parseSlotBody(body: Record<string, unknown> | JsonObject, maxSlots: number, units: readonly string[]): SlotBodyResult {
   const B = SLOT_BODY_MESSAGES
-  const object = body instanceof JsonObject ? body : (nodeOf(body) as JsonObject)
+  let object: JsonNode
+  try {
+    object = body instanceof JsonObject ? body : nodeOf(body)
+  } catch {
+    return { ok: false, error: B.invalidJson }
+  }
+  if (!(object instanceof JsonObject)) return { ok: false, error: B.invalidJson }
   const number = int64Of(object.get('slot'))
   if (number === null || number < 1 || number > maxSlots) return { ok: false, error: B.slotRange(maxSlots) }
   if (object.has('action')) {
