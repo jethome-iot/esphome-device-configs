@@ -226,9 +226,9 @@ export interface DeviceStatus {
   connection_type: 'wifi' | 'ethernet' | 'none'
   ip_address: string | null
   rssi: number | null
-  /** A saved change waits for a restart, or MQTT is held back and a restart retries it;
-   *  `reboot_reasons` names what. Modbus and Network mode, which also apply on restart, are
-   *  not tracked. */
+  /** A saved change waits for a restart, or MQTT or its subscriptions are held back and a
+   *  restart retries them; `reboot_reasons` names what. Modbus and Network mode, which also
+   *  apply on restart, are not tracked. */
   reboot_required: boolean
   /** Omitted when nothing is waiting. This firmware names `temperature_slots` and `mqtt`. */
   reboot_reasons?: RebootReason[]
@@ -246,7 +246,7 @@ export interface MutationResponse {
   success: boolean
   message?: string
   /** Set by a route whose change can wait for a restart: /temperature-slots/forget and
-   *  /assign, and POST /mqtt. */
+   *  /assign, and POST /mqtt and /mqtt/subscriptions. */
   reboot_required?: boolean
 }
 
@@ -339,6 +339,8 @@ export interface Capabilities {
   meter?: true
   /** GET/POST /mqtt are served. */
   mqtt?: true
+  /** GET/POST /mqtt/subscriptions are served, with this many slots. */
+  mqtt_subscriptions?: { max_slots: number }
 }
 
 // --- Time ---
@@ -574,8 +576,8 @@ export interface TemperatureSlotLabelResult extends Omit<MutationResponse, 'rebo
 
 // --- Virtual inputs ---
 
-/** One virtual input in use: a `binary_sensor` that follows a physical input through an on and an
- *  off delay. `slot` numbers from 1, as its name does. */
+/** One virtual input in use: a `binary_sensor` that follows a physical input or an On/Off MQTT
+ *  subscription through an on and an off delay. `slot` numbers from 1, as its name does. */
 export interface VirtualInput {
   slot: number
   /** `virtual_input_<slot>`, whatever the label: what rules, bindings and the entity settings name
@@ -585,7 +587,7 @@ export interface VirtualInput {
   name: string
   /** What the panel and the page show in place of `name`, `''` for none: the entity settings'. */
   label: string
-  /** The physical input it follows, by object id. */
+  /** The physical input or On/Off MQTT subscription it follows, by object id. */
   source: string
   /** Seconds the source has to stay on before it turns on. */
   on_delay: number
@@ -635,8 +637,8 @@ export interface VirtualInputs {
  *  lowest free one nothing names (no rule, no relay's binding), else the lowest free one, and
  *  `409` when none is free. A delay left out is `0` on a new slot and kept on one in
  *  use. Written and in force at once, no confirmation: the delays count from the save. `400` for a
- *  slot out of range, a `source` that is not a physical input's object id (a virtual input, a
- *  relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
+ *  slot out of range, a `source` that is not the object id of a physical input or of an On/Off
+ *  MQTT subscription that runs this boot (a virtual input, a relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
  *  `503` when `can_save` is false or the loop task is busy, `500` when the write fails. */
 export interface VirtualInputSavePayload {
   slot?: number
@@ -893,6 +895,125 @@ export interface MqttSaveResult extends MutationResponse {
   /** This save started the client: it is connecting now, no reboot needed. */
   started: boolean
   discovery_cleanup: MqttDiscoveryCleanup
+}
+
+// --- MQTT subscription slots (mqtt_subscriptions) ---
+
+/** The entity a slot runs as, by its domain: Number, On/Off and Text in the dashboard. */
+export type MqttSlotKind = 'sensor' | 'binary_sensor' | 'text_sensor'
+/** `off`: runs nothing this boot (disabled, empty, breaking a rule, no room). `suspended`: its
+ *  entity runs but nothing is subscribed after repeated crashes. `waiting`: MQTT is not
+ *  connected or no message came yet. `error`: the last message could not be read. */
+export type MqttSlotState = 'off' | 'waiting' | 'ok' | 'error' | 'suspended'
+
+/** A slot's settings. `unit` and `decimals` are a sensor's, the payloads a binary_sensor's;
+ *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. The limits below
+ *  hold for what a save takes. A slot read from a restored or hand-edited file may break the
+ *  others, and then does not run, with `status.error` saying why; an entry with a string longer
+ *  than its limit is dropped as the file is read, and its slot reads as empty. */
+export interface MqttSlotFields {
+  enabled: boolean
+  /** The entity's name: at most 32 bytes, no `/`, trimmed. */
+  name: string
+  /** One exact topic: at most 128 bytes, no `+` or `#`. */
+  topic: string
+  kind: MqttSlotKind
+  /** Up to 6 keys separated by `.`; a number picks a list element. '' reads the whole message. */
+  json_path: string
+  /** One of `MqttSubscriptions.units`, or ''. */
+  unit: string
+  /** 0–4. */
+  decimals: number
+  payload_on: string
+  payload_off: string
+}
+
+/** What a slot runs as this boot. */
+export interface MqttSlotEntity {
+  domain: MqttSlotKind
+  /** The name web_server serves it under: join entities on it, not on the saved name. */
+  name: string
+}
+
+export interface MqttSlotStatus {
+  state: MqttSlotState
+  /** As the device shows it: `21.5 °C`, `On`, the text; '' while unknown. */
+  value: string
+  /** The first 64 bytes of the last message: a tab, LF or CR as a space, stray bytes and other
+   *  control characters as `?`. */
+  raw: string
+  /** Why the slot does not run (`invalid: …`, `no room in the entity table`) or why the last
+   *  message could not be read (`not JSON`, `key 'a.b' not found`, `not a number`, `neither ON
+   *  nor OFF`, `not UTF-8`). A message over 2 KiB never reaches a slot: it changes none of
+   *  these, and only the device's log says so. */
+  error: string | null
+  /** Seconds since the last message; null before one. */
+  age_s: number | null
+}
+
+/** One slot of GET /mqtt/subscriptions: the saved fields, and what runs. */
+export interface MqttSlot extends MqttSlotFields {
+  /** 1-based. */
+  slot: number
+  /** The next restart changes what the slot runs: it is saved enabled and differs from what
+   *  runs, or it runs and the saved slot differs. One that runs nothing and is saved disabled is
+   *  never pending. */
+  pending: boolean
+  entity: MqttSlotEntity | null
+  status: MqttSlotStatus
+}
+
+/** `newer_firmware`: saves are refused; a boot that finds it runs no slot, while slots that ran
+ *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
+ *  next save or restart sets it aside, or, when it cannot be renamed, leaves it, runs no slot and
+ *  refuses every save until it is moved or replaced. The renamed form: set aside, at boot or by a save whatever
+ *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
+ *  mounted, or the file could not be read just now and is left as it is; the slots are those of
+ *  the last read (empty when there was none), so read them again before sending one back. */
+export type MqttSlotFileError =
+  | 'newer_firmware'
+  | 'unreadable'
+  | 'unreadable: renamed to subscriptions.json.bad'
+  | 'unavailable'
+
+/** The names temperature probes take, `<prefix> 1` … `<prefix> <count>`, which a Number slot
+ *  cannot have. */
+export interface MqttReservedNames {
+  prefix: string
+  count: number
+}
+
+/** GET /mqtt/subscriptions. */
+export interface MqttSubscriptions {
+  max_slots: number
+  /** A slot is pending, or the slots are suspended and a restart retries them. */
+  reboot_required: boolean
+  /** After two crashes in a row while connected, nothing is subscribed this boot. */
+  suspended: boolean
+  file_error: MqttSlotFileError | null
+  /** The units a sensor slot may take. */
+  units: string[]
+  /** Null on a firmware without temperature probes. */
+  reserved_names: MqttReservedNames | null
+  /** Always `max_slots` entries, slot 1 first. */
+  slots: MqttSlot[]
+}
+
+/** POST /mqtt/subscriptions: one slot, whole. Left-out optional fields take their defaults. */
+export type MqttSlotSave = Pick<MqttSlotFields, 'enabled' | 'name' | 'topic' | 'kind'> &
+  Partial<Pick<MqttSlotFields, 'json_path' | 'unit' | 'decimals' | 'payload_on' | 'payload_off'>> & {
+    slot: number
+  }
+
+/** POST /mqtt/subscriptions: empty one slot. */
+export interface MqttSlotClear {
+  slot: number
+  action: 'clear'
+}
+
+/** POST /mqtt/subscriptions's 200. `message` is one of SLOT_SAVE_MESSAGES (mqttRules.ts). */
+export interface MqttSlotSaveResult extends MutationResponse {
+  reboot_required: boolean
 }
 
 // --- Auth (web_auth) ---

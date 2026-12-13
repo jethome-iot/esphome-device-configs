@@ -20,7 +20,7 @@ role:
 | Directory            | Contents |
 | -------------------- | -------- |
 | `packages/boards/`   | Platform and the chips sitting on each board — `jxd-cpu-e1eth.yaml` (ESP32, api/provisioning/ota/logger/web_server, TMP102, LED, FN button, the identity EEPROM) and `jxd-d6-r6-rev1.2.yaml` (PCA9554 expander, 6 relays, 6 inputs, DS2484 1-Wire bridge), `jxd-d3-pm3-3-rev1.2.yaml` (the PM380's metering board: SPI, the ATM90E32 and its entities) |
-| `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `modbus-tcp`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update`, `mqtt`, `mqtt-firmware` |
+| `packages/features/` | SoC buses (`i2c.yaml`, `uarts.yaml`) and functionality — `storage`, `entity-settings`, `factory-reset`, `temperature`, `rtc-time`, `vin-measure`, `modbus-server`, `modbus-tcp`, `display-off`, `network`, `reboot-required`, `status-led`, `web-auth`, `web-device-dashboard`, `web-file-browser`, `automations`, `automation-editor`, `climates`, `climate-editor`, `schedules`, `schedule-editor`, `virtual-inputs`, `crash-report`, `firmware-update`, `mqtt`, `mqtt-firmware`, `mqtt-subscriptions` |
 | `packages/display/`  | Display, pages, menu and buttons — `display.yaml`, `menu.yaml`, `buttons.yaml`, `menu-items-network.yaml`, `menu-serial.yaml`, `menu-timezone.yaml`, `menu-firmware.yaml`, and the rows of the relay board and its features: `menu-relays.yaml`, `menu-temperatures.yaml`, `menu-automations.yaml`, `menu-thermostats.yaml`, `menu-schedules.yaml`, `menu-modbus.yaml`; `firmware-page.yaml`, `status-page.yaml` (the R6's board page), `meter-page.yaml` (the PM380's), `time-page.yaml`, `blank-page.yaml`, `network-icons.yaml` |
 | `packages/qemu/`     | Overlays that `scripts/qemu.sh` layers over the real config to run it in the emulator — never part of a firmware build |
 
@@ -28,7 +28,7 @@ Shared code and tooling stay at the repository root:
 
 | Directory  | Contents |
 | ---------- | -------- |
-| `components/` | External components: `dallas_scan` (the DS18B20 sensors, created at boot), `automations` (the runtime rule engine), `climate_hub` (the thermostats, each a climate entity), `schedules` (the weekly schedules whose modes run lists of relay and thermostat actions), `littlefs_storage` (the LittleFS partition of `packages/features/storage.yaml`) with its `filesystem_storage_abstract` base, `web_file_browser` (the file API over that partition), `web_automation_editor` (the rule API of `automations`), `web_climate_editor` (the thermostat API of `climate_hub`), `web_schedule_editor` (the schedule API of `schedules`), `crash_report` (the last panic's record, written to that partition at the next boot), `web_device_dashboard` (the web UI at `/` and its device API), `modbus_map` (the Modbus ranges' names that the dashboard lists, checked against the server at build time), `web_auth` (the web server's credentials, changeable at runtime), `mqtt_config` (the MQTT client's settings, set from the dashboard), `web_origin_guard` (the refusal of a foreign `Host` or a cross-origin request, which every handler on that server answers with), `loop_job` (what a web handler hands the loop task so it does not edit its state from the server's), `jethome_board_info` (a board's identity from its own EEPROM: the CPU board's, and a peripheral board's that carries one) over `i2c_eeprom`, `virtual_display` (the emulator's front panel), `entity_config` (the per-entity settings) with the `config_base` / `config_json` it is built on, `bindings` (an input driving a relay), `virtual_inputs` (inputs that follow a physical one through an on and an off delay, set up at run time), `switch_hold` (who holds a relay, a running thermostat; the panel, Modbus, the rules, the bindings, the schedules and the relay settings ask it before they move one), `jethome_update` (the firmware update entity) over the `jethome_manifest` parser of the firmware server's answer, `firmware_rollback` (booting the firmware in the other app slot, for the dashboard and the display menu), `status_indicator` (the CPU board's LED: on, off, blinking, pulses, and signals that pick one by condition or take turns), `timezone_settings` (the zone in effect: Home Assistant's, the compiled one or one set on the dashboard), `ntp_servers` (the NTP servers the device asks, set on the dashboard), `panel_text` (text fitted to a row of the display menu, and the rules a label follows), `case_fold` (how the thermostats, the schedules and the rules compare names without case, the same table the dashboard's editors use, and how the schedules and the rules count and cut a name's characters), `display_menu_base` with `graphical_display_menu` (upstream's, with the menu options `packages/display/menu.yaml` needs), `ds2484` (upstream's 1-Wire bus, with a status wait that outlasts a 1-Wire reset), `atm90e32` (upstream's ATM90E32AS energy meter, which the meter's own quantities and calibration build on), `meter_calibration` (the measuring board's factory calibration, read from `meter.cal` on its EEPROM and written to that meter), and `meter_settings` (that meter's current transformers as the user sets them, kept as `meter.json` in a `config_json` folder) |
+| `components/` | External components: `dallas_scan` (the DS18B20 sensors, created at boot), `automations` (the runtime rule engine), `climate_hub` (the thermostats, each a climate entity), `schedules` (the weekly schedules whose modes run lists of relay and thermostat actions), `littlefs_storage` (the LittleFS partition of `packages/features/storage.yaml`) with its `filesystem_storage_abstract` base, `web_file_browser` (the file API over that partition), `web_automation_editor` (the rule API of `automations`), `web_climate_editor` (the thermostat API of `climate_hub`), `web_schedule_editor` (the schedule API of `schedules`), `crash_report` (the last panic's record, written to that partition at the next boot), `web_device_dashboard` (the web UI at `/` and its device API), `modbus_map` (the Modbus ranges' names that the dashboard lists, checked against the server at build time), `web_auth` (the web server's credentials, changeable at runtime), `mqtt_config` (the MQTT client's settings, set from the dashboard), `mqtt_subscriptions` (the MQTT topics the user subscribes to, each an entity, kept on that partition), `web_origin_guard` (the refusal of a foreign `Host` or a cross-origin request, which every handler on that server answers with), `loop_job` (what a web handler hands the loop task so it does not edit its state from the server's), `jethome_board_info` (a board's identity from its own EEPROM: the CPU board's, and a peripheral board's that carries one) over `i2c_eeprom`, `virtual_display` (the emulator's front panel), `entity_config` (the per-entity settings) with the `config_base` / `config_json` it is built on, `bindings` (an input driving a relay), `virtual_inputs` (inputs that follow a physical input or an On/Off MQTT subscription through an on and an off delay, set up at run time), `switch_hold` (who holds a relay, a running thermostat; the panel, Modbus, the rules, the bindings, the schedules and the relay settings ask it before they move one), `jethome_update` (the firmware update entity) over the `jethome_manifest` parser of the firmware server's answer, `firmware_rollback` (booting the firmware in the other app slot, for the dashboard and the display menu), `status_indicator` (the CPU board's LED: on, off, blinking, pulses, and signals that pick one by condition or take turns), `timezone_settings` (the zone in effect: Home Assistant's, the compiled one or one set on the dashboard), `ntp_servers` (the NTP servers the device asks, set on the dashboard), `panel_text` (text fitted to a row of the display menu, and the rules a label follows), `case_fold` (how the thermostats, the schedules and the rules compare names without case, the same table the dashboard's editors use, and how the schedules and the rules count and cut a name's characters), `display_menu_base` with `graphical_display_menu` (upstream's, with the menu options `packages/display/menu.yaml` needs), `ds2484` (upstream's 1-Wire bus, with a status wait that outlasts a 1-Wire reset), `atm90e32` (upstream's ATM90E32AS energy meter, which the meter's own quantities and calibration build on), `meter_calibration` (the measuring board's factory calibration, read from `meter.cal` on its EEPROM and written to that meter), and `meter_settings` (that meter's current transformers as the user sets them, kept as `meter.json` in a `config_json` folder) |
 | `scripts/` | Generators and tools: `build-dist.py`, `build-icons.py`, `build-timezones.py`, `build-case-fold.py`, `firmware-matrix.py`, `release-version.py`, `vendored-diff.py`, `modbus_probe.py`, `device-files.py` (the `web_file_browser` API from a terminal), `qemu.sh` (the emulator), `mqtt-sink.py` (an MQTT broker for it), `qemu-climate-smoke.py` (the thermostats checked in it), `setup.sh` / `setup.bat` |
 | `dist/`    | Generated self-contained configs the ESPHome Builder imports |
 | `doc/`     | Guides, and their images in `doc/images/` |
@@ -40,10 +40,10 @@ Shared code and tooling stay at the repository root:
 - `web_server.sorting_groups`: `group_network` and `group_system` are declared in
   `boards/jxd-cpu-e1eth.yaml`, the rest by the package whose entities they hold —
   `group_relays` and `group_inputs` in `boards/jxd-d6-r6-rev1.2.yaml`, `group_temperature` in
-  `features/temperature.yaml`, `group_climate` in `features/climates.yaml`, `group_modbus` in
-  `features/modbus-server.yaml`, `group_modbus_tcp` in `features/modbus-tcp.yaml`,
-  `group_meter` and `group_energy` in `boards/jxd-d3-pm3-3-rev1.2.yaml`. Every visible entity
-  names one.
+  `features/temperature.yaml`, `group_climate` in `features/climates.yaml`, `group_mqtt` in
+  `features/mqtt-subscriptions.yaml`, `group_modbus` in `features/modbus-server.yaml`,
+  `group_modbus_tcp` in `features/modbus-tcp.yaml`, `group_meter` and `group_energy` in
+  `boards/jxd-d3-pm3-3-rev1.2.yaml`. Every visible entity names one.
 - Of the feature packages, these need the relay board, directly or through `temps`:
   `features/virtual-inputs.yaml` (its inputs sit in `group_inputs`), `features/temperature.yaml`
   (the 1-Wire bus `one_wire_bus`) and `features/modbus-server.yaml` (the relays and inputs it
@@ -139,8 +139,8 @@ Shared code and tooling stay at the repository root:
 - `config_json_keeper` (`features/storage.yaml`) owns the JSON settings files on that partition
   for any component that registers a settings type with it.
 - `virtual_input_pool` (`features/virtual-inputs.yaml`) is the `virtual_inputs` component: a pool
-  of `binary_sensor`s, `Virtual input N`, each following a physical input through an on and an off
-  delay, kept as `virtual_inputs.json` in `config_json_keeper`'s folder. Their labels are
+  of `binary_sensor`s, `Virtual input N`, each following a physical input or an On/Off MQTT
+  subscription through an on and an off delay, kept as `virtual_inputs.json` in `config_json_keeper`'s folder. Their labels are
   `binary_sensor_settings`' records, which take no inversion for them. A delete also drops
   `switch_settings`' bindings to the slot, and codegen hands the pool two lambdas over the rule
   engine: one names the rules naming a slot, the other builds or drops them when the slot is set
@@ -160,6 +160,10 @@ Shared code and tooling stay at the repository root:
   (`features/factory-reset.yaml`) reach `mqtt_config` through `mqtt_config::global_mqtt_config`
   under `#ifdef USE_MQTT_CONFIG`, not `id()`, which a build without the component could not
   resolve.
+- `mqtt_subs` (`features/mqtt-subscriptions.yaml`) is the `mqtt_subscriptions` component, the
+  slots that read MQTT topics into entities; it keeps them in `mqtt/` on `user_storage` and
+  subscribes through `mqtt_client`. The same package adds the `group_mqtt` sorting group its
+  entities sit in.
 - `web_auth_credentials` (`features/web-auth.yaml`) holds the credentials the web server checks.
   The `auth:` block in the same file is the factory pair; a pair set through the dashboard is
   kept in the device's flash preferences and replaces it from the next request on, so a factory
@@ -192,9 +196,9 @@ Shared code and tooling stay at the repository root:
   carry the reasons of features a device may leave out: each owning package sets and clears its
   own bit from `esphome: on_loop` (`features/temperature.yaml` bit 0 of both,
   `features/climates.yaml` bit 1, `boards/jxd-d3-pm3-3-rev1.2.yaml` bit 2 of
-  `sensor_fault_bits`, `features/mqtt.yaml` bit 1 of `reboot_reason_bits`), so the status LED and
-  `reboot_required` name none of those features. A new reason takes the next free bit, listed in
-  the CPU package.
+  `sensor_fault_bits`, `features/mqtt.yaml` bit 1 and `features/mqtt-subscriptions.yaml` bit 2
+  of `reboot_reason_bits`), so the status LED and `reboot_required` name none of those features.
+  A new reason takes the next free bit, listed in the CPU package.
 - `reboot_required` (`features/reboot-required.yaml`) is the device's one internal flag for a
   reboot that is due: a saved change that waits for one, or a feature held back after repeated
   crashes until one retries it. It is on while `reboot_reason_bits` has a bit set. A feature with
@@ -259,6 +263,11 @@ nor reset it.
 Assistant's zone at `HARDWARE`, and puts the zone in effect before anything that reads the local
 time sets up. `ntp_servers` sets up at `BEFORE_CONNECTION - 1`, right after `sntp_time` has
 started lwIP's client on its own servers, and restarts it on the first server to ask.
+
+`mqtt_subscriptions` sets up at `HARDWARE + 3`: after the mount, and before the entity settings
+apply at `HARDWARE + 1`, which is what lets a relay's Bound input be a slot's entity. It is also
+ahead of `dallas_scan` at `DATA`, so the `Temp N` names are kept free by reservation, since no
+probe exists yet. It is the first to ask `mqtt_config` for the crash streak.
 
 ## Settings
 
@@ -604,10 +613,30 @@ so are its listener and the one that turns away a client past the limit.
     `_derive_tls()` turns TLS on for: the certificates, `verify_ssl`, `skip_cert_cn_check: true`
     and `tls: true`. The device's settings, port 1883 by default, are for plain MQTT. An option
     upstream adds to that list has to be added to `TLS_KEYS` or `TLS_FLAGS`.
+- `components/mqtt_subscriptions` creates its entities at run time the way `dallas_scan` does
+  (reserved table places, the four-argument `App.register_*` with hash 0, `add_entity_config`),
+  and gives them no MQTT component, so they never reach the broker. Its name check builds object
+  ids with `EntityBase`'s per-byte rule (`to_snake_case_char`, then `to_sanitized_char`). An
+  On/Off slot is a level on its first value because of `set_trigger_on_initial_state(false)`:
+  `StatefulEntityBase` skips the plain callbacks on a first state, also the first after
+  `invalidate_state()`, and always calls the full-state ones. It relies on the client calling
+  subscription callbacks on the loop task with the whole payload; the client buffers it whole
+  first, up to `max_payload_size`, and the crash guard's suspension stage answers a crash in
+  that path within `DISARM_AFTER_MS` of a connect, the retained messages; a crash on a later
+  message is not counted.
+  - The slots' topics join the client's list once, at setup, and stay for the boot; the topic
+    source points at the component's own string, which nothing resizes after. The client sends
+    the list again on every connect and paces it so the retained messages fit the ESP32
+    backend's inbound event pool of 31: `resubscribe_subscription_()` waits for
+    `can_subscribe()`, which allows one more SUBSCRIBE while (unanswered + 1) * 2 slots are free
+    (`subscribe_fits()` in `mqtt_subscription_fingerprint.h`). Sixteen slots on top of the
+    command topics rely on that pacing.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic matching,
-  discovery info and resend pass. A signature drift shows in the ESP32 builds; a
-  behaviour drift only by re-reading upstream's `mqtt_client.cpp`, `mqtt_topic_match.h` and
-  `mqtt_component.cpp`.
+  discovery info, resend pass, how it keeps a subscription and the pacing of SUBSCRIBEs by
+  `subscribe_fits()`, with every pool slot free since it delivers a message at once. A
+  signature drift shows in the ESP32 builds; a behaviour drift only by re-reading upstream's
+  `mqtt_client.cpp`, `mqtt_backend_esp32.h`, `mqtt_subscription_fingerprint.h`,
+  `mqtt_topic_match.h` and `mqtt_component.cpp`.
 
 Re-check each of these on every ESPHome bump.

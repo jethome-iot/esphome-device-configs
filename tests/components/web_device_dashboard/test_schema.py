@@ -57,6 +57,10 @@ class MinimalConfig(unittest.TestCase):
         # The display menu's Rollback row asks the same one, so the two cannot disagree.
         self.assertIn("firmware_rollback", dashboard.AUTO_LOAD)
 
+    def test_a_long_answer_goes_out_through_the_shared_writer(self):
+        # The subscriptions answer is sent a chunk at a time by chunk_writer, as the editors' are.
+        self.assertIn("chunk_writer", dashboard.AUTO_LOAD)
+
 
 class BoardInfoId(unittest.TestCase):
     def test_it_resolves_to_the_board_component(self):
