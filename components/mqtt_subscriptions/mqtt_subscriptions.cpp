@@ -40,8 +40,8 @@ static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // PSRAM a document leaves to the rest of the device, and the block its pool pages and the strings
 // a save allows take at most: below either, its allocations fall back to internal RAM. A longer
-// string, which only a file written by hand holds, takes a block of its own size: psram_takes()
-// asks for one.
+// string, which only a file written by hand holds, takes a block of its own size, and up to twice
+// that while the parser builds it: psram_takes() asks for one.
 static constexpr size_t PSRAM_FLOOR = 16 * 1024;
 static constexpr size_t PSRAM_BLOCK = 4 * 1024;
 // What ArduinoJson's string node takes beyond the string's bytes: its header and the NUL, rounded up.
@@ -410,8 +410,9 @@ size_t MqttSubscriptions::read_need_(size_t size, bool psram) const {
 
 bool MqttSubscriptions::room_to_read_(size_t size) const {
   const Heap heap = this->heap_();
-  // One string can be as long as the file.
-  const bool psram = psram_takes(heap, READ_DOCUMENT_PER_BYTE * size, size);
+  // One string can be as long as the file, and the parser builds it in a node that doubles as it
+  // grows: up to twice its length before it is cut to size.
+  const bool psram = psram_takes(heap, READ_DOCUMENT_PER_BYTE * size, 2 * size + 1);
   return heap.largest >= size + 1 && heap.free >= this->read_need_(size, psram) + HEAP_FLOOR;
 }
 

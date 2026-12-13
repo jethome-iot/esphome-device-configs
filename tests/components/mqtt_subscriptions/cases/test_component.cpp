@@ -576,7 +576,7 @@ TEST_F(ComponentTest, AReadShortOfFreeMemoryIsPutOffWhileTheAnswerHasRoom) {
   SlotConfig long_name = outdoor();
   long_name.name = std::string(10000, 'n');  // only a file written by hand holds one
   this->plant({long_name});
-  s.heap.free = 48 * 1024;  // the answer's 34 KiB, short of the read's four times the file
+  s.heap.free = 48 * 1024;  // the answer's 34 KiB, short of the read's ten times the file
   ASSERT_TRUE(s.room_to_answer());
   const size_t before = s.reads;
   JsonDocument doc = this->get();
@@ -714,16 +714,17 @@ TEST_F(ComponentTest, RoomToAnswerWantsAPsramBlockForTheLongestString) {
   EXPECT_TRUE(s.room_to_answer());
 }
 
-// A file's text can hold one string as long as itself, which takes a PSRAM block of its own size:
-// without one the document counts in internal RAM, for a read and for a write.
+// A file's text can hold one string as long as itself, which takes a PSRAM block of its own size,
+// and twice that while the parser builds it: without one the document counts in internal RAM, for
+// a read and for a write.
 TEST_F(ComponentTest, ReadAndWriteWantAPsramBlockForTheLongestString) {
   TestSubscriptions &s = this->boot();
   const size_t size = 10000;
   s.heap.psram_free = 4 * 1024 * 1024;
-  s.heap.psram_largest = 16 * 1024;
+  s.heap.psram_largest = 32 * 1024;
   s.heap.free = 16 * 1024 + s.read_need_(size, true);
   EXPECT_TRUE(s.room_to_read_(size));
-  s.heap.psram_largest = 8 * 1024;
+  s.heap.psram_largest = 16 * 1024;  // the string's own size, short of what the parser grows it to
   EXPECT_FALSE(s.room_to_read_(size));
   s.heap.psram_largest = 16 * 1024;
   s.heap.free = 16 * 1024 + s.write_need_(size, true);
