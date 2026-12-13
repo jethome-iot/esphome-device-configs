@@ -425,18 +425,26 @@ TEST_F(ComponentTest, AnEntryDroppedForALongStringGoesAtTheNextSave) {
   EXPECT_NE(text.find(R"("topic":"c")"), std::string::npos);
 }
 
-// A text that would come out past what a read takes is not written: the save fails and the file
-// stays as it was. Strings held to their limits keep every slot within it, so the case stands in
-// the serializer's answer.
-TEST_F(ComponentTest, ASaveWhoseTextWouldOutgrowAReadIsRefused) {
-  this->plant({outdoor()});
-  TestSubscriptions &s = this->boot();
-  const std::string before = read_text(this->file());
-  s.serialize_too_large = true;
-  const Answer answer = this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})");
+// Written back in full, a restored file that left fields out grows: every field comes back, and a
+// string held as \u0000 escapes stays six bytes a character. Past what a read takes, the save fails
+// and the file stays as it was.
+TEST_F(ComponentTest, ASaveThatWouldOutgrowTheFileIsRefused) {
+  std::string nuls;
+  for (size_t i = 0; i < TOPIC_MAX; i++)
+    nuls += "\\u0000";
+  std::string restored = R"({"version":1,"slots":[)";
+  for (int i = 1; i <= MAX_SLOTS; i++)
+    restored += (i > 1 ? "," : "") + std::string(R"({"slot":)") + std::to_string(i) + R"(,"name":")" +
+                nuls.substr(0, 6 * SLOT_NAME_MAX) + R"(","topic":")" + nuls + R"("})";
+  restored += "]}";
+  ASSERT_LE(restored.size(), FILE_MAX);
+  this->plant_text(restored);
+  this->boot([](TestSubscriptions &s) { s.set_max_slots(MAX_SLOTS); });
+  ASSERT_TRUE(this->get()["file_error"].isNull());
+  const Answer answer = this->post(R"({"slot":1,"enabled":true,"name":"B","topic":"b","kind":"sensor"})");
   EXPECT_EQ(answer.result, Result::STORAGE);
   EXPECT_EQ(answer.message, "Storage unavailable");
-  EXPECT_EQ(read_text(this->file()), before);
+  EXPECT_EQ(read_text(this->file()), restored);
   EXPECT_FALSE(exists(this->file() + ".tmp"));
   EXPECT_EQ(LogCapture::instance().count("over the 16384 bytes a read takes; not written"), 1u);
 }

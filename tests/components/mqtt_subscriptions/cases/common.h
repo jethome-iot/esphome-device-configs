@@ -141,8 +141,6 @@ class TestSubscriptions : public MqttSubscriptions {
   bool fail_stat{false};
   // Memory running out while the file is built.
   bool fail_serialize{false};
-  // A text past what a read takes, which slots held to their limits no longer make.
-  bool serialize_too_large{false};
   // Internal RAM as the device would report it; the host's default has no limit.
   using MqttSubscriptions::Heap;
   using MqttSubscriptions::write_need_;
@@ -192,8 +190,6 @@ class TestSubscriptions : public MqttSubscriptions {
     return this->heap;
   }
   Serialized serialize_(const std::vector<SlotConfig> &slots, std::string &out) const override {
-    if (this->serialize_too_large)
-      return Serialized::TOO_LARGE;
     return this->fail_serialize ? Serialized::NO_MEMORY : MqttSubscriptions::serialize_(slots, out);
   }
 };

@@ -506,9 +506,9 @@ bool MqttSubscriptions::write_file_(const std::vector<SlotConfig> &slots) {
     return false;
   }
   const std::string path = this->file_path_();
-  // Out of memory while building, the text would be cut short; the old file stays. A file
-  // restored with oversized fields can outgrow what a read takes once rewritten in full, and the
-  // next boot would set it aside whole.
+  // Out of memory while building, the text would be cut short; the old file stays. A restored file
+  // that left fields out, holding the rest at length as \u0000 escapes, gets every field back when
+  // it is written in full and can outgrow what a read takes; the next boot would set it aside whole.
   std::string text;
   switch (this->serialize_(slots, text)) {
     case Serialized::OK:

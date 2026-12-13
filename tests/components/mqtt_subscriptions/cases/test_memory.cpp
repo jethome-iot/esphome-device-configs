@@ -37,19 +37,33 @@ bool hooked() {
   return done;
 }
 
-// A file of about `size` bytes in `count` disabled slots, slot `count` left empty when `last_free`.
-// `fill` gives each slot's own character: equal strings share one copy in the document, as
-// ArduinoJson pools them, so a hand-made file of distinct ones takes more.
-std::string file_of(size_t size, int count, bool last_free, const std::function<char(int)> &fill) {
+// `count` disabled slots with every string at its limit, slot `count` left empty when `last_free`:
+// the largest file a read keeps. `fill` gives each slot's own character: equal strings share one
+// copy in the document, as ArduinoJson pools them, so a hand-made file of distinct ones takes more.
+std::string file_of(int count, bool last_free, const std::function<char(int)> &fill) {
   const int used = last_free ? count - 1 : count;
-  const size_t each = size / used > 120 ? size / used - 120 : 1;
   std::string text = R"({"version":1,"slots":[)";
   for (int i = 1; i <= used; i++) {
+    const char c = fill(i);
     if (i > 1)
       text += ",";
-    text += R"({"slot":)" + std::to_string(i) + R"(,"enabled":false,"name":")" + std::string(each, fill(i)) +
-            R"(","topic":"t)" + std::to_string(i) + R"(","kind":"text_sensor"})";
+    text += R"({"slot":)" + std::to_string(i) + R"(,"enabled":false,"name":")" + std::string(SLOT_NAME_MAX, c) +
+            R"(","topic":")" + std::string(TOPIC_MAX, c) + R"(","json_path":")" + std::string(JSON_PATH_MAX, c) +
+            R"(","kind":"binary_sensor","payload_on":")" + std::string(PAYLOAD_STATE_MAX - 1, c) +
+            R"(1","payload_off":")" + std::string(PAYLOAD_STATE_MAX - 1, c) + R"(0"})";
   }
+  return text + "]}";
+}
+// `count` slots whose name and topic, at their limits, are \u0000 escapes: six bytes of text a
+// character, the heaviest file whose strings a read keeps, and one a save rewrites larger still.
+std::string nul_file(int count) {
+  std::string nuls;
+  for (size_t i = 0; i < TOPIC_MAX; i++)
+    nuls += "\\u0000";
+  std::string text = R"({"version":1,"slots":[)";
+  for (int i = 1; i <= count; i++)
+    text += (i > 1 ? "," : "") + std::string(R"({"slot":)") + std::to_string(i) + R"(,"name":")" +
+            nuls.substr(0, 6 * SLOT_NAME_MAX) + R"(","topic":")" + nuls + R"("})";
   return text + "]}";
 }
 // Sixteen entries with only what a slot needs: a rewrite adds every other field to each.
@@ -66,18 +80,6 @@ std::string longest_slot(int slot) {
          R"(","topic":")" + std::string(TOPIC_MAX, 'T') + R"(","json_path":")" + std::string(JSON_PATH_MAX, 'p') +
          R"(","kind":"binary_sensor","payload_on":")" + std::string(PAYLOAD_STATE_MAX, 'O') + R"(","payload_off":")" +
          std::string(PAYLOAD_STATE_MAX, 'F') + R"("})";
-}
-// What a save of `body` into the file `text` writes: the slots post() reads, with the one changed.
-size_t rewritten(const std::string &text, size_t max_slots, const std::string &body) {
-  SlotFile file = parse_file(text.data(), text.size(), max_slots);
-  const JsonDocument doc = parse(body);
-  SlotConfig slot;
-  EXPECT_EQ(read_slot(doc.as<JsonObjectConst>(), Source::BODY, slot), "");
-  slot.normalize();
-  file.slots[doc["slot"].as<size_t>() - 1] = slot;
-  std::string out;
-  EXPECT_EQ(serialize_file(file.slots, out), Serialized::OK);
-  return out.size();
 }
 }  // namespace
 
@@ -124,21 +126,19 @@ class MemoryTest : public SlotsTest {
 TEST_F(MemoryTest, TheWriteRoomCoversWhatAWriteTakes) {
   ASSERT_TRUE(hooked());
   const auto same = [](int) { return 'n'; };
-  const auto own = [](int i) { return static_cast<char>('a' + i); };
+  // Digits and the signs after them: no letter, so no name a case-blind compare takes for another.
+  const auto own = [](int i) { return static_cast<char>('0' + i); };
   // Raw backspaces, which a hand-made file may hold and the rewrite escapes to two characters.
   const auto raw = [](int) { return '\b'; };
   const std::string small = R"({"slot":4,"enabled":true,"name":"W","topic":"w","kind":"sensor"})";
-  // The largest file of distinct strings a save of the longest slot still writes within FILE_MAX.
-  size_t largest = FILE_MAX;
-  while (rewritten(file_of(largest, 16, true, own), 16, longest_slot(16)) > FILE_MAX)
-    largest -= 16;
-  for (size_t size : {size_t{300}, size_t{2000}, size_t{8000}, largest}) {
-    this->check(file_of(size, 4, false, same), 4, small, "equal");
-    this->check(file_of(size, 16, true, own), 16, longest_slot(16), "distinct");
+  for (int count : {4, 16}) {
+    this->check(file_of(count, false, same), count, small, "equal");
+    this->check(file_of(count, true, own), count, longest_slot(count), "distinct");
+    this->check(file_of(count, true, raw), count, longest_slot(count), "escaped");
   }
-  for (size_t size : {2000u, 7000u})
-    this->check(file_of(size, 4, true, raw), 4, longest_slot(4), "escaped");
   this->check(minimal_file(), 16, small, "minimal");
+  // Past the stream's buffer, where the document's share is what the write needs most.
+  this->check(nul_file(12), 16, R"({"slot":13,"enabled":true,"name":"W","topic":"w","kind":"sensor"})", "escapes");
 }
 
 // The answer's document never takes more than room_to_answer() counts for it. Every slot has
