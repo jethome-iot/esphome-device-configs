@@ -203,7 +203,7 @@ TEST_F(MemoryTest, TheAnswerRoomCoversSixteenSlotsAnswer) {
 }
 
 // A file written by hand may hold a name far past what a save allows. The slot does not start,
-// but the answer still copies the name, running and saved, so the room counts it.
+// but the answer still copies its saved name, so the room counts it.
 TEST_F(MemoryTest, TheAnswerRoomCoversStringsPastASavesLimits) {
   ASSERT_TRUE(hooked());
   const std::string name(12000, 'n');
