@@ -631,11 +631,10 @@ bool MqttSubscriptions::write_api_json(JsonObject root) {
   if (this->storage_ != nullptr && this->storage_->is_mounted()) {
     // A look as the periodic one, not a read: reading and parsing the file at every GET is
     // what ran a board out of memory under a broker that stops reading.
-    const size_t excess = this->answer_excess_;
-    const size_t longest = this->answer_longest_;
     this->check_file_();
-    // A file the look just took may hold longer strings than the caller's check, before it, counted.
-    if ((this->answer_excess_ > excess || this->answer_longest_ > longest) && !this->room_to_answer())
+    // Asked again on the task that owns the slots: since the caller's check, this look or another
+    // (the periodic one, a save's) may have taken longer strings.
+    if (!this->room_to_answer())
       return false;
     file_error = this->file_error_(this->file_status_);
   }

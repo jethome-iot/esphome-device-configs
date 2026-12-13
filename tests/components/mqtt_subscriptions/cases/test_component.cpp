@@ -554,7 +554,7 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   SlotConfig moved = outdoor();
   moved.topic = "zigbee2mqtt/outdoor/longer";
   this->plant({moved});
-  s.heap.free = 16 * 1024;  // the floor alone: nothing left for the read
+  s.heap.largest = 64;  // no block for the file's text, while the answer has room
   const size_t before = s.reads;
   JsonDocument doc = this->get();
   EXPECT_EQ(s.reads, before);
@@ -656,6 +656,22 @@ TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterItsLookAtTheFile) {
   s.heap = {};
   EXPECT_TRUE(s.write_api_json(doc.to<JsonObject>()));
   EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), long_name.name);
+}
+
+// Another look on the loop task, the periodic one or a save's, may take such a file between the
+// dashboard's check and the answer: the answer asks again whichever look took it.
+TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterAnotherLookTookTheFile) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
+  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 1024;
+  ASSERT_TRUE(s.room_to_answer());  // the dashboard's check
+  SlotConfig long_name = outdoor();
+  long_name.name = std::string(2000, 'n');
+  this->plant({long_name});
+  s.check_file_();  // the periodic look, run before the answer's job
+  JsonDocument doc;
+  EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
+  EXPECT_TRUE(doc["slots"].isNull());
 }
 
 // A string longer than PSRAM's 4 KiB block, which only a file written by hand holds, needs a PSRAM
