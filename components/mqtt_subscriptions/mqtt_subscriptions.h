@@ -132,11 +132,14 @@ class MqttSubscriptions : public Component {
     size_t psram_largest{0};
   };
   virtual Heap heap_() const;
-  // Whether PSRAM takes a JSON document of about `size` bytes: json::SpiRamAllocator falls back to
-  // internal RAM for what PSRAM cannot hold, so a nearly full PSRAM counts as none.
-  static bool psram_takes(const Heap &heap, size_t size);
-  // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device.
+  // Whether PSRAM takes a JSON document of about `size` bytes whose longest string is `longest`:
+  // json::SpiRamAllocator falls back to internal RAM for what PSRAM cannot hold, block by block,
+  // so a nearly full PSRAM, or one without a block for that string, counts as none.
+  static bool psram_takes(const Heap &heap, size_t size, size_t longest);
+  // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device. read_need_() is
+  // what it takes beyond the floor.
   bool room_to_read_(size_t size) const;
+  size_t read_need_(size_t size, bool psram) const;
   // So does a write of a file of about `size` bytes: the slots copied once more, the document
   // the file is built in, with a copy of every string, and its whole text in one block.
   // write_need_() is what that takes beyond the floor.

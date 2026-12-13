@@ -221,4 +221,28 @@ TEST_F(MemoryTest, TheAnswerRoomCoversStringsPastASavesLimits) {
   EXPECT_LE(peak.load(), static_cast<long>(this->subs->answer_document_()));
 }
 
+// A file written by hand can be nothing but values as short as JSON allows, each with a slot of its
+// own in the parsed document: the read's room covers that too, the document in internal RAM as on a
+// board without PSRAM.
+TEST_F(MemoryTest, TheReadRoomCoversADenseFile) {
+  ASSERT_TRUE(hooked());
+  TestSubscriptions &s = this->boot();
+  std::string text = R"({"version":1,"slots":[0)";
+  while (text.size() < FILE_MAX - 4)
+    text += ",0";
+  text += "]}";
+  this->plant_text(text);
+  const size_t before = s.reads;
+  live.store(0);
+  peak.store(0);
+  counting.store(true);
+  this->get();  // its look reads the file
+  counting.store(false);
+  EXPECT_EQ(s.reads, before + 1);
+  // Four times the text and more: past what the read counted when it took the document for about
+  // twice the text.
+  EXPECT_GT(peak.load(), static_cast<long>(4 * text.size()));
+  EXPECT_LE(peak.load(), static_cast<long>(s.read_need_(text.size(), false)));
+}
+
 }  // namespace esphome::mqtt_subscriptions::testing

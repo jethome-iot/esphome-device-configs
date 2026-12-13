@@ -40,12 +40,16 @@ static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // PSRAM a document leaves to the rest of the device, and the block its pool pages and the strings
 // a save allows take at most: below either, its allocations fall back to internal RAM. A longer
-// string, which only a file written by hand holds, takes a block of its own size: room_to_answer()
-// counts it.
+// string, which only a file written by hand holds, takes a block of its own size: psram_takes()
+// asks for one.
 static constexpr size_t PSRAM_FLOOR = 16 * 1024;
 static constexpr size_t PSRAM_BLOCK = 4 * 1024;
 // What ArduinoJson's string node takes beyond the string's bytes: its header and the NUL, rounded up.
 static constexpr size_t STRING_NODE = 16;
+// A file's parsed document per byte of its text. A value takes as little as two bytes of text
+// ("0,") and a slot of 16 bytes on the host, where the memory tests measure it (8 on the device),
+// and a file written by hand can be nothing but such values.
+static constexpr size_t READ_DOCUMENT_PER_BYTE = 8;
 
 MqttSubscriptions *global_mqtt_subscriptions = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -393,18 +397,22 @@ MqttSubscriptions::Heap MqttSubscriptions::heap_() const {
   return heap;
 }
 
-bool MqttSubscriptions::psram_takes(const Heap &heap, size_t size) {
-  return heap.psram_largest >= PSRAM_BLOCK && heap.psram_free >= size + PSRAM_FLOOR;
+bool MqttSubscriptions::psram_takes(const Heap &heap, size_t size, size_t longest) {
+  return heap.psram_largest >= std::max(PSRAM_BLOCK, longest + STRING_NODE) && heap.psram_free >= size + PSRAM_FLOOR;
+}
+
+size_t MqttSubscriptions::read_need_(size_t size, bool psram) const {
+  // The text in one block, the slot vectors read_file_ and parse_file hold at once, the slots'
+  // strings (no more than the text) and, without PSRAM, the parsed document.
+  const size_t vectors = 2 * this->max_slots_ * sizeof(SlotConfig);
+  return (size + 1) + vectors + size + (psram ? 0 : READ_DOCUMENT_PER_BYTE * size);
 }
 
 bool MqttSubscriptions::room_to_read_(size_t size) const {
   const Heap heap = this->heap_();
-  // The text in one block, the slot vectors read_file_ and parse_file hold at once, the slots'
-  // strings (no more than the text) and, without PSRAM, the parsed document (about twice it).
-  const size_t vectors = 2 * this->max_slots_ * sizeof(SlotConfig);
-  const size_t document = 2 * size;
-  const size_t need = (size + 1) + vectors + size + (psram_takes(heap, document) ? 0 : document);
-  return heap.largest >= size + 1 && heap.free >= need + HEAP_FLOOR;
+  // One string can be as long as the file.
+  const bool psram = psram_takes(heap, READ_DOCUMENT_PER_BYTE * size, size);
+  return heap.largest >= size + 1 && heap.free >= this->read_need_(size, psram) + HEAP_FLOOR;
 }
 
 size_t MqttSubscriptions::write_text_(size_t size) {
@@ -424,7 +432,8 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
 
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
-  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size);
+  // A string can be as long as the text.
+  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size, size);
   // The text in one piece.
   return heap.largest >= write_text_(size) && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
@@ -465,7 +474,7 @@ bool MqttSubscriptions::room_to_answer() const {
   const size_t document = this->answer_document_();
   // A string longer than PSRAM_BLOCK, which only a file written by hand holds, takes a block of its
   // own size; where PSRAM has none, the allocator puts it in internal RAM.
-  const bool psram = psram_takes(heap, document) && heap.psram_largest >= this->answer_longest_.load() + STRING_NODE;
+  const bool psram = psram_takes(heap, document, this->answer_longest_.load());
   const size_t need = ANSWER_INTERNAL + (psram ? 0 : document);
   return heap.free >= need + HEAP_FLOOR;
 }

@@ -356,9 +356,10 @@ TEST_F(SlotsDashboard, TheReadIsRefusedWhenTheHeapIsLow) {
 // the read asks again, and is refused when the slots it took need more room than that check counted.
 TEST_F(SlotsDashboard, TheReadIsRefusedWhenItsLookTakesSlotsThatNeedMoreRoom) {
   TestSlots &s = this->boot();
-  // The floor, the answer's own 8 KiB and the document for the slots as they are, with 1 KiB to spare.
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 1024;
-  this->plant(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + std::string(2000, 'n') +
+  // The floor, the answer's own 8 KiB and the document for the slots as they are, with 512 bytes
+  // to spare: enough to read the new file, not to answer with its name.
+  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
+  this->plant(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + std::string(1100, 'n') +
               R"(","topic":"t","kind":"sensor"}]})");
   Reply reply = this->get(SLOTS);
   EXPECT_EQ(reply.code, 503);
