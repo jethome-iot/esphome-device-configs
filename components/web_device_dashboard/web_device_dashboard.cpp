@@ -829,19 +829,12 @@ void WebDeviceDashboard::handle_mqtt_subscriptions_get_(AsyncWebServerRequest *r
   // Built on the loop task, which owns the slots, and sent from here a chunk at a time: with 16
   // slots the answer reaches some 41 KB, and as one string it would need one block of twice that.
   mqtt_subscriptions::Document document;
-  bool room = true;
   const bool read = this->run_on_loop_([&]() {
-    room = subs->write_api_json(document.doc.to<JsonObject>());
+    subs->write_api_json(document.doc.to<JsonObject>());
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
-    return;
-  }
-  // Asked again on the loop task after its look at the file: the slots as they stand there, or the
-  // heap, leave less room than the check above found.
-  if (!room) {
-    this->send_error_(request, 503, "Device is low on memory; try again");
     return;
   }
   // A failed allocation drops members silently; what is left would still serialize.

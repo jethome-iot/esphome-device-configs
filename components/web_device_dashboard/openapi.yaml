@@ -552,8 +552,7 @@ paths:
             Nothing was written: the storage is not mounted, the file could not be
             read just now, a broken file could not be renamed aside, the write failed,
             memory ran short while the file was parsed or built after the room check
-            below, or the file rewritten whole would pass the 16 KiB a read takes, which no
-            retry mends: clear or shorten a slot (`Storage unavailable`); the device
+            below (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
             (`Device is low on memory; try again`), which is checked before the name
             rule and before a save that changes nothing; the file was written by newer firmware and is
@@ -3342,7 +3341,10 @@ components:
                     JSON`, `key '<path>' not found`, `not a number`, `neither ON
                     nor OFF`, `not UTF-8`). A message over 2 KiB never
                     reaches a slot: the MQTT client drops it, and only the
-                    device's log says so.
+                    device's log says so. An entry of a restored or hand-written
+                    file with a string longer than a save takes is dropped as the
+                    file is read: its slot reads as empty, and only the log says
+                    why.
                 age_s:
                   type: [integer, "null"]
                   description: Seconds since the last message, null before one.

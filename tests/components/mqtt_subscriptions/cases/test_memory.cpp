@@ -14,9 +14,14 @@ namespace {
 std::atomic<bool> counting{false};
 std::atomic<long> live{0};
 std::atomic<long> peak{0};
+// Blocks of exactly `watched` bytes taken while counting.
+std::atomic<size_t> watched{0};
+std::atomic<int> watched_blocks{0};
 void on_malloc(const volatile void *, size_t size) {
   if (!counting.load())
     return;
+  if (size == watched.load())
+    watched_blocks.fetch_add(1);
   const long now = live.fetch_add(static_cast<long>(size)) + static_cast<long>(size);
   long seen = peak.load();
   while (now > seen && !peak.compare_exchange_weak(seen, now)) {
@@ -202,25 +207,6 @@ TEST_F(MemoryTest, TheAnswerRoomCoversSixteenSlotsAnswer) {
   EXPECT_LE(took, static_cast<long>(this->subs->answer_document_()));
 }
 
-// A file written by hand may hold a name far past what a save allows. The slot does not start,
-// but the answer still copies its saved name, so the room counts it.
-TEST_F(MemoryTest, TheAnswerRoomCoversStringsPastASavesLimits) {
-  ASSERT_TRUE(hooked());
-  const std::string name(12000, 'n');
-  this->plant_text(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + name +
-                   R"(","topic":"t","kind":"text_sensor"}]})");
-  this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  live.store(0);
-  peak.store(0);
-  counting.store(true);
-  const JsonDocument doc = this->get();
-  counting.store(false);
-  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), name);
-  // The document holds the name: less means the hooks counted nothing.
-  EXPECT_GT(peak.load(), static_cast<long>(name.size()));
-  EXPECT_LE(peak.load(), static_cast<long>(this->subs->answer_document_()));
-}
-
 // A file written by hand can be nothing but values as short as JSON allows, each with a slot of its
 // own in the parsed document: the read's room covers that too, the document in internal RAM as on a
 // board without PSRAM.
@@ -243,6 +229,32 @@ TEST_F(MemoryTest, TheReadRoomCoversADenseFile) {
   // twice the text.
   EXPECT_GT(peak.load(), static_cast<long>(4 * text.size()));
   EXPECT_LE(peak.load(), static_cast<long>(s.read_need_(text.size(), false)));
+}
+
+// A file written by hand can hold a string as long as itself where a slot's field or kind goes, or
+// as a key. None of it is copied into a std::string, which would take a block of its length and one
+// more, on the loop task where a failed allocation aborts: the entry goes while the string still
+// lies in the parsed document, and a key is compared there.
+TEST_F(MemoryTest, AStringPastASavesLimitsIsNeverCopied) {
+  ASSERT_TRUE(hooked());
+  const size_t length = 12000;
+  const std::string text = std::string(length, 'x');
+  for (const std::string &entry :
+       {R"({"slot":1,"enabled":true,"name":")" + text + R"(","topic":"t","kind":"sensor"})",
+        R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":")" + text + R"("})",
+        R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":"sensor",")" + text + R"(":1})"}) {
+    this->plant_text(R"({"version":1,"slots":[)" + entry + "]}");
+    watched.store(length + 1);
+    watched_blocks.store(0);
+    counting.store(true);
+    this->boot();
+    counting.store(false);
+    watched.store(0);
+    EXPECT_EQ(watched_blocks.load(), 0);
+    // The long key alone leaves the entry whole.
+    const bool dropped = entry.find(R"("kind":"sensor",")") == std::string::npos;
+    EXPECT_EQ(this->get()["slots"][0]["topic"].as<std::string>().empty(), dropped);
+  }
 }
 
 }  // namespace esphome::mqtt_subscriptions::testing

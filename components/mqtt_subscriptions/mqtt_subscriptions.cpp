@@ -39,9 +39,9 @@ static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1536;
 static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
 // PSRAM a document leaves to the rest of the device, and the block its pool pages and the strings
-// a save allows take at most: below either, its allocations fall back to internal RAM. A longer
-// string, which only a file written by hand holds, takes a block of its own size, and up to twice
-// that while the parser builds it: psram_takes() asks for one.
+// a save allows take at most: below either, its allocations fall back to internal RAM. A file
+// written by hand can hold a longer string, which the parser builds in a node of up to twice its
+// size: a read asks psram_takes() for a block that large.
 static constexpr size_t PSRAM_FLOOR = 16 * 1024;
 static constexpr size_t PSRAM_BLOCK = 4 * 1024;
 // What ArduinoJson's string node takes beyond the string's bytes: its header and the NUL, rounded up.
@@ -136,7 +136,6 @@ void MqttSubscriptions::setup() {
     }
   }
   this->update_pending_();
-  this->count_answer_strings_();
   // A restore or an upload rewrites the file with no POST to say so.
   this->set_interval("mqtt-subs-check", this->check_interval_ms_, [this]() { this->check_file_(); });
 }
@@ -433,50 +432,19 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
 
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
-  // A string can be as long as the text.
-  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size, size);
+  const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size);
   // The text in one piece.
   return heap.largest >= write_text_(size) && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
 size_t MqttSubscriptions::answer_document_() const {
-  return ANSWER_DOCUMENT_FIXED + this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT + this->answer_excess_.load();
-}
-
-// The bytes of a slot's strings past the limits a save holds them to, which only a file written by
-// hand carries: the answer copies them beyond the share measured for a slot. The unit, checked
-// against a few short ones at a save, counts whole.
-static size_t past_limits(const SlotConfig &slot) {
-  const auto past = [](const std::string &text, size_t limit) { return text.size() > limit ? text.size() - limit : 0; };
-  return past(slot.name, SLOT_NAME_MAX) + past(slot.topic, TOPIC_MAX) + past(slot.json_path, JSON_PATH_MAX) +
-         slot.unit.size() + past(slot.payload_on, PAYLOAD_STATE_MAX) + past(slot.payload_off, PAYLOAD_STATE_MAX);
-}
-
-static size_t longest_string(const SlotConfig &slot) {
-  return std::max({slot.name.size(), slot.topic.size(), slot.json_path.size(), slot.unit.size(), slot.payload_on.size(),
-                   slot.payload_off.size()});
-}
-
-void MqttSubscriptions::count_answer_strings_() {
-  // The answer copies the saved slots' strings. A running slot passed the limits, and only its
-  // entity name, within them, comes from active_.
-  size_t excess = 0;
-  size_t longest = 0;
-  for (const SlotConfig &slot : this->saved_) {
-    excess += past_limits(slot);
-    longest = std::max(longest, longest_string(slot));
-  }
-  this->answer_excess_ = excess;
-  this->answer_longest_ = longest;
+  return ANSWER_DOCUMENT_FIXED + this->max_slots_ * ANSWER_DOCUMENT_PER_SLOT;
 }
 
 bool MqttSubscriptions::room_to_answer() const {
   const Heap heap = this->heap_();
   const size_t document = this->answer_document_();
-  // A string longer than PSRAM_BLOCK, which only a file written by hand holds, takes a block of its
-  // own size; where PSRAM has none, the allocator puts it in internal RAM.
-  const bool psram = psram_takes(heap, document, this->answer_longest_.load());
-  const size_t need = ANSWER_INTERNAL + (psram ? 0 : document);
+  const size_t need = ANSWER_INTERNAL + (psram_takes(heap, document) ? 0 : document);
   return heap.free >= need + HEAP_FLOOR;
 }
 
@@ -581,7 +549,6 @@ void MqttSubscriptions::take_saved_(const SlotFile &file) {
     this->saved_.assign(this->max_slots_, SlotConfig{});  // the next boot would run none
   }
   this->update_pending_();
-  this->count_answer_strings_();
 }
 
 void MqttSubscriptions::check_file_() {
@@ -638,16 +605,12 @@ int MqttSubscriptions::http_status(Result result) {
   }
 }
 
-bool MqttSubscriptions::write_api_json(JsonObject root) {
+void MqttSubscriptions::write_api_json(JsonObject root) {
   const char *file_error = "unavailable";
   if (this->storage_ != nullptr && this->storage_->is_mounted()) {
     // A look as the periodic one, not a read: reading and parsing the file at every GET is
     // what ran a board out of memory under a broker that stops reading.
     this->check_file_();
-    // Asked again on the task that owns the slots: since the caller's check, this look or another
-    // (the periodic one, a save's) may have taken longer strings.
-    if (!this->room_to_answer())
-      return false;
     file_error = this->file_error_(this->file_status_);
   }
   root["max_slots"] = this->max_slots_;
@@ -701,7 +664,6 @@ bool MqttSubscriptions::write_api_json(JsonObject root) {
       status["age_s"] = nullptr;
     }
   }
-  return true;
 }
 
 MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::string *message, bool *reboot_required) {
@@ -772,7 +734,6 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
   this->boot_notice_.clear();
   this->saved_ = std::move(next);
   this->update_pending_();
-  this->count_answer_strings_();
 
   // Worded as the broker settings' answers: the dashboard lists subscriptions, not slots.
   if (clear)

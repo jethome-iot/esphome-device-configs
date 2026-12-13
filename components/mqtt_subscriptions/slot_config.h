@@ -14,6 +14,8 @@ static constexpr size_t TOPIC_MAX = 128;
 static constexpr size_t JSON_PATH_MAX = 64;
 static constexpr size_t JSON_PATH_SEGMENTS = 6;
 static constexpr size_t PAYLOAD_STATE_MAX = 32;
+// A unit the YAML offers is 1 to 16 bytes (UNIT_MAX_BYTES in __init__.py).
+static constexpr size_t UNIT_MAX = 16;
 static constexpr int64_t DECIMALS_MAX = 4;
 static constexpr int64_t DEFAULT_DECIMALS = 1;
 // One slot's entry in the file with every field at its limit above and every character escaped,

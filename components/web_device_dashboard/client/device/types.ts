@@ -908,8 +908,9 @@ export type MqttSlotState = 'off' | 'waiting' | 'ok' | 'error' | 'suspended'
 
 /** A slot's settings. `unit` and `decimals` are a sensor's, the payloads a binary_sensor's;
  *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. The limits below
- *  hold for what a save takes: a slot read from a restored or hand-edited file may break any of
- *  them, and then does not run, with `status.error` saying why. */
+ *  hold for what a save takes. A slot read from a restored or hand-edited file may break the
+ *  others, and then does not run, with `status.error` saying why; an entry with a string longer
+ *  than its limit is dropped as the file is read, and its slot reads as empty. */
 export interface MqttSlotFields {
   enabled: boolean
   /** The entity's name: at most 32 bytes, no `/`, trimmed. */

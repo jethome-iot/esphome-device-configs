@@ -59,9 +59,8 @@ class MqttSubscriptions : public Component {
   // 200, 400, 503, 503, 503.
   static int http_status(Result result);
   // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file again only
-  // when it changed since the last look or the last read did not finish. False, with nothing
-  // written, when there is no room_to_answer() for the slots as they stand after that look.
-  bool write_api_json(JsonObject root);
+  // when it changed since the last look or the last read did not finish.
+  void write_api_json(JsonObject root);
   // POST /mqtt/subscriptions: saves or clears one slot. `message` is the answer either way.
   Result post(JsonObjectConst body, std::string *message, bool *reboot_required);
 
@@ -69,7 +68,7 @@ class MqttSubscriptions : public Component {
   // A saved slot differs from what runs, or the crash guard suspended the slots this boot.
   bool reboot_required() const { return this->pending_any_.load(); }
   // Room in internal RAM for the GET's answer now; the dashboard asks before it goes to the loop
-  // task, and answers 503 without it. write_api_json() asks again after its look at the file.
+  // task, and answers 503 without it.
   bool room_to_answer() const;
   size_t max_slots() const { return this->max_slots_; }
 
@@ -132,10 +131,10 @@ class MqttSubscriptions : public Component {
     size_t psram_largest{0};
   };
   virtual Heap heap_() const;
-  // Whether PSRAM takes a JSON document of about `size` bytes whose longest string is `longest`:
-  // json::SpiRamAllocator falls back to internal RAM for what PSRAM cannot hold, block by block,
-  // so a nearly full PSRAM, or one without a block for that string, counts as none.
-  static bool psram_takes(const Heap &heap, size_t size, size_t longest);
+  // Whether PSRAM takes a JSON document of about `size` bytes, one of whose strings may take a block
+  // of `longest`: json::SpiRamAllocator falls back to internal RAM for what PSRAM cannot hold, block
+  // by block, so a nearly full PSRAM, or one without that block, counts as none.
+  static bool psram_takes(const Heap &heap, size_t size, size_t longest = 0);
   // A read of a file of `size` bytes leaves HEAP_FLOOR to the rest of the device. read_need_() is
   // what it takes beyond the floor.
   bool room_to_read_(size_t size) const;
@@ -145,8 +144,7 @@ class MqttSubscriptions : public Component {
   // write_need_() is what that takes beyond the floor.
   bool room_to_write_(size_t size) const;
   size_t write_need_(size_t size, bool psram) const;
-  // The answer's document, every slot at its longest and the saved strings a hand-written file
-  // holds past a save's limits on top: what room_to_answer() counts for it.
+  // The answer's document, every slot at its longest: what room_to_answer() counts for it.
   size_t answer_document_() const;
   // The block the text of a file of about `size` bytes is built in.
   static size_t write_text_(size_t size);
@@ -162,8 +160,6 @@ class MqttSubscriptions : public Component {
   // enabled in the file stays as it is, invalid or not.
   bool slot_pending_(size_t index) const;
   void update_pending_();
-  // Follows saved_ for room_to_answer(), which any task asks.
-  void count_answer_strings_();
 
   void start_slot_(size_t index);
   EntityBase *create_entity_(size_t index, const SlotConfig &slot);
@@ -206,8 +202,6 @@ class MqttSubscriptions : public Component {
   // setup() fills it once and nothing resizes it after.
   std::vector<std::string> topics_;
   std::atomic<bool> pending_any_{false};
-  std::atomic<size_t> answer_excess_{0};   // count_answer_strings_()
-  std::atomic<size_t> answer_longest_{0};  // count_answer_strings_()
 };
 
 extern MqttSubscriptions *global_mqtt_subscriptions;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

@@ -56,7 +56,6 @@ class TestSlots : public MqttSubscriptions {
   uint64_t now{1000};
   // Internal RAM as the device would report it; the host's default has no limit.
   using MqttSubscriptions::Heap;
-  using MqttSubscriptions::answer_document_;
   Heap heap{};
   void forget_schedule() { this->cancel_interval("mqtt-subs-check"); }
   // Connected, with every subscription out.
@@ -345,22 +344,6 @@ TEST_F(SlotsDashboard, TheReadIsRefusedWhenTheHeapIsLow) {
   TestSlots &s = this->boot();
   s.heap.psram_free = s.heap.psram_largest = 4 * 1024 * 1024;
   s.heap.free = 16 * 1024;
-  Reply reply = this->get(SLOTS);
-  EXPECT_EQ(reply.code, 503);
-  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
-  s.heap = {};
-  EXPECT_EQ(this->get(SLOTS).code, 200);
-}
-
-// A file put in place since the last look is taken by the read's own look, after the check above:
-// the read asks again, and is refused when the slots it took need more room than that check counted.
-TEST_F(SlotsDashboard, TheReadIsRefusedWhenItsLookTakesSlotsThatNeedMoreRoom) {
-  TestSlots &s = this->boot();
-  // The floor, the answer's own 8 KiB and the document for the slots as they are, with 512 bytes
-  // to spare: enough to read the new file, not to answer with its name.
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
-  this->plant(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + std::string(1100, 'n') +
-              R"(","topic":"t","kind":"sensor"}]})");
   Reply reply = this->get(SLOTS);
   EXPECT_EQ(reply.code, 503);
   EXPECT_EQ(reply.error(), "Device is low on memory; try again");

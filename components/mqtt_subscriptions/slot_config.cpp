@@ -24,7 +24,8 @@ const char *kind_key(SlotKind kind) {
   }
 }
 
-static bool parse_kind(const std::string &text, SlotKind &kind) {
+// Compared where it lies in the document: a hand-written file may give any length.
+static bool parse_kind(JsonString text, SlotKind &kind) {
   for (SlotKind candidate : {SlotKind::SENSOR, SlotKind::BINARY_SENSOR, SlotKind::TEXT_SENSOR}) {
     if (text == kind_key(candidate)) {
       kind = candidate;
@@ -81,42 +82,58 @@ void SlotConfig::to_json(JsonObject obj) const {
   obj["payload_off"] = this->payload_off;
 }
 
+namespace {
+struct TextField {
+  const char *key;
+  std::string SlotConfig::*field;
+  size_t max;
+};
+}  // namespace
+
+// The string fields and the longest each may be. A save holds them to these; a file written by hand
+// past them could hold a string as long as itself, and a copy of it a block that large, which the
+// heap may not have in one piece: such an entry goes before anything of it is copied.
+static const TextField TEXT_FIELDS[] = {
+    {"name", &SlotConfig::name, SLOT_NAME_MAX},
+    {"topic", &SlotConfig::topic, TOPIC_MAX},
+    {"json_path", &SlotConfig::json_path, JSON_PATH_MAX},
+    {"unit", &SlotConfig::unit, UNIT_MAX},
+    {"payload_on", &SlotConfig::payload_on, PAYLOAD_STATE_MAX},
+    {"payload_off", &SlotConfig::payload_off, PAYLOAD_STATE_MAX},
+};
+
 std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
   SlotConfig slot;
   bool has_enabled = false;
   bool has_kind = false;
   for (JsonPairConst kv : obj) {
-    const std::string key(kv.key().c_str(), kv.key().size());
+    // Compared in the document, not copied: a file's key can be as long as the file.
+    const JsonString key = kv.key();
     JsonVariantConst value = kv.value();
     // The slot number is the caller's; the rest is what a GET answers and the dashboard may echo.
     if (key == "slot" || key == "pending" || key == "status" || key == "entity")
       continue;
-    std::string *text = nullptr;
-    if (key == "name") {
-      text = &slot.name;
-    } else if (key == "topic") {
-      text = &slot.topic;
-    } else if (key == "json_path") {
-      text = &slot.json_path;
-    } else if (key == "unit") {
-      text = &slot.unit;
-    } else if (key == "payload_on") {
-      text = &slot.payload_on;
-    } else if (key == "payload_off") {
-      text = &slot.payload_off;
+    const TextField *text = nullptr;
+    for (const TextField &field : TEXT_FIELDS) {
+      if (key == field.key)
+        text = &field;
     }
     if (text != nullptr) {
       if (!value.is<const char *>())
-        return "'" + key + "' must be a string";
+        return std::string("'") + text->key + "' must be a string";
+      const JsonString string = value.as<JsonString>();
+      // A body is short; validate_slot() judges its lengths, after the name is trimmed.
+      if (source == Source::FILE && string.size() > text->max)
+        return std::string("'") + text->key + "' is over " + std::to_string(text->max) + " bytes";
       // Straight to std::string: a NUL would end a C string early, and validation refuses it.
-      *text = value.as<std::string>();
+      slot.*(text->field) = std::string(string.c_str(), string.size());
     } else if (key == "enabled") {
       if (!value.is<bool>())
         return "'enabled' must be true or false";
       slot.enabled = value.as<bool>();
       has_enabled = true;
     } else if (key == "kind") {
-      if (!value.is<const char *>() || !parse_kind(value.as<std::string>(), slot.kind))
+      if (!value.is<const char *>() || !parse_kind(value.as<JsonString>(), slot.kind))
         return KIND_MESSAGE;
       has_kind = true;
     } else if (key == "decimals") {
@@ -125,7 +142,7 @@ std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
         return DECIMALS_MESSAGE;
       slot.decimals = value.as<int64_t>();
     } else if (source == Source::BODY) {
-      return "'" + key + "' is not a slot field";
+      return "'" + std::string(key.c_str(), key.size()) + "' is not a slot field";
     }
   }
   if (source == Source::BODY) {

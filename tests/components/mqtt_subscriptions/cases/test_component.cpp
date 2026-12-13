@@ -409,20 +409,34 @@ TEST_F(ComponentTest, AWriteThatCannotFinishLeavesTheOldFile) {
   EXPECT_NE(lstat((this->file() + ".tmp").c_str(), &st), 0);
 }
 
-// Written back in full, a restored file that kept an oversized field grows past what a read
-// takes: the save fails and the file stays as it was.
-TEST_F(ComponentTest, ASaveThatWouldOutgrowTheFileIsRefused) {
-  const std::string head = R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")";
-  const std::string tail = R"(","topic":"a","kind":"sensor"},{"slot":3,"topic":"c"},{"slot":4,"topic":"d"}]})";
-  const std::string restored = head + std::string(FILE_MAX - 200 - head.size() - tail.size(), 'n') + tail;
-  this->plant_text(restored);
+// A restored file's entry with a string past its limit is dropped as the file is read: the slot is
+// empty, and a save writes the file without it.
+TEST_F(ComponentTest, AnEntryDroppedForALongStringGoesAtTheNextSave) {
+  const std::string long_name(FILE_MAX / 2, 'n');
+  this->plant_text(R"({"version":1,"slots":[{"slot":1,"enabled":true,"name":")" + long_name +
+                   R"(","topic":"a","kind":"sensor"},{"slot":3,"topic":"c"}]})");
   TestSubscriptions &s = this->boot();
-  ASSERT_FALSE(s.active(0));  // the name breaks a rule, so the slot does not run
-  ASSERT_TRUE(this->get()["file_error"].isNull());
+  EXPECT_FALSE(s.active(0));
+  EXPECT_EQ(this->get()["slots"][0]["topic"].as<std::string>(), "");
+  ASSERT_EQ(this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})").result, Result::OK);
+  const std::string text = read_text(this->file());
+  EXPECT_EQ(text.find(long_name), std::string::npos);
+  EXPECT_NE(text.find(R"("topic":"b")"), std::string::npos);
+  EXPECT_NE(text.find(R"("topic":"c")"), std::string::npos);
+}
+
+// A text that would come out past what a read takes is not written: the save fails and the file
+// stays as it was. Strings held to their limits keep every slot within it, so the case stands in
+// the serializer's answer.
+TEST_F(ComponentTest, ASaveWhoseTextWouldOutgrowAReadIsRefused) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  const std::string before = read_text(this->file());
+  s.serialize_too_large = true;
   const Answer answer = this->post(R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})");
   EXPECT_EQ(answer.result, Result::STORAGE);
   EXPECT_EQ(answer.message, "Storage unavailable");
-  EXPECT_EQ(read_text(this->file()), restored);
+  EXPECT_EQ(read_text(this->file()), before);
   EXPECT_FALSE(exists(this->file() + ".tmp"));
   EXPECT_EQ(LogCapture::instance().count("over the 16384 bytes a read takes; not written"), 1u);
 }
@@ -554,7 +568,7 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   SlotConfig moved = outdoor();
   moved.topic = "zigbee2mqtt/outdoor/longer";
   this->plant({moved});
-  s.heap.largest = 64;  // no block for the file's text, while the answer has room
+  s.heap.free = 16 * 1024;  // the floor alone: nothing left for the read
   const size_t before = s.reads;
   JsonDocument doc = this->get();
   EXPECT_EQ(s.reads, before);
@@ -566,27 +580,6 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   doc = this->get();
   EXPECT_TRUE(doc["file_error"].isNull());
   EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
-}
-
-// Too little internal RAM in all to read a large file, while the answer has room: the read is put
-// off, the answer says so, and the next look with room reads it.
-TEST_F(ComponentTest, AReadShortOfFreeMemoryIsPutOffWhileTheAnswerHasRoom) {
-  this->plant({outdoor()});
-  TestSubscriptions &s = this->boot();
-  SlotConfig long_name = outdoor();
-  long_name.name = std::string(10000, 'n');  // only a file written by hand holds one
-  this->plant({long_name});
-  s.heap.free = 48 * 1024;  // the answer's 34 KiB, short of the read's ten times the file
-  ASSERT_TRUE(s.room_to_answer());
-  const size_t before = s.reads;
-  JsonDocument doc = this->get();
-  EXPECT_EQ(s.reads, before);
-  EXPECT_EQ(doc["file_error"], "unavailable");
-  EXPECT_EQ(LogCapture::instance().count("not read now: too little memory"), 1u);
-  s.heap = {};
-  doc = this->get();
-  EXPECT_TRUE(doc["file_error"].isNull());
-  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), long_name.name);
 }
 
 // The largest free block counts as well as the total: the text is read into one block.
@@ -658,66 +651,10 @@ TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {
   EXPECT_FALSE(s.room_to_answer());
 }
 
-// A file put in place since the last look is taken by the answer's own look, after the room check
-// the dashboard asked before it: the answer asks again, and copies nothing without room.
-TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterItsLookAtTheFile) {
-  this->plant({outdoor()});
-  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  // The floor, the answer's own 8 KiB and the document for the slot as it is, with 512 bytes to
-  // spare: enough to read the new file, not to answer with its name.
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
-  ASSERT_TRUE(s.room_to_answer());
-  SlotConfig long_name = outdoor();
-  long_name.name = std::string(1100, 'n');
-  this->plant({long_name});
-  ASSERT_LE(s.read_need_(read_text(this->file()).size(), false) + 16 * 1024, s.heap.free);
-  EXPECT_TRUE(s.room_to_answer());  // the slots as last seen
-  JsonDocument doc;
-  EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
-  EXPECT_TRUE(doc["slots"].isNull());
-  EXPECT_FALSE(s.room_to_answer());
-  s.heap = {};
-  EXPECT_TRUE(s.write_api_json(doc.to<JsonObject>()));
-  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), long_name.name);
-}
-
-// Another look on the loop task, the periodic one or a save's, may take such a file between the
-// dashboard's check and the answer: the answer asks again whichever look took it.
-TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterAnotherLookTookTheFile) {
-  this->plant({outdoor()});
-  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
-  ASSERT_TRUE(s.room_to_answer());  // the dashboard's check
-  SlotConfig long_name = outdoor();
-  long_name.name = std::string(1100, 'n');
-  this->plant({long_name});
-  ASSERT_LE(s.read_need_(read_text(this->file()).size(), false) + 16 * 1024, s.heap.free);
-  s.check_file_();  // the periodic look, run before the answer's job
-  JsonDocument doc;
-  EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
-  EXPECT_TRUE(doc["slots"].isNull());
-}
-
-// A string longer than PSRAM's 4 KiB block, which only a file written by hand holds, needs a PSRAM
-// block of its own size; without one the allocator puts it in internal RAM, so the document counts
-// there.
-TEST_F(ComponentTest, RoomToAnswerWantsAPsramBlockForTheLongestString) {
-  SlotConfig long_name = outdoor();
-  long_name.name = std::string(10000, 'n');
-  this->plant({long_name});
-  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  s.heap.free = 24 * 1024;  // the floor and the answer's own 8 KiB, nothing for the document
-  s.heap.psram_free = 4 * 1024 * 1024;
-  s.heap.psram_largest = 8 * 1024;
-  EXPECT_FALSE(s.room_to_answer());
-  s.heap.psram_largest = 16 * 1024;
-  EXPECT_TRUE(s.room_to_answer());
-}
-
 // A file's text can hold one string as long as itself, which takes a PSRAM block of its own size,
-// and twice that while the parser builds it: without one the document counts in internal RAM, for
-// a read and for a write.
-TEST_F(ComponentTest, ReadAndWriteWantAPsramBlockForTheLongestString) {
+// and twice that while the parser builds it: without one the read counts the document in internal
+// RAM.
+TEST_F(ComponentTest, AReadWantsAPsramBlockForTheLongestString) {
   TestSubscriptions &s = this->boot();
   const size_t size = 10000;
   s.heap.psram_free = 4 * 1024 * 1024;
@@ -726,11 +663,6 @@ TEST_F(ComponentTest, ReadAndWriteWantAPsramBlockForTheLongestString) {
   EXPECT_TRUE(s.room_to_read_(size));
   s.heap.psram_largest = 16 * 1024;  // the string's own size, short of what the parser grows it to
   EXPECT_FALSE(s.room_to_read_(size));
-  s.heap.psram_largest = 16 * 1024;
-  s.heap.free = 16 * 1024 + s.write_need_(size, true);
-  EXPECT_TRUE(s.room_to_write_(size));
-  s.heap.psram_largest = 8 * 1024;
-  EXPECT_FALSE(s.room_to_write_(size));
 }
 
 // A nearly full PSRAM takes no document: the allocator would fall back to internal RAM, so the
