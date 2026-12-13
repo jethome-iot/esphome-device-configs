@@ -568,6 +568,27 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
 }
 
+// Too little internal RAM in all to read a large file, while the answer has room: the read is put
+// off, the answer says so, and the next look with room reads it.
+TEST_F(ComponentTest, AReadShortOfFreeMemoryIsPutOffWhileTheAnswerHasRoom) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  SlotConfig long_name = outdoor();
+  long_name.name = std::string(10000, 'n');  // only a file written by hand holds one
+  this->plant({long_name});
+  s.heap.free = 48 * 1024;  // the answer's 34 KiB, short of the read's four times the file
+  ASSERT_TRUE(s.room_to_answer());
+  const size_t before = s.reads;
+  JsonDocument doc = this->get();
+  EXPECT_EQ(s.reads, before);
+  EXPECT_EQ(doc["file_error"], "unavailable");
+  EXPECT_EQ(LogCapture::instance().count("not read now: too little memory"), 1u);
+  s.heap = {};
+  doc = this->get();
+  EXPECT_TRUE(doc["file_error"].isNull());
+  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), long_name.name);
+}
+
 // The largest free block counts as well as the total: the text is read into one block.
 TEST_F(ComponentTest, AReadNeedsOneBlockAsLargeAsTheFile) {
   this->plant({outdoor()});

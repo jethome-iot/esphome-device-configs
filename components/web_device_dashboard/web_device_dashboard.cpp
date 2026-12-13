@@ -806,7 +806,8 @@ void WebDeviceDashboard::handle_mqtt_subscriptions_get_(AsyncWebServerRequest *r
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  // Its look at the file took slots that need more room than the check above counted.
+  // Asked again on the loop task after its look at the file: the slots as they stand there, or the
+  // heap, leave less room than the check above found.
   if (!room) {
     this->send_error_(request, 503, "Device is low on memory; try again");
     return;
