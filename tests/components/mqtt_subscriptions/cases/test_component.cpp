@@ -663,12 +663,14 @@ TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {
 TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterItsLookAtTheFile) {
   this->plant({outdoor()});
   TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  // The floor, the answer's own 8 KiB and the document for the slot as it is, with 1 KiB to spare.
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 1024;
+  // The floor, the answer's own 8 KiB and the document for the slot as it is, with 512 bytes to
+  // spare: enough to read the new file, not to answer with its name.
+  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
   ASSERT_TRUE(s.room_to_answer());
   SlotConfig long_name = outdoor();
-  long_name.name = std::string(2000, 'n');
+  long_name.name = std::string(1100, 'n');
   this->plant({long_name});
+  ASSERT_LE(s.read_need_(read_text(this->file()).size(), false) + 16 * 1024, s.heap.free);
   EXPECT_TRUE(s.room_to_answer());  // the slots as last seen
   JsonDocument doc;
   EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
@@ -684,11 +686,12 @@ TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterItsLookAtTheFile) {
 TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterAnotherLookTookTheFile) {
   this->plant({outdoor()});
   TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
-  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 1024;
+  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 512;
   ASSERT_TRUE(s.room_to_answer());  // the dashboard's check
   SlotConfig long_name = outdoor();
-  long_name.name = std::string(2000, 'n');
+  long_name.name = std::string(1100, 'n');
   this->plant({long_name});
+  ASSERT_LE(s.read_need_(read_text(this->file()).size(), false) + 16 * 1024, s.heap.free);
   s.check_file_();  // the periodic look, run before the answer's job
   JsonDocument doc;
   EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
@@ -709,6 +712,24 @@ TEST_F(ComponentTest, RoomToAnswerWantsAPsramBlockForTheLongestString) {
   EXPECT_FALSE(s.room_to_answer());
   s.heap.psram_largest = 16 * 1024;
   EXPECT_TRUE(s.room_to_answer());
+}
+
+// A file's text can hold one string as long as itself, which takes a PSRAM block of its own size:
+// without one the document counts in internal RAM, for a read and for a write.
+TEST_F(ComponentTest, ReadAndWriteWantAPsramBlockForTheLongestString) {
+  TestSubscriptions &s = this->boot();
+  const size_t size = 10000;
+  s.heap.psram_free = 4 * 1024 * 1024;
+  s.heap.psram_largest = 16 * 1024;
+  s.heap.free = 16 * 1024 + s.read_need_(size, true);
+  EXPECT_TRUE(s.room_to_read_(size));
+  s.heap.psram_largest = 8 * 1024;
+  EXPECT_FALSE(s.room_to_read_(size));
+  s.heap.psram_largest = 16 * 1024;
+  s.heap.free = 16 * 1024 + s.write_need_(size, true);
+  EXPECT_TRUE(s.room_to_write_(size));
+  s.heap.psram_largest = 8 * 1024;
+  EXPECT_FALSE(s.room_to_write_(size));
 }
 
 // A nearly full PSRAM takes no document: the allocator would fall back to internal RAM, so the
