@@ -38,8 +38,10 @@ static constexpr size_t ANSWER_DOCUMENT_PER_SLOT = 1536;
 // allowance, not a measurement: the host's stdio buffers differently.
 static constexpr size_t WRITE_DOCUMENT_FIXED = 8 * 1024;
 static constexpr size_t WRITE_STREAM_BUFFER = 9 * 1024;
-// PSRAM a document leaves to the rest of the device, and the block its pool pages and strings
-// take at most: below either, its allocations fall back to internal RAM.
+// PSRAM a document leaves to the rest of the device, and the block its pool pages and the strings
+// a save allows take at most: below either, its allocations fall back to internal RAM. A longer
+// string, which only a file written by hand holds, takes a block of its own size: room_to_answer()
+// counts it.
 static constexpr size_t PSRAM_FLOOR = 16 * 1024;
 static constexpr size_t PSRAM_BLOCK = 4 * 1024;
 // What ArduinoJson's string node takes beyond the string's bytes: its header and the NUL, rounded up.
