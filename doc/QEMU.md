@@ -95,7 +95,9 @@ its own build directory instead of forcing a full ESP-IDF rebuild on every switc
 
 ESP-IDF's own messages are compiled out below `ERROR` by default. To see driver-level detail while
 diagnosing an emulation problem, add `esp32: framework: log_level: DEBUG` to the overlay; ESPHome's
-`logger: logs: esp-idf:` cannot bring them back on its own.
+`logger: logs: esp-idf:` cannot bring them back on its own. At that level a burst of lines can
+reset the emulated device with `Interrupt wdt timeout` in the UART interrupt, so turn it back down
+once the detail is caught; hardware has not shown this.
 
 The board overlays in `packages/qemu/` replace what hangs off the I2C expanders. Each device's
 `packages/qemu/qemu-<device>.yaml` pulls in the ones it needs, the R6's with a room for the
