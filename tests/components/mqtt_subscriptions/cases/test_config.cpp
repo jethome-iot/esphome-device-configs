@@ -314,6 +314,43 @@ TEST(SlotFileFormat, BadEntriesGoAndTheRestStays) {
   EXPECT_EQ(LogCapture::instance().count("more slot entries were dropped"), 0u);
 }
 
+// An entry with a string past what a save takes goes, with a line in the log, before the string is
+// copied: a file written by hand could hold one as long as itself. A string at its limit stays.
+TEST(SlotFileFormat, AnEntryWithAStringPastItsLimitGoes) {
+  struct Case {
+    const char *key;
+    size_t max;
+    const char *kind;
+  };
+  for (const Case &c : {Case{"name", SLOT_NAME_MAX, "sensor"}, Case{"topic", TOPIC_MAX, "sensor"},
+                        Case{"json_path", JSON_PATH_MAX, "sensor"}, Case{"unit", UNIT_MAX, "sensor"},
+                        Case{"payload_on", PAYLOAD_STATE_MAX, "binary_sensor"},
+                        Case{"payload_off", PAYLOAD_STATE_MAX, "binary_sensor"}}) {
+    SCOPED_TRACE(c.key);
+    const std::string key = c.key;
+    std::string fields = R"("enabled":true,"kind":")" + std::string(c.kind) + "\"";
+    if (key != "name")
+      fields += R"(,"name":"N")";
+    if (key != "topic")
+      fields += R"(,"topic":"t")";
+    const auto entry = [&](int slot, size_t length) {
+      return R"({"slot":)" + std::to_string(slot) + "," + fields + ",\"" + key + "\":\"" + std::string(length, 'x') +
+             "\"}";
+    };
+    const std::string text =
+        R"({"version":1,"slots":[)" + entry(1, c.max) + "," + entry(2, c.max + 1) + "," + entry(3, 12000) + "]}";
+    LogCapture::instance().clear();
+    const SlotFile file = parse_file(text.c_str(), text.size(), 4);
+    ASSERT_EQ(file.status, SlotFile::Status::OK);
+    EXPECT_FALSE(file.slots[0].empty());
+    EXPECT_TRUE(file.slots[1].empty());
+    EXPECT_TRUE(file.slots[2].empty());
+    const std::string why = "was dropped: '" + key + "' is over " + std::to_string(c.max) + " bytes";
+    EXPECT_EQ(LogCapture::instance().count(("Slot 2 " + why).c_str()), 1u);
+    EXPECT_EQ(LogCapture::instance().count(("Slot 3 " + why).c_str()), 1u);
+  }
+}
+
 // A hand-made file of a thousand bad entries logs a few of them and a count, not a line each:
 // a thousand lines at boot would hold the loop on the logger past the watchdog.
 TEST(SlotFileFormat, AFileOfManyBadEntriesLogsAFewAndACount) {

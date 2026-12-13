@@ -70,9 +70,9 @@ The slots are `<storage>/<folder_path>/subscriptions.json`:
   once its size or its time (to the second) changed; one rewritten keeping both is seen at the
   next save or reboot. Its changes, like any other, apply after a reboot. A slot in it that
   breaks a rule does not run, and the device API says why. An entry that cannot be read as a
-  slot at all (no slot number, one past `max_slots` or listed twice, a field of the wrong type)
-  is dropped with a line in the log (past the first eight of one file, a count of the rest), and the
-  next save leaves it out of the file.
+  slot at all (no slot number, one past `max_slots` or listed twice, a field of the wrong type, a
+  string longer than a save takes) is dropped with a line in the log (past the first eight of one
+  file, a count of the rest), and the next save leaves it out of the file.
 - A file that is not valid is renamed to `subscriptions.json.bad` at boot or at the next save,
   and the slots start empty. One that cannot be renamed stays, runs nothing and refuses saves
   until it is moved or replaced. One that could not be read just now (the storage, or too little
