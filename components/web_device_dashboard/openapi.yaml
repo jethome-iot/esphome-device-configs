@@ -553,7 +553,9 @@ paths:
             read just now, a broken file could not be renamed aside, the write failed,
             memory ran short while the file was parsed or built after the room check
             below, or the file rewritten whole would pass the 16 KiB a read takes, which no
-            retry mends: clear or shorten a slot (`Storage unavailable`); the device
+            retry mends: a save rewrites every other slot too, so clearing or shortening
+            one helps only when the rest fit, and otherwise the file has to be replaced
+            (`Storage unavailable`); the device
             had too little memory left to read the file or to write it anew
             (`Device is low on memory; try again`), which is checked before the name
             rule and before a save that changes nothing; the file was written by newer firmware and is

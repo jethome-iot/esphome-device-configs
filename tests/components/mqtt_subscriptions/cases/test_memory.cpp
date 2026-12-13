@@ -246,7 +246,8 @@ TEST_F(MemoryTest, AStringPastASavesLimitsIsNeverCopied) {
       {R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":")" + text + R"("})", false},
       {R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":"sensor",")" + text + R"(":1})", true},
       {R"({"slot":1,"enabled":true,"name":"N","topic":"t","unit":")" + text + R"(","kind":"text_sensor"})", true},
-      {R"({"slot":1,"enabled":true,"name":")" + std::string(length, ' ') + R"(N","topic":"t","kind":"sensor"})", true},
+      {R"({"slot":1,"enabled":true,"name":")" + std::string(length - 1, ' ') + R"(N","topic":"t","kind":"sensor"})",
+       true},
   };
   for (const auto &[entry, stays] : cases) {
     this->plant_text(R"({"version":1,"slots":[)" + entry + "]}");
