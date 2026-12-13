@@ -87,25 +87,44 @@ struct TextField {
   const char *key;
   std::string SlotConfig::*field;
   size_t max;
+  int kind;  // the one kind that keeps the field, as normalize() has it; -1 for every kind
 };
 }  // namespace
 
 // The string fields and the longest each may be. A save holds them to these; a file written by hand
 // past them could hold a string as long as itself, and a copy of it a block that large, which the
-// heap may not have in one piece: such an entry goes before anything of it is copied.
+// heap may not have in one piece: such an entry goes before anything of it is copied. A field the
+// slot's kind does not keep is not copied at all.
 static const TextField TEXT_FIELDS[] = {
-    {"name", &SlotConfig::name, SLOT_NAME_MAX},
-    {"topic", &SlotConfig::topic, TOPIC_MAX},
-    {"json_path", &SlotConfig::json_path, JSON_PATH_MAX},
-    {"unit", &SlotConfig::unit, UNIT_MAX},
-    {"payload_on", &SlotConfig::payload_on, PAYLOAD_STATE_MAX},
-    {"payload_off", &SlotConfig::payload_off, PAYLOAD_STATE_MAX},
+    {"name", &SlotConfig::name, SLOT_NAME_MAX, -1},
+    {"topic", &SlotConfig::topic, TOPIC_MAX, -1},
+    {"json_path", &SlotConfig::json_path, JSON_PATH_MAX, -1},
+    {"unit", &SlotConfig::unit, UNIT_MAX, static_cast<int>(SlotKind::SENSOR)},
+    {"payload_on", &SlotConfig::payload_on, PAYLOAD_STATE_MAX, static_cast<int>(SlotKind::BINARY_SENSOR)},
+    {"payload_off", &SlotConfig::payload_off, PAYLOAD_STATE_MAX, static_cast<int>(SlotKind::BINARY_SENSOR)},
 };
+
+// `text` without the ASCII spaces at either end, still in the document.
+static JsonString trimmed(JsonString text) {
+  const char *p = text.c_str();
+  size_t begin = 0;
+  size_t end = text.size();
+  while (begin < end && is_ascii_space(p[begin]))
+    begin++;
+  while (end > begin && is_ascii_space(p[end - 1]))
+    end--;
+  return JsonString(p + begin, end - begin);
+}
 
 std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
   SlotConfig slot;
   bool has_enabled = false;
   bool has_kind = false;
+  // A file's kind first, wherever it stands, to know which fields it keeps; a bad one is refused
+  // in the loop.
+  SlotKind kind = slot.kind;
+  if (source == Source::FILE && obj["kind"].is<const char *>())
+    parse_kind(obj["kind"].as<JsonString>(), kind);
   for (JsonPairConst kv : obj) {
     // Compared in the document, not copied: a file's key can be as long as the file.
     const JsonString key = kv.key();
@@ -121,10 +140,16 @@ std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
     if (text != nullptr) {
       if (!value.is<const char *>())
         return std::string("'") + text->key + "' must be a string";
-      const JsonString string = value.as<JsonString>();
+      JsonString string = value.as<JsonString>();
       // A body is short; validate_slot() judges its lengths, after the name is trimmed.
-      if (source == Source::FILE && string.size() > text->max)
-        return std::string("'") + text->key + "' is over " + std::to_string(text->max) + " bytes";
+      if (source == Source::FILE) {
+        if (text->kind >= 0 && text->kind != static_cast<int>(kind))
+          continue;
+        if (text->field == &SlotConfig::name)
+          string = trimmed(string);
+        if (string.size() > text->max)
+          return std::string("'") + text->key + "' is over " + std::to_string(text->max) + " bytes";
+      }
       // Straight to std::string: a NUL would end a C string early, and validation refuses it.
       slot.*(text->field) = std::string(string.c_str(), string.size());
     } else if (key == "enabled") {

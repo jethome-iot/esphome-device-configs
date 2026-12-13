@@ -351,6 +351,27 @@ TEST(SlotFileFormat, AnEntryWithAStringPastItsLimitGoes) {
   }
 }
 
+// The limits are a save's: a name is judged trimmed, and a field the slot's kind does not keep is
+// neither judged nor read, wherever the kind stands, as a save would clear it.
+TEST(SlotFileFormat, AFileIsHeldToTheLimitsASaveTakes) {
+  const std::string padded = "   " + std::string(SLOT_NAME_MAX, 'n') + "   ";
+  const std::string text =
+      std::string(R"({"version":1,"slots":[)") + R"({"slot":1,"enabled":true,"name":")" + padded +
+      R"(","topic":"t","kind":"sensor"},)" + R"({"slot":2,"enabled":true,"name":"T","topic":"t","unit":")" +
+      std::string(6000, 'u') + R"(","kind":"text_sensor"},)" +
+      R"({"slot":3,"enabled":true,"name":"S","topic":"t","payload_on":")" + std::string(6000, 'p') +
+      R"(","kind":"sensor"},)" + R"({"slot":4,"enabled":true,"name":"B","topic":"t","kind":"binary_sensor","unit":")" +
+      std::string(40, 'u') + R"("}]})";
+  LogCapture::instance().clear();
+  const SlotFile file = parse_file(text.c_str(), text.size(), 4);
+  ASSERT_EQ(file.status, SlotFile::Status::OK);
+  EXPECT_EQ(file.slots[0].name, std::string(SLOT_NAME_MAX, 'n'));
+  EXPECT_EQ(file.slots[1].unit, "");
+  EXPECT_EQ(file.slots[2].payload_on, "ON");
+  EXPECT_EQ(file.slots[3].unit, "");
+  EXPECT_EQ(LogCapture::instance().count("was dropped"), 0u);
+}
+
 // A hand-made file of a thousand bad entries logs a few of them and a count, not a line each:
 // a thousand lines at boot would hold the loop on the logger past the watchdog.
 TEST(SlotFileFormat, AFileOfManyBadEntriesLogsAFewAndACount) {
