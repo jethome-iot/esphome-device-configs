@@ -643,6 +643,10 @@ size_t AutomationConfig::heap_bytes() const {
   return bytes + condition_heap(this->condition) + actions_heap(this->actions) + actions_heap(this->else_actions);
 }
 
+size_t AutomationConfig::own_heap_bytes() const {
+  return this->heap_bytes() - string_heap(this->file) - string_heap(this->build_error);
+}
+
 void AutomationConfig::serialize(JsonObject &obj) const {
   obj["id"] = id;
   obj["name"] = name;

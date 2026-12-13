@@ -157,6 +157,10 @@ struct AutomationConfig {
   bool deserialize(const JsonObject &obj);
   /// About what the config holds on the heap: itself, its strings and its vectors.
   size_t heap_bytes() const;
+  /// What the config holds of its own: the same less its file name and its build error, which the
+  /// engine gives it. A config about to be saved has neither yet, and the rule it replaces keeps a
+  /// file of about that size.
+  size_t own_heap_bytes() const;
 };
 
 /// The rules' configs in order, read as configs: each sits in a block of its own.

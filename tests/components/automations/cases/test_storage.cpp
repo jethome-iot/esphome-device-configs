@@ -1837,7 +1837,7 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
     config.actions.assign(6, config.actions.front());
     return config;
   };
-  const size_t stored = this->config("Input press")->heap_bytes();
+  const size_t stored = this->config("Input press")->own_heap_bytes();
   ASSERT_GT(bigger().heap_bytes(), stored);
   free = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * bigger().heap_bytes() - stored - 1;
   error.clear();
@@ -1868,6 +1868,33 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   EXPECT_EQ(this->engine->configs().size(), 1u);
   largest++;
   EXPECT_GT(this->engine->add_automation(named(), &error), 0u) << error;
+}
+
+// The rule stored keeps its file, and its build error when it has one, and the config of an update
+// has neither yet: what each holds of its own is compared, so a rule that grows by less than its
+// file's block is weighed all the same.
+TEST_F(Storage, AnUpdateIsWeighedOnWhatItHoldsOfItsOwn) {
+  boot();
+  AutomationConfig first = this->rule(PRESS_RELAY_1);
+  first.name = std::string(NAME_MAX_LENGTH - 8, 'n');
+  const uint32_t id = this->engine->add_automation(std::move(first));
+  ASSERT_GT(id, 0u);
+  const AutomationConfig *stored = this->config(std::string(NAME_MAX_LENGTH - 8, 'n'));
+  ASSERT_NE(stored, nullptr);
+  AutomationConfig longer = this->rule(PRESS_RELAY_1);
+  longer.name = std::string(NAME_MAX_LENGTH - 1, 'n');
+  ASSERT_GT(longer.own_heap_bytes(), stored->own_heap_bytes());
+  // Counted with the stored file, the config would read as no larger than the rule it replaces.
+  ASSERT_LE(longer.heap_bytes(), stored->heap_bytes());
+  this->engine->heap = []() { return HeapRoom{SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  std::string error;
+  EXPECT_FALSE(this->engine->update_automation(id, std::move(longer), &error));
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+
+  // A build error is the engine's too.
+  AutomationConfig failed = this->rule(PRESS_RELAY_1);
+  failed.build_error = std::string(60, 'e');
+  EXPECT_EQ(failed.own_heap_bytes(), this->rule(PRESS_RELAY_1).own_heap_bytes());
 }
 
 // Past the floor the boot leaves the rest of the files on flash, unread and unchanged: their names

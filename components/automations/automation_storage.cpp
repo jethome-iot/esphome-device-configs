@@ -1351,12 +1351,13 @@ HeapRoom AutomationStorage::heap_() const {
 
 bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced) const {
   // One that holds no more than the rule it replaces takes no room, as for a schedule: a rule can
-  // always be switched off or cut down.
-  if (replaced != nullptr && config.heap_bytes() <= replaced->heap_bytes())
+  // always be switched off or cut down. What the engine gives a rule, its file name and its build
+  // error, counts on neither side: the config has none of it until it is stored.
+  if (replaced != nullptr && config.own_heap_bytes() <= replaced->own_heap_bytes())
     return true;
   const HeapRoom heap = this->heap_();
   // What it replaces goes once it is stored; saturating, as a heap with no end reads SIZE_MAX.
-  const size_t freed = replaced != nullptr ? replaced->heap_bytes() : 0;
+  const size_t freed = replaced != nullptr ? replaced->own_heap_bytes() : 0;
   const size_t free = heap.free > SIZE_MAX - freed ? SIZE_MAX : heap.free + freed;
   const size_t need = SAVE_HEAP_FACTOR * config.heap_bytes();
   // The name is the longest string a save holds, and its key copies it once more.
