@@ -60,7 +60,7 @@ class MqttSubscriptions : public Component {
   static int http_status(Result result);
   // GET /mqtt/subscriptions: every slot as saved, with what runs. Reads the file again only
   // when it changed since the last look or the last read did not finish. False, with nothing
-  // written, when that look took longer strings and leaves no room_to_answer() for them.
+  // written, when there is no room_to_answer() for the slots as they stand after that look.
   bool write_api_json(JsonObject root);
   // POST /mqtt/subscriptions: saves or clears one slot. `message` is the answer either way.
   Result post(JsonObjectConst body, std::string *message, bool *reboot_required);
