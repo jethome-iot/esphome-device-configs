@@ -2035,6 +2035,21 @@ TEST_F(Storage, AResetRemovesTheRulesLeftOnFlashToo) {
   EXPECT_GT(this->engine->add_automation(this->rule(PRESS_RELAY_1)), 0u);
 }
 
+// The boot holds a batch of file names at a time, not the whole folder, and reads on past a batch
+// in name order: rules sorted after hundreds of files the loader refuses still load.
+TEST_F(Storage, TheBootReadsTheFolderABatchAtATime) {
+  for (unsigned i = 0; i < 300; i++) {
+    char name[16];
+    snprintf(name, sizeof(name), "a%03u.json", i);
+    this->write(name, "");
+  }
+  this->write("z_b.json", R"({"id":2,"name":"Z b","triggers":[{"source":"startup"}],"actions":[]})");
+  this->write("z_a.json", R"({"id":1,"name":"Z a","triggers":[{"source":"startup"}],"actions":[]})");
+  boot();
+  EXPECT_EQ(this->names(), (std::vector<std::string>{"Z a", "Z b"}));
+  EXPECT_EQ(log().count(log().warnings, "Invalid file size"), 300u);
+}
+
 // The files left on flash count toward the rule limit, as the rules loaded do: past it the boot
 // reads no further.
 TEST_F(Storage, TheFilesLeftOnFlashCountTowardTheLimit) {

@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cinttypes>
 #include <cstdio>
+#include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "esphome/components/case_fold/case_fold.h"
@@ -68,6 +69,43 @@ static std::string truncate_utf8(const std::string &text, size_t limit) {
   return text.substr(0, cut);
 }
 
+// How many file names the boot holds at once: a folder of thousands is read a batch at a time.
+static const size_t FILENAMES_PER_BATCH = MAX_AUTOMATIONS;
+
+// What a read of the folder came to.
+enum class FolderRead : uint8_t { WHOLE, CUT_SHORT, UNREADABLE };
+
+// Into `batch`, in name order, the first `count` names of the folder's .json files that sort after
+// `after`, every name when it is empty: the folder is read once for each batch, and only the batch
+// is held. A read that fails midway keeps the names it reached.
+static FolderRead next_filenames(const std::string &folder_path, const std::string &after, size_t count,
+                                 std::vector<std::string> &batch) {
+  batch.clear();
+  DIR *dir = opendir(folder_path.c_str());
+  if (dir == nullptr)
+    return FolderRead::UNREADABLE;
+  // readdir ends on an error as at the end: only errno tells them apart.
+  errno = 0;
+  while (struct dirent *entry = readdir(dir)) {
+    const char *name = entry->d_name;
+    const size_t length = strlen(name);
+    if (length <= 5 || strcmp(name + length - 5, ".json") != 0)
+      continue;
+    if (!after.empty() && after.compare(name) >= 0)
+      continue;
+    if (batch.size() == count && batch.back().compare(name) <= 0)
+      continue;
+    batch.insert(std::upper_bound(batch.begin(), batch.end(), name,
+                                  [](const char *key, const std::string &kept) { return kept.compare(key) > 0; }),
+                 std::string(name));
+    if (batch.size() > count)
+      batch.pop_back();
+  }
+  const bool whole = errno == 0;
+  closedir(dir);
+  return whole ? FolderRead::WHOLE : FolderRead::CUT_SHORT;
+}
+
 static bool file_exists(const std::string &path) {
   struct stat st;
   return stat(path.c_str(), &st) == 0;
@@ -119,62 +157,71 @@ void AutomationStorage::setup() {
     return;
   }
 
-  DIR *dir = opendir(folder_path.c_str());
-  if (dir == nullptr) {
-    ESP_LOGE(TAG, "Cannot read '%s'", folder_path.c_str());
-    this->mark_failed();
-    return;
-  }
   {
-    std::vector<std::string> filenames;
-    while (struct dirent *entry = readdir(dir)) {
-      std::string filename = entry->d_name;
-      if (filename.length() > 5 && filename.compare(filename.length() - 5, 5, ".json") == 0)
-        filenames.push_back(std::move(filename));
-    }
-    closedir(dir);
     // readdir's order is the filesystem's; which rules a short heap leaves out should not be.
-    std::sort(filenames.begin(), filenames.end());
+    std::vector<std::string> filenames;
+    FolderRead read = next_filenames(folder_path, "", FILENAMES_PER_BATCH, filenames);
+    if (read == FolderRead::UNREADABLE) {
+      ESP_LOGE(TAG, "Cannot read '%s'", folder_path.c_str());
+      this->mark_failed();
+      return;
+    }
     // What the rules loaded so far take once built, after this loop: the floor is kept above it too.
     size_t to_build = 0;
-    for (const std::string &filename : filenames) {
-      if (this->config_storage_.size() + this->left_on_flash_.size() >= MAX_AUTOMATIONS) {
-        ESP_LOGE(TAG, "More than %u automations in '%s'; ignoring '%s' and any after it",
-                 static_cast<unsigned>(MAX_AUTOMATIONS), folder_path.c_str(), filename.c_str());
+    bool full = false;
+    while (!full) {
+      // It may have missed names that sort before those it kept: they load, and the reading stops.
+      if (read == FolderRead::CUT_SHORT)
+        ESP_LOGE(TAG, "Reading '%s' failed midway: the files it did not reach are not loaded", folder_path.c_str());
+      for (const std::string &filename : filenames) {
+        if (this->config_storage_.size() + this->left_on_flash_.size() >= MAX_AUTOMATIONS) {
+          ESP_LOGE(TAG, "More than %u automations in '%s'; ignoring '%s' and any after it",
+                   static_cast<unsigned>(MAX_AUTOMATIONS), folder_path.c_str(), filename.c_str());
+          full = true;
+          break;
+        }
+        // setup() runs before the loop feeds the watchdog.
+        App.feed_wdt();
+        const std::string path = folder_path + "/" + filename;
+        // A file stat cannot read goes on to the load, which says why.
+        struct stat st;
+        const bool sized = stat(path.c_str(), &st) == 0;
+        const size_t bytes = sized ? static_cast<size_t>(st.st_size) : 0;
+        // A file empty or over the ceiling is refused whole without being read, so it costs the heap
+        // nothing, holds back none of the files after it, and is no rule left for lack of memory.
+        if (sized && (bytes == 0 || bytes > MAX_FILE_BYTES)) {
+          this->load_automation_from_file_(path);
+          continue;
+        }
+        // Once the heap ran short the rest stay on flash too, so which rules run does not depend on their size.
+        if (!this->left_on_flash_.empty() || !this->has_room_to_load_(to_build)) {
+          this->leave_on_flash_(filename);
+          continue;
+        }
+        bool no_memory = false;
+        if (!this->load_automation_from_file_(path, &no_memory)) {
+          if (no_memory)
+            this->leave_on_flash_(filename);
+          continue;
+        }
+        // What the rule keeps, its file's text and parse gone, and what its build will hold.
+        const size_t built = this->config_storage_.get_all_configs().back().heap_bytes();
+        if (!this->has_room_to_load_(to_build + built)) {
+          this->config_storage_.remove_config(static_cast<uint8_t>(this->config_storage_.size() - 1));
+          this->leave_on_flash_(filename);
+          continue;
+        }
+        to_build += built;
+      }
+      if (full || read != FolderRead::WHOLE || filenames.size() < FILENAMES_PER_BATCH)
+        break;
+      const std::string after = filenames.back();
+      read = next_filenames(folder_path, after, FILENAMES_PER_BATCH, filenames);
+      if (read == FolderRead::UNREADABLE) {
+        ESP_LOGE(TAG, "Cannot read '%s' past '%s': the files after it are not loaded", folder_path.c_str(),
+                 after.c_str());
         break;
       }
-      // setup() runs before the loop feeds the watchdog.
-      App.feed_wdt();
-      const std::string path = folder_path + "/" + filename;
-      // A file stat cannot read goes on to the load, which says why.
-      struct stat st;
-      const bool sized = stat(path.c_str(), &st) == 0;
-      const size_t bytes = sized ? static_cast<size_t>(st.st_size) : 0;
-      // A file empty or over the ceiling is refused whole without being read, so it costs the heap
-      // nothing, holds back none of the files after it, and is no rule left for lack of memory.
-      if (sized && (bytes == 0 || bytes > MAX_FILE_BYTES)) {
-        this->load_automation_from_file_(path);
-        continue;
-      }
-      // Once the heap ran short the rest stay on flash too, so which rules run does not depend on their size.
-      if (!this->left_on_flash_.empty() || !this->has_room_to_load_(to_build)) {
-        this->leave_on_flash_(filename);
-        continue;
-      }
-      bool no_memory = false;
-      if (!this->load_automation_from_file_(path, &no_memory)) {
-        if (no_memory)
-          this->leave_on_flash_(filename);
-        continue;
-      }
-      // What the rule keeps, its file's text and parse gone, and what its build will hold.
-      const size_t built = this->config_storage_.get_all_configs().back().heap_bytes();
-      if (!this->has_room_to_load_(to_build + built)) {
-        this->config_storage_.remove_config(static_cast<uint8_t>(this->config_storage_.size() - 1));
-        this->leave_on_flash_(filename);
-        continue;
-      }
-      to_build += built;
     }
   }
 
