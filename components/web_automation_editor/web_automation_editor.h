@@ -73,7 +73,9 @@ class WebAutomationEditor : public AsyncWebHandler, public Component {
   void send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc);
   // For a read or a write the loop task did not take: nothing happened, and it can be asked again.
   void send_busy_(AsyncWebServerRequest *request);
-  void send_success_(AsyncWebServerRequest *request, const char *message, uint32_t id = 0);
+  // `persisted`, when given, says whether a delete or an update lasts past a reboot.
+  void send_success_(AsyncWebServerRequest *request, const char *message, uint32_t id = 0,
+                     const bool *persisted = nullptr);
   // For the statuses AsyncWebServerRequest::send() does not know and would turn into a 500.
   void send_status_(AsyncWebServerRequest *request, const char *status, const char *allow, const char *body);
   // A seam: the tests cannot survive App.safe_reboot().

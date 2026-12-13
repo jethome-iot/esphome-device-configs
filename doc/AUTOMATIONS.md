@@ -83,7 +83,13 @@ Rules are `/littlefs/automations/<name>.json` on the LittleFS partition from
 name, whatever the spacing and the case of Latin, Greek and Cyrillic letters: `Свет на кухне`
 and `СВЕТ НА КУХНЕ` are one. A name is at most 48 characters, as a thermostat's or a schedule's;
 a rule saved by an older firmware with a longer one keeps running and the display still switches
-it on and off, but the editor saves it only once its name is shortened. OTA updates keep the files; a factory reset —
+it on and off, but the editor saves it only once its name is shortened. A rule added or edited is
+written to its file before it changes on the device, as a thermostat or a schedule is: a save the
+partition refuses, full or failing, or one whose file the memory cannot hold, is refused with `The
+automation's file could not be written` and changes nothing. Switching a rule on or off on the
+display is put back when its file cannot be written. A delete, or a rename, whose old file can be
+neither removed nor blanked says the rule comes back at the next boot.
+OTA updates keep the files; a factory reset —
 **Settings → Factory reset → Confirm** on
 the display, the FN button held for 10 seconds, or `POST /api/device/system/factory-reset` —
 formats the partition, so the rules go with it.
@@ -96,7 +102,9 @@ and a virtual input set up in that slot starts them again.
 
 The rules share the device's internal memory with the network, the web server and the API. A
 save that would leave too little of it is refused, `Not enough free memory on the device to save
-this rule`; switching a rule off or cutting it down always goes through. At boot, the rules that do
+this rule`; a save in the editor that switches a rule off or cuts it down is never refused for
+that, only when its file cannot be written, the memory unable to hold the file's document included,
+and the switch on the display is put back then. At boot, the rules that do
 not fit stay on flash, not loaded, and do not run: the editor lists their files, and no rule can be
 added or renamed until they are dealt with, by deleting other rules and restarting, or by deleting
 or moving their files over the file API, which takes no restart. The device boots either way.

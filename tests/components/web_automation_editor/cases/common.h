@@ -61,6 +61,7 @@ class TestEngine : public automations::AutomationStorage {
     this->automations_.clear();
     this->config_storage_.clear();
     this->left_on_flash_.clear();
+    this->undeletable.clear();
     this->heap = nullptr;
   }
   // The internal heap the engine sees, when set; the host's has no end otherwise.
@@ -68,6 +69,8 @@ class TestEngine : public automations::AutomationStorage {
   automations::HeapRoom heap_() const override { return this->heap ? this->heap() : AutomationStorage::heap_(); }
   // What a boot short of heap leaves of a file: its name, the file unread.
   void leave_on_flash(const std::string &filename) { this->left_on_flash_.push_back(filename); }
+  // Rule files the flash refuses to unlink, by basename, as a full or failing partition does.
+  std::vector<std::string> undeletable;
   // A rule read from its file as a boot reads it, past the checks a save makes: one an older
   // firmware wrote.
   void load_file(const std::string &path) {
@@ -99,6 +102,16 @@ class TestEngine : public automations::AutomationStorage {
   uint64_t uptime_ms() const override { return this->uptime; }
   // The startup event setup() defers.
   void startup() { this->startup_(); }
+
+ protected:
+  bool remove_file_(const std::string &filepath) override {
+    for (const std::string &name : this->undeletable) {
+      if (filepath.size() > name.size() &&
+          filepath.compare(filepath.size() - name.size() - 1, name.size() + 1, "/" + name) == 0)
+        return false;
+    }
+    return AutomationStorage::remove_file_(filepath);
+  }
 };
 
 // The hub, its loop jobs counted and refused at will, as TestEngine's are.
@@ -217,6 +230,7 @@ class Editor : public ::testing::Test {
   }
 
   void TearDown() override {
+    chmod(this->rules().c_str(), 0755);
     this->engine->forget();
     hub().loop_busy = false;
     std::vector<std::string> ids;

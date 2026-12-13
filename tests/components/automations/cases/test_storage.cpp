@@ -782,9 +782,12 @@ TEST_F(Storage, TheApiEditsRulesAndTheirFiles) {
   EXPECT_FALSE(engine->update_automation(second, rule(R"({"name":"renamed","triggers":[{"source":"startup"}]})")));
   EXPECT_TRUE(log().has(log().errors, "Refusing to rename automation"));
   EXPECT_FALSE(engine->update_automation(99, rule(R"({"name":"Nobody","triggers":[{"source":"startup"}]})")));
-  EXPECT_FALSE(engine->remove_automation(99));
+  bool persisted = true;
+  EXPECT_FALSE(engine->remove_automation(99, &persisted));
+  EXPECT_FALSE(persisted);
 
-  EXPECT_TRUE(engine->remove_automation(id));
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  EXPECT_TRUE(persisted);
   EXPECT_EQ(files(), (std::vector<std::string>{"second.json"}));
   EXPECT_EQ(engine->configs().size(), 1u);
 }
@@ -870,13 +873,37 @@ TEST_F(Storage, AFileThatWillNotDeleteIsBlanked) {
   ASSERT_NE(id, 0u);
   engine->undeletable.push_back("porch.json");
 
-  ASSERT_TRUE(engine->update_automation(id, rule(R"({"name":"Gate","triggers":[{"source":"startup"}]})")));
+  bool persisted = false;
+  ASSERT_TRUE(
+      engine->update_automation(id, rule(R"({"name":"Gate","triggers":[{"source":"startup"}]})"), nullptr, &persisted));
+  EXPECT_TRUE(persisted);
   EXPECT_EQ(files(), (std::vector<std::string>{"gate.json", "porch.json"}));
   EXPECT_EQ(read("porch.json"), "");
   EXPECT_TRUE(log().has(log().warnings, "Failed to delete file"));
 
   reboot();
   EXPECT_EQ(names(), (std::vector<std::string>{"Gate"}));
+}
+
+// A rename whose old file can be neither removed nor blanked is done, and says it does not last:
+// the next boot loads the old file too, the rule back under its old name.
+TEST_F(Storage, ARenameThatCannotDropTheOldFileSaysSo) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  boot();
+  const uint32_t id = engine->add_automation(rule(R"({"name":"Porch","triggers":[{"source":"startup"}]})"));
+  ASSERT_NE(id, 0u);
+  engine->undeletable.push_back("porch.json");
+  chmod((rules() + "/porch.json").c_str(), 0444);
+  bool persisted = true;
+  EXPECT_TRUE(
+      engine->update_automation(id, rule(R"({"name":"Gate","triggers":[{"source":"startup"}]})"), nullptr, &persisted));
+  EXPECT_FALSE(persisted);
+  EXPECT_EQ(names(), std::vector<std::string>{"Gate"});
+  chmod((rules() + "/porch.json").c_str(), 0644);
+  engine->undeletable.clear();
+  reboot();
+  EXPECT_EQ(names(), (std::vector<std::string>{"Gate", "Porch"}));
 }
 
 // The file API reaches the same partition, so a rule's file can be gone before the engine drops
@@ -888,7 +915,9 @@ TEST_F(Storage, ARuleWhoseFileIsAlreadyGoneLeavesNoneBehind) {
   ASSERT_NE(id, 0u);
   ASSERT_EQ(remove((rules() + "/porch.json").c_str()), 0);
 
-  EXPECT_TRUE(engine->remove_automation(id));
+  bool persisted = false;
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  EXPECT_TRUE(persisted);
   EXPECT_TRUE(files(true).empty());
   EXPECT_NE(engine->add_automation(rule(R"({"name":"Porch","triggers":[{"source":"startup"}]})")), 0u);
 }
@@ -899,10 +928,39 @@ TEST_F(Storage, ARuleWhoseFileWillNotDeleteStaysRemoved) {
   ASSERT_NE(id, 0u);
   engine->undeletable.push_back("porch.json");
 
-  EXPECT_TRUE(engine->remove_automation(id));
+  bool persisted = false;
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  EXPECT_TRUE(persisted);
   EXPECT_EQ(read("porch.json"), "");
   reboot();
   EXPECT_TRUE(names().empty());
+}
+
+// A file whose state cannot be read is not taken for gone: a folder that cannot be searched answers
+// a stat with EACCES, not ENOENT, and the removal that cannot reach the file says it does not last.
+TEST_F(Storage, AFileThatCannotBeLookedAtIsNotTakenForGone) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root reads anywhere";
+  boot();
+  const uint32_t id = engine->add_automation(rule(R"({"name":"Porch","triggers":[{"source":"startup"}]})"));
+  ASSERT_NE(id, 0u);
+  chmod(rules().c_str(), 0600);
+  bool persisted = true;
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  chmod(rules().c_str(), 0755);
+  EXPECT_FALSE(persisted);
+  reboot();
+  EXPECT_EQ(names(), std::vector<std::string>{"Porch"});
+}
+
+// The file API can delete the folder while the device runs; a save makes it again, as the
+// schedules' and the thermostats' do, rather than refuse every rule until a restart.
+TEST_F(Storage, AFolderDeletedWhileRunningIsMadeAgainBySave) {
+  boot();
+  ASSERT_EQ(rmdir(rules().c_str()), 0);
+  std::string error;
+  EXPECT_NE(engine->add_automation(rule(PRESS_RELAY_1), &error), 0u) << error;
+  EXPECT_EQ(files(), std::vector<std::string>{"input_press.json"});
 }
 
 TEST_F(Storage, ResetLeavesNothingToLoadBack) {
@@ -936,21 +994,135 @@ TEST_F(Storage, SavesLeaveNoHalfWrittenFile) {
   EXPECT_EQ(files(true), (std::vector<std::string>{"whole.json"}));
 }
 
-TEST_F(Storage, AnUnwritableFolderKeepsTheRuleLiveButUnsaved) {
+// A rule is written before it is put in place, as the other stores do: a write the folder refuses
+// adds nothing, and the rule that would not survive a reboot never runs.
+TEST_F(Storage, AnUnwritableFolderRefusesTheRuleAndChangesNothing) {
   if (geteuid() == 0)
     GTEST_SKIP() << "root writes anywhere";
   boot();
   chmod(rules().c_str(), 0500);
-  const uint32_t id = engine->add_automation(rule(
-      R"({"name":"Volatile","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})"));
-  ASSERT_NE(id, 0u);
-  EXPECT_TRUE(log().has(log().warnings, "created but not saved"));
+  std::string error;
+  EXPECT_EQ(
+      engine->add_automation(
+          rule(
+              R"({"name":"Volatile","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})"),
+          &error),
+      0u);
+  EXPECT_EQ(error, NOT_WRITTEN);
+  EXPECT_EQ(engine->configs().size(), 0u);
   press(e.in1);
-  EXPECT_TRUE(e.relay1.state);
+  EXPECT_FALSE(e.relay1.state);
   chmod(rules().c_str(), 0755);
   EXPECT_TRUE(files(true).empty());
+}
+
+// An update the folder refuses leaves the rule as it was: running, under its name, on flash.
+TEST_F(Storage, AnUpdateTheFolderRefusesLeavesTheRuleAsItWas) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  boot();
+  const uint32_t id = engine->add_automation(rule(PRESS_RELAY_1));
+  ASSERT_NE(id, 0u);
+  const std::string before = read("input_press.json");
+  chmod(rules().c_str(), 0500);
+  for (const char *name : {"Input press", "Renamed"}) {
+    AutomationConfig changed = rule(
+        R"({"name":"Input press","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_2"}]})");
+    changed.name = name;
+    std::string error;
+    EXPECT_FALSE(engine->update_automation(id, std::move(changed), &error)) << name;
+    EXPECT_EQ(error, NOT_WRITTEN) << name;
+  }
+  chmod(rules().c_str(), 0755);
+  EXPECT_EQ(names(), std::vector<std::string>{"Input press"});
+  EXPECT_EQ(files(true), std::vector<std::string>{"input_press.json"});
+  EXPECT_EQ(read("input_press.json"), before);
+  press(e.in1);
+  EXPECT_TRUE(e.relay1.state);
+  EXPECT_FALSE(e.relay2.state);
+}
+
+// A removal is done in memory whatever the flash does; it reports whether it lasts. A file that
+// can be neither removed nor blanked brings the rule back at the next boot.
+TEST_F(Storage, ARemovalThatCannotReachItsFileSaysSo) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  boot();
+  const uint32_t id = engine->add_automation(rule(R"({"name":"Porch","triggers":[{"source":"startup"}]})"));
+  ASSERT_NE(id, 0u);
+  chmod(rules().c_str(), 0500);
+  chmod((rules() + "/porch.json").c_str(), 0444);
+  bool persisted = true;
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  EXPECT_FALSE(persisted);
+  EXPECT_TRUE(names().empty());
+  chmod(rules().c_str(), 0755);
+  chmod((rules() + "/porch.json").c_str(), 0644);
   reboot();
-  EXPECT_EQ(engine->configs().size(), 0u);
+  EXPECT_EQ(names(), std::vector<std::string>{"Porch"});
+}
+
+// An allocator that refuses once it has handed out `cap` bytes, as a heap that runs out does.
+struct CappedAllocator : ArduinoJson::Allocator {
+  explicit CappedAllocator(size_t cap) : cap(cap) {}
+  void *allocate(size_t size) override {
+    if (this->used + size > this->cap)
+      return nullptr;
+    this->used += size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (this->used + size > this->cap)
+      return nullptr;
+    this->used += size;
+    return realloc(ptr, size);
+  }
+  size_t cap;
+  size_t used{0};
+};
+
+// A document the heap cut short still serializes, without the members it could not hold: written,
+// it would come back at the next boot without actions or its condition. It is not written.
+// An add or an update learns it when it measures the document, and is refused then, before the
+// rule is built on the heap that ran out.
+TEST_F(Storage, ADocumentTheHeapCutShortIsNotWritten) {
+  boot();
+  const uint32_t id = engine->add_automation(rule(PRESS_RELAY_1));
+  ASSERT_NE(id, 0u);
+  const std::string before = read("input_press.json");
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    std::string error;
+    EXPECT_EQ(engine->add_automation(rule(R"({"name":"Other","triggers":[{"source":"startup"}]})"), &error), 0u);
+    EXPECT_EQ(error, NOT_WRITTEN);
+    EXPECT_TRUE(log().has(log().errors, "Refusing to add 'Other': its document did not fit the heap"));
+    EXPECT_EQ(names(), std::vector<std::string>{"Input press"});
+  }
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    std::string error;
+    AutomationConfig changed = rule(PRESS_RELAY_1);
+    changed.actions.clear();
+    EXPECT_FALSE(engine->update_automation(id, std::move(changed), &error));
+    EXPECT_EQ(error, NOT_WRITTEN);
+    EXPECT_TRUE(log().has(log().errors, "its document did not fit the heap"));
+    ASSERT_NE(config("Input press"), nullptr);
+    EXPECT_EQ(config("Input press")->actions.size(), 1u);
+  }
+  {
+    CappedAllocator capped(64);
+    engine->doc_allocator = &capped;
+    bool persisted = true;
+    EXPECT_TRUE(engine->set_enable_automation(id, false, &persisted));
+    EXPECT_FALSE(persisted);
+    EXPECT_TRUE(log().has(log().errors, "Not writing 'Input press': its document did not fit the heap"));
+  }
+  engine->doc_allocator = nullptr;
+  EXPECT_EQ(files(true), std::vector<std::string>{"input_press.json"});
+  EXPECT_EQ(read("input_press.json"), before);
 }
 
 TEST_F(Storage, RefusesToRunOverAFolderItCannotRead) {
@@ -1039,6 +1211,37 @@ TEST_F(Storage, RulesCannotBeEditedFromInsideTheirOwnAction) {
   EXPECT_TRUE(log().has(log().errors, "Rules cannot be edited from inside a rule's own action"));
   // Free again once the dispatch has returned.
   EXPECT_TRUE(engine->remove_automation(1));
+}
+
+// A rule is measured with the id its file is written with, up to nine digits: one that fits only
+// under a short id is refused as too large, not as a write that failed.
+TEST_F(Storage, AnAddIsMeasuredWithTheIdItIsWrittenWith) {
+  write("top.json", R"({"id":99999999,"name":"Top","triggers":[{"source":"startup"}]})");
+  boot();
+  auto measure = [](AutomationConfig config) {
+    JsonDocument doc;
+    JsonObject obj = doc.to<JsonObject>();
+    config.serialize(obj);
+    return measureJson(doc);
+  };
+  // Delays until the file with id 0 is short of the ceiling by less than one, then a name that
+  // takes it to the byte.
+  std::string json = R"({"name":"w","triggers":[{"source":"startup"}],"actions":[)";
+  std::string actions;
+  for (;;) {
+    const std::string more = actions + (actions.empty() ? "" : ",") + R"({"source":"delay","delay_ms":1})";
+    if (measure(rule((json + more + "]}").c_str())) > 16384)
+      break;
+    actions = more;
+  }
+  AutomationConfig wide = rule((json + actions + "]}").c_str());
+  wide.name = std::string(1 + 16384 - measure(wide), 'w');
+  ASSERT_EQ(measure(wide), 16384u);
+  std::string error;
+  EXPECT_EQ(engine->add_automation(std::move(wide), &error), 0u);
+  EXPECT_NE(error, NOT_WRITTEN);
+  EXPECT_TRUE(log().has(log().errors, "does not fit a 16384 byte file"));
+  EXPECT_EQ(files(), std::vector<std::string>{"top.json"});
 }
 
 TEST_F(Storage, RefusesARuleThatWouldNotFitItsFile) {

@@ -25,6 +25,13 @@ static const char *const TAG = "web_automation_editor";
 // The same ceiling the engine puts on a rule file.
 static const size_t MAX_BODY_BYTES = 16384;
 static const char *const LOW_MEMORY = R"({"success":false,"error":"Device is low on memory; try again"})";
+// The thermostats' and the schedules' words for the same outcome.
+static const char *const DELETED = "Automation deleted";
+static const char *const DELETED_NOT_PERSISTED =
+    "Automation deleted; its file could not be removed, so it comes back at the next boot";
+static const char *const UPDATED = "Automation updated";
+static const char *const UPDATED_NOT_PERSISTED =
+    "Automation updated; its old file could not be removed, so it comes back under its old name at the next boot";
 // How much of a list or an export one loop job serializes before the server sends it: a few rules
 // at a time, so a job is short and the document holding them small, whatever the rules and their
 // names add up to.
@@ -350,6 +357,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
   std::string reason;
   int code = 400;
   uint32_t assigned = 0;
+  bool persisted = false;
   // Why the engine could not build it, when that was the refusal: what it names is missing.
   std::string missing;
   const bool wrote = this->storage_->run_on_loop([&]() {
@@ -382,11 +390,13 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       return false;
     }
     if (id > 0) {
-      if (!this->storage_->update_automation(id, std::move(config), &missing)) {
+      if (!this->storage_->update_automation(id, std::move(config), &missing, &persisted)) {
         reason = missing.empty() ? "Failed to update automation" : missing;
         // A rename while files wait on flash is refused as an add is.
         if (missing == automations::NO_MEMORY_TO_SAVE || missing.ends_with(automations::FILES_WAIT_REASON_END))
           code = 507;
+        if (missing == automations::NOT_WRITTEN)
+          code = 500;
         return false;
       }
       return true;
@@ -396,6 +406,8 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       reason = missing.empty() ? "Failed to create automation" : missing;
       if (missing == automations::NO_MEMORY_TO_SAVE)
         code = 507;
+      if (missing == automations::NOT_WRITTEN)
+        code = 500;
       return false;
     }
     return true;
@@ -411,7 +423,8 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     return;
   }
   if (id > 0) {
-    this->send_success_(request, "Automation updated");
+    // A rename's old file left whole, as a delete reports it.
+    this->send_success_(request, persisted ? UPDATED : UPDATED_NOT_PERSISTED, 0, &persisted);
     return;
   }
   this->send_success_(request, "Automation created", assigned);
@@ -423,13 +436,14 @@ void WebAutomationEditor::handle_delete_(AsyncWebServerRequest *request) {
     return;
   std::string reason;
   int code = 400;
+  bool persisted = false;
   const bool removed = this->storage_->run_on_loop([&]() {
     if (this->find_(id) == nullptr) {
       code = 404;
       reason = "Automation not found";
       return false;
     }
-    if (!this->storage_->remove_automation(id)) {
+    if (!this->storage_->remove_automation(id, &persisted)) {
       reason = "Failed to delete automation";
       return false;
     }
@@ -443,7 +457,9 @@ void WebAutomationEditor::handle_delete_(AsyncWebServerRequest *request) {
     }
     return;
   }
-  this->send_success_(request, "Automation deleted");
+  // The engine blanks a file it cannot unlink; this is the rarer case where that failed too.
+  // `persisted` as set_enable_automation reports it, so a client need not parse the message for it.
+  this->send_success_(request, persisted ? DELETED : DELETED_NOT_PERSISTED, 0, &persisted);
 }
 
 void WebAutomationEditor::handle_run_(AsyncWebServerRequest *request) {
@@ -639,6 +655,17 @@ void WebAutomationEditor::handle_schema_(AsyncWebServerRequest *request) {
 }
 
 void WebAutomationEditor::send_error_(AsyncWebServerRequest *request, const std::string &message, int code) {
+  // The refusals memory running short brings answer without the heap: their texts are a count and
+  // literals, with nothing to escape.
+  if (message == automations::NOT_WRITTEN || message == automations::NO_MEMORY_TO_SAVE ||
+      message.ends_with(automations::FILES_WAIT_REASON_END)) {
+    char body[256];
+    snprintf(body, sizeof(body), R"({"success":false,"error":"%s"})", message.c_str());
+    chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_), status_line(code));
+    writer.write(body);
+    writer.finish();
+    return;
+  }
   JsonDocument doc;
   doc["success"] = false;
   doc["error"] = message;
@@ -666,15 +693,18 @@ void WebAutomationEditor::send_busy_(AsyncWebServerRequest *request) {
   this->send_status_(request, "503 Service Unavailable", nullptr, R"({"success":false,"error":"Device busy"})");
 }
 
-void WebAutomationEditor::send_success_(AsyncWebServerRequest *request, const char *message, uint32_t id) {
-  JsonDocument doc;
-  doc["success"] = true;
-  doc["message"] = message;
+// Into the answer buffer, not the heap: the change is made, and its answer must not hang on memory.
+// The message is a literal with nothing to escape.
+void WebAutomationEditor::send_success_(AsyncWebServerRequest *request, const char *message, uint32_t id,
+                                        const bool *persisted) {
+  char id_part[24] = "";
   if (id != 0)
-    doc["id"] = id;
-  std::string json;
-  serializeJson(doc, json);
-  request->send(200, "application/json", json.c_str());
+    snprintf(id_part, sizeof(id_part), R"(,"id":%u)", static_cast<unsigned>(id));
+  snprintf(this->out_, sizeof(this->out_), R"({"success":true,"message":"%s"%s%s})", message, id_part,
+           persisted == nullptr ? ""
+           : *persisted         ? R"(,"persisted":true)"
+                                : R"(,"persisted":false)");
+  request->send(200, "application/json", this->out_);
 }
 
 void WebAutomationEditor::send_status_(AsyncWebServerRequest *request, const char *status, const char *allow,

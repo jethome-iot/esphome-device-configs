@@ -107,7 +107,16 @@ export interface AutomationSaveResponse {
   success: boolean
   message?: string
   id?: number // present on create
+  /** On update: false when a rename left the old file whole, so the rule comes back under its old
+   *  name at the next boot. */
+  persisted?: boolean
   error?: string
+}
+
+/** POST /delete — `persisted` is false when the rule's file could be neither removed nor
+ *  blanked: the rule comes back at the next boot, and the message says so. */
+export interface AutomationDeleteResponse extends AutomationSaveResponse {
+  persisted: boolean
 }
 
 export interface AutomationEntityRef {

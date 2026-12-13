@@ -480,7 +480,7 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
           automations[i] = normalizeStored({ ...cfg })
           // The device rebuilds the rule: what it was running stops, when it last ran stays.
           runs.delete(cfg.id)
-          return { status: 200, body: { success: true, message: 'Automation updated' } }
+          return { status: 200, body: { success: true, message: 'Automation updated', persisted: true } }
         }
         const id = nextId++
         automations.push(normalizeStored({ ...cfg, id }))
@@ -497,7 +497,8 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         automations.splice(i, 1)
         runs.delete(id)
         lastRun.delete(id)
-        return { status: 200, body: { success: true, message: 'Automation deleted' } }
+        // The mock's store never refuses a write, so a delete always lasts.
+        return { status: 200, body: { success: true, message: 'Automation deleted', persisted: true } }
       }
 
       case '/run': {

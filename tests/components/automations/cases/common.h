@@ -128,6 +128,11 @@ class FakeEngine : public AutomationStorage {
   // check, so a test can make it shrink as rules load.
   std::function<HeapRoom()> heap;
   HeapRoom heap_() const override { return this->heap ? this->heap() : AutomationStorage::heap_(); }
+  // What the documents a rule's file is measured and written from draw on, when set.
+  ArduinoJson::Allocator *doc_allocator = nullptr;
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->doc_allocator != nullptr ? this->doc_allocator : AutomationStorage::json_allocator_();
+  }
   // One cron tick, as the engine's one-second interval would run it.
   void tick() { this->check_time_(); }
   // The startup event setup() defers.

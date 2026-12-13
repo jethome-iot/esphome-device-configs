@@ -9,14 +9,17 @@
 //    other method is 405 with an Allow header;
 //  - get/save/delete/run return HTTP 400/404 with a {success:false,error} body,
 //    a save body over 16 KiB 413, a run the device cannot start 409, a save
-//    the device has no memory for, or an add or a rename while files wait on
+//    whose file the flash refuses 500, and it changed nothing; a save the
+//    device has no memory for, or an add or a rename while files wait on
 //    flash, 507;
+//  - delete answers persisted: false when the rule comes back at the next boot;
 //  - /ping returns {status:"ok"} (NOT the {success:true} envelope).
 import type {
   AutomationListResponse,
   AutomationConfig,
   AutomationSaveInput,
   AutomationSaveResponse,
+  AutomationDeleteResponse,
   AutomationEntitiesResponse,
   AutomationSchema,
   AutomationExport
@@ -41,8 +44,8 @@ export interface AutomationApi {
   get(id: number): Promise<AutomationConfig>
   /** POST /save — create (id 0/absent) or update (id>0). JSON body. */
   save(config: AutomationSaveInput): Promise<AutomationSaveResponse>
-  /** POST /delete?id= — delete an automation (no body). */
-  remove(id: number): Promise<AutomationSaveResponse>
+  /** POST /delete?id= — delete an automation (no body); `persisted` says whether it stays deleted. */
+  remove(id: number): Promise<AutomationDeleteResponse>
   /**
    * POST /run?id= — play its actions now, skipping its triggers and its condition;
    * a rule with a condition trigger plays the branch its condition gives (no body).
@@ -110,7 +113,7 @@ export function createAutomationApi(options: AutomationApiOptions): AutomationAp
       return jpost<AutomationSaveResponse>('/save', config)
     },
     remove(id) {
-      return jpost<AutomationSaveResponse>(`/delete?id=${id}`)
+      return jpost<AutomationDeleteResponse>(`/delete?id=${id}`)
     },
     run(id) {
       return jpost<AutomationSaveResponse>(`/run?id=${id}`)
