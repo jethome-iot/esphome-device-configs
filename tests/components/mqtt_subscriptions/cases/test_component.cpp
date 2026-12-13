@@ -637,6 +637,43 @@ TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {
   EXPECT_FALSE(s.room_to_answer());
 }
 
+// A file put in place since the last look is taken by the answer's own look, after the room check
+// the dashboard asked before it: the answer asks again, and copies nothing without room.
+TEST_F(ComponentTest, AnAnswerAsksForRoomAgainAfterItsLookAtTheFile) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
+  // The floor, the answer's own 8 KiB and the document for the slot as it is, with 1 KiB to spare.
+  s.heap.free = 16 * 1024 + 8 * 1024 + s.answer_document_() + 1024;
+  ASSERT_TRUE(s.room_to_answer());
+  SlotConfig long_name = outdoor();
+  long_name.name = std::string(2000, 'n');
+  this->plant({long_name});
+  EXPECT_TRUE(s.room_to_answer());  // the slots as last seen
+  JsonDocument doc;
+  EXPECT_FALSE(s.write_api_json(doc.to<JsonObject>()));
+  EXPECT_TRUE(doc["slots"].isNull());
+  EXPECT_FALSE(s.room_to_answer());
+  s.heap = {};
+  EXPECT_TRUE(s.write_api_json(doc.to<JsonObject>()));
+  EXPECT_EQ(doc["slots"][0]["name"].as<std::string>(), long_name.name);
+}
+
+// A string longer than PSRAM's 4 KiB block, which only a file written by hand holds, needs a PSRAM
+// block of its own size; without one the allocator puts it in internal RAM, so the document counts
+// there.
+TEST_F(ComponentTest, RoomToAnswerWantsAPsramBlockForTheLongestString) {
+  SlotConfig long_name = outdoor();
+  long_name.name = std::string(10000, 'n');
+  this->plant({long_name});
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
+  s.heap.free = 24 * 1024;  // the floor and the answer's own 8 KiB, nothing for the document
+  s.heap.psram_free = 4 * 1024 * 1024;
+  s.heap.psram_largest = 8 * 1024;
+  EXPECT_FALSE(s.room_to_answer());
+  s.heap.psram_largest = 16 * 1024;
+  EXPECT_TRUE(s.room_to_answer());
+}
+
 // A nearly full PSRAM takes no document: the allocator would fall back to internal RAM, so the
 // document counts there. Its 10 KiB here needs 16 KiB of PSRAM beside it, and a 4 KiB block.
 TEST_F(ComponentTest, ANearlyFullPsramCountsAsNone) {
