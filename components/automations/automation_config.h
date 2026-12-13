@@ -1,6 +1,8 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <cmath>
+#include <cstddef>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -153,11 +155,58 @@ struct AutomationConfig {
 
   void serialize(JsonObject &obj) const;
   bool deserialize(const JsonObject &obj);
+  /// About what the config holds on the heap: itself, its strings and its vectors.
+  size_t heap_bytes() const;
+  /// What the config holds of its own: the same less its file name and its build error, which the
+  /// engine gives it. A config about to be saved has neither yet, and the rule it replaces keeps a
+  /// file of about that size.
+  size_t own_heap_bytes() const;
+};
+
+/// The rules' configs in order, read as configs: each sits in a block of its own.
+class ConfigList {
+ public:
+  using Owned = std::vector<std::unique_ptr<AutomationConfig>>;
+
+  class const_iterator {
+   public:
+    using iterator_category = std::forward_iterator_tag;
+    using value_type = AutomationConfig;
+    using difference_type = std::ptrdiff_t;
+    using pointer = const AutomationConfig *;
+    using reference = const AutomationConfig &;
+
+    explicit const_iterator(Owned::const_iterator it) : it_(it) {}
+    reference operator*() const { return **this->it_; }
+    pointer operator->() const { return this->it_->get(); }
+    const_iterator &operator++() {
+      ++this->it_;
+      return *this;
+    }
+    bool operator==(const const_iterator &other) const { return this->it_ == other.it_; }
+    bool operator!=(const const_iterator &other) const { return this->it_ != other.it_; }
+
+   private:
+    Owned::const_iterator it_;
+  };
+
+  explicit ConfigList(const Owned &owned) : owned_(&owned) {}
+  const_iterator begin() const { return const_iterator(this->owned_->begin()); }
+  const_iterator end() const { return const_iterator(this->owned_->end()); }
+  size_t size() const { return this->owned_->size(); }
+  bool empty() const { return this->owned_->empty(); }
+  const AutomationConfig &operator[](size_t index) const { return *(*this->owned_)[index]; }
+  const AutomationConfig &back() const { return *this->owned_->back(); }
+
+ private:
+  const Owned *owned_;
 };
 
 class AutomationConfigStorage {
  private:
-  std::vector<AutomationConfig> configs_;
+  // A block for each rule: one array of the configs themselves grew by doubling, and its step at
+  // the 129th rule needed 43 KB in one piece while the old 21.5 KB were still held (#403).
+  ConfigList::Owned configs_;
 
  public:
   // By value: a caller done with its config moves it in, and a rule is not held twice.
@@ -165,7 +214,7 @@ class AutomationConfigStorage {
   AutomationConfig *get_config(uint8_t index);
   void update_config(uint8_t index, AutomationConfig config);
   bool remove_config(uint8_t index);
-  const std::vector<AutomationConfig> &get_all_configs() const { return configs_; }
+  ConfigList get_all_configs() const { return ConfigList(this->configs_); }
   void sort_by_id();
   void clear() { configs_.clear(); }
 

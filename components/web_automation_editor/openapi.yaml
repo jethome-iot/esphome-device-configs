@@ -78,6 +78,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/AutomationSummary"
+                  not_loaded:
+                    $ref: "#/components/schemas/NotLoaded"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "405":
@@ -166,6 +168,35 @@ paths:
               example:
                 success: false
                 error: Request body over 16 KiB
+        "507":
+          description: >-
+            The save would leave the device too little memory, or it is an add,
+            or an update that moves the rule to another file, while files the
+            boot left on flash wait (`not_loaded` in `/list`): the next boot
+            might load one of them in its place. Nothing changed. An update that
+            holds no more than the rule it replaces takes no room.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                memory:
+                  value:
+                    success: false
+                    error: Not enough free memory on the device to save this rule
+                waiting:
+                  value:
+                    success: false
+                    error: >-
+                      2 saved rules were not loaded for lack of memory; delete
+                      them, or make room and restart, before adding or renaming a
+                      rule
+                waiting_one:
+                  value:
+                    success: false
+                    error: >-
+                      1 saved rule was not loaded for lack of memory; delete it,
+                      or make room and restart, before adding or renaming a rule
 
   /delete:
     post:
@@ -256,8 +287,9 @@ paths:
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
         file rule by rule through `/save`, with the `id` dropped so each is created.
-        The rule ids are read first, then the rules a few at a time, sent as
-        they are read. A loop task that does not take the ids is `503`; once
+        A rule the boot left on flash for lack of memory is not in it: its file
+        stays on the device, and `not_loaded` names it. The rule ids are read
+        first, then the rules a few at a time, sent as they are read. A loop task that does not take the ids is `503`; once
         they are read the status is `200`, and a loop task that stops taking
         the reads or a part that does not fit the free memory ends the body
         short of valid JSON, the first part included, which a client treats
@@ -735,6 +767,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AutomationConfig"
+        not_loaded:
+          $ref: "#/components/schemas/NotLoaded"
+
+    NotLoaded:
+      type: array
+      description: >-
+        The files the boot left on flash for lack of memory, less those deleted
+        or moved out of the folder since: their rules do not run, and an add or
+        a rename is refused while any waits. `[]` when none; absent from older
+        firmware.
+      items:
+        type: string
+      example: [030.json]
 
     EntityRef:
       type: object

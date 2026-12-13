@@ -94,6 +94,13 @@ written until the entity is back. A [virtual input](ENTITY_SETTINGS.md#virtual-i
 goes while the device runs, and the rules that name it follow: a delete stops them, files kept,
 and a virtual input set up in that slot starts them again.
 
+The rules share the device's internal memory with the network, the web server and the API. A
+save that would leave too little of it is refused, `Not enough free memory on the device to save
+this rule`; switching a rule off or cutting it down always goes through. At boot, the rules that do
+not fit stay on flash, not loaded, and do not run: the editor lists their files, and no rule can be
+added or renamed until they are dealt with, by deleting other rules and restarting, or by deleting
+or moving their files over the file API, which takes no restart. The device boots either way.
+
 A thermostat is named by its id, which a rename leaves as it is, and a preset by its key. A
 rule naming a thermostat or a preset that is not there cannot be saved. One that loses it —
 the thermostat deleted, the preset removed — stops running and keeps its file, and runs again

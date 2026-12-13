@@ -2,8 +2,10 @@
 #include <ArduinoJson.h>
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cinttypes>
 #include <cstdio>
+#include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "esphome/components/case_fold/case_fold.h"
@@ -15,6 +17,9 @@
 #ifdef USE_CLIMATE_HUB
 #include "esphome/components/climate_hub/climate_hub.h"
 #endif
+#ifdef USE_ESP32
+#include <esp_heap_caps.h>
+#endif
 
 namespace esphome {
 
@@ -23,6 +28,9 @@ automations::AutomationStorage *global_automation_storage = nullptr;  // NOLINT
 namespace automations {
 
 static const char *const TAG = "automations";
+
+const char *const NO_MEMORY_TO_SAVE = "Not enough free memory on the device to save this rule";
+const char *const FILES_WAIT_REASON_END = ", or make room and restart, before adding or renaming a rule";
 
 // AutomationConfigStorage indexes by uint8_t.
 static const uint32_t MAX_AUTOMATIONS = 255;
@@ -59,6 +67,43 @@ static std::string truncate_utf8(const std::string &text, size_t limit) {
     cut = i;
   }
   return text.substr(0, cut);
+}
+
+// How many file names the boot holds at once: a folder of thousands is read a batch at a time.
+static const size_t FILENAMES_PER_BATCH = MAX_AUTOMATIONS;
+
+// What a read of the folder came to.
+enum class FolderRead : uint8_t { WHOLE, CUT_SHORT, UNREADABLE };
+
+// Into `batch`, in name order, the first `count` names of the folder's .json files that sort after
+// `after`, every name when it is empty: the folder is read once for each batch, and only the batch
+// is held. A read that fails midway keeps the names it reached.
+static FolderRead next_filenames(const std::string &folder_path, const std::string &after, size_t count,
+                                 std::vector<std::string> &batch) {
+  batch.clear();
+  DIR *dir = opendir(folder_path.c_str());
+  if (dir == nullptr)
+    return FolderRead::UNREADABLE;
+  // readdir ends on an error as at the end: only errno tells them apart.
+  errno = 0;
+  while (struct dirent *entry = readdir(dir)) {
+    const char *name = entry->d_name;
+    const size_t length = strlen(name);
+    if (length <= 5 || strcmp(name + length - 5, ".json") != 0)
+      continue;
+    if (!after.empty() && after.compare(name) >= 0)
+      continue;
+    if (batch.size() == count && batch.back().compare(name) <= 0)
+      continue;
+    batch.insert(std::upper_bound(batch.begin(), batch.end(), name,
+                                  [](const char *key, const std::string &kept) { return kept.compare(key) > 0; }),
+                 std::string(name));
+    if (batch.size() > count)
+      batch.pop_back();
+  }
+  const bool whole = errno == 0;
+  closedir(dir);
+  return whole ? FolderRead::WHOLE : FolderRead::CUT_SHORT;
 }
 
 static bool file_exists(const std::string &path) {
@@ -112,28 +157,72 @@ void AutomationStorage::setup() {
     return;
   }
 
-  DIR *dir = opendir(folder_path.c_str());
-  if (dir == nullptr) {
-    ESP_LOGE(TAG, "Cannot read '%s'", folder_path.c_str());
-    this->mark_failed();
-    return;
-  }
   {
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != nullptr) {
-      std::string filename = entry->d_name;
-      if (filename.length() <= 5 || filename.substr(filename.length() - 5) != ".json")
-        continue;
-      if (this->config_storage_.size() >= MAX_AUTOMATIONS) {
-        ESP_LOGE(TAG, "More than %u automations in '%s'; ignoring '%s' and any after it",
-                 static_cast<unsigned>(MAX_AUTOMATIONS), folder_path.c_str(), filename.c_str());
+    // readdir's order is the filesystem's; which rules a short heap leaves out should not be.
+    std::vector<std::string> filenames;
+    FolderRead read = next_filenames(folder_path, "", FILENAMES_PER_BATCH, filenames);
+    if (read == FolderRead::UNREADABLE) {
+      ESP_LOGE(TAG, "Cannot read '%s'", folder_path.c_str());
+      this->mark_failed();
+      return;
+    }
+    // What the rules loaded so far take once built, after this loop: the floor is kept above it too.
+    size_t to_build = 0;
+    bool full = false;
+    while (!full) {
+      // It may have missed names that sort before those it kept: they load, and the reading stops.
+      if (read == FolderRead::CUT_SHORT)
+        ESP_LOGE(TAG, "Reading '%s' failed midway: the files it did not reach are not loaded", folder_path.c_str());
+      for (const std::string &filename : filenames) {
+        if (this->config_storage_.size() + this->left_on_flash_.size() >= MAX_AUTOMATIONS) {
+          ESP_LOGE(TAG, "More than %u automations in '%s'; ignoring '%s' and any after it",
+                   static_cast<unsigned>(MAX_AUTOMATIONS), folder_path.c_str(), filename.c_str());
+          full = true;
+          break;
+        }
+        // setup() runs before the loop feeds the watchdog.
+        App.feed_wdt();
+        const std::string path = folder_path + "/" + filename;
+        // A file stat cannot read goes on to the load, which says why.
+        struct stat st;
+        const bool sized = stat(path.c_str(), &st) == 0;
+        const size_t bytes = sized ? static_cast<size_t>(st.st_size) : 0;
+        // A file empty or over the ceiling is refused whole without being read, so it costs the heap
+        // nothing, holds back none of the files after it, and is no rule left for lack of memory.
+        if (sized && (bytes == 0 || bytes > MAX_FILE_BYTES)) {
+          this->load_automation_from_file_(path);
+          continue;
+        }
+        // Once the heap ran short the rest stay on flash too, so which rules run does not depend on their size.
+        if (!this->left_on_flash_.empty() || !this->has_room_to_load_(to_build)) {
+          this->leave_on_flash_(filename);
+          continue;
+        }
+        bool no_memory = false;
+        if (!this->load_automation_from_file_(path, &no_memory)) {
+          if (no_memory)
+            this->leave_on_flash_(filename);
+          continue;
+        }
+        // What the rule keeps, its file's text and parse gone, and what its build will hold.
+        const size_t built = this->config_storage_.get_all_configs().back().heap_bytes();
+        if (!this->has_room_to_load_(to_build + built)) {
+          this->config_storage_.remove_config(static_cast<uint8_t>(this->config_storage_.size() - 1));
+          this->leave_on_flash_(filename);
+          continue;
+        }
+        to_build += built;
+      }
+      if (full || read != FolderRead::WHOLE || filenames.size() < FILENAMES_PER_BATCH)
+        break;
+      const std::string after = filenames.back();
+      read = next_filenames(folder_path, after, FILENAMES_PER_BATCH, filenames);
+      if (read == FolderRead::UNREADABLE) {
+        ESP_LOGE(TAG, "Cannot read '%s' past '%s': the files after it are not loaded", folder_path.c_str(),
+                 after.c_str());
         break;
       }
-      // setup() runs before the loop feeds the watchdog.
-      App.feed_wdt();
-      this->load_automation_from_file_(folder_path + "/" + filename);
     }
-    closedir(dir);
   }
 
   this->normalize_filenames_(this->resolve_duplicates_());
@@ -620,6 +709,21 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
              static_cast<unsigned>(MAX_AUTOMATIONS));
     return 0;
   }
+  // A rule added now would take a place before some of them at the next boot, in name order.
+  const std::string waiting = this->files_wait_reason();
+  if (!waiting.empty()) {
+    ESP_LOGE(TAG, "Refusing to add '%s': %u rules were left on flash for lack of memory", config.name.c_str(),
+             static_cast<unsigned>(this->left_on_flash_.size()));
+    if (error != nullptr)
+      *error = waiting;
+    return 0;
+  }
+  if (!this->has_room_to_save(config)) {
+    ESP_LOGE(TAG, "Refusing to add '%s': not enough free memory", config.name.c_str());
+    if (error != nullptr)
+      *error = NO_MEMORY_TO_SAVE;
+    return 0;
+  }
   // The log and the panel show the name, so it carries nothing they cannot.
   if (!check_name(config.name, error)) {
     ESP_LOGE(TAG, "Refusing to add a rule: its name is too long, not UTF-8 or carries a control character");
@@ -673,6 +777,12 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     return false;
   }
   auto index = static_cast<size_t>(found);
+  if (!this->has_room_to_save(new_config, &this->config_storage_.get_all_configs()[index])) {
+    ESP_LOGE(TAG, "Refusing to update automation id=%u: not enough free memory", static_cast<unsigned>(id));
+    if (error != nullptr)
+      *error = NO_MEMORY_TO_SAVE;
+    return false;
+  }
 
   // A name kept as it is passes, whatever an older firmware let it be, unless it is past the length
   // limit: a long name is held a few times over through a save, so the rule waits to be renamed.
@@ -698,6 +808,16 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
   const std::string target = this->filename_for_(cfg.name, id);
   cfg.file = this->filename_for_(current.name, id) != target ? target : old_file;
   const bool renaming = cfg.file != old_file;
+  // Its file would take another place in the boot's name order: past the files that wait, the next
+  // boot would leave the rule on flash and load one of them in its stead.
+  const std::string waiting = renaming ? this->files_wait_reason() : "";
+  if (!waiting.empty()) {
+    ESP_LOGE(TAG, "Refusing to rename automation id=%u: %u rules were left on flash for lack of memory",
+             static_cast<unsigned>(id), static_cast<unsigned>(this->left_on_flash_.size()));
+    if (error != nullptr)
+      *error = waiting;
+    return false;
+  }
   // An edit is the same rule: when it last ran still holds.
   cfg.last_run_ms = current.last_run_ms;
   if (renaming && file_exists(this->get_folder_path_() + "/" + target)) {
@@ -819,6 +939,10 @@ void AutomationStorage::reset_all_() {
   for (const auto &config : this->config_storage_.get_all_configs())
     this->delete_file_(config.file);
   this->config_storage_.clear();
+  // The rules the boot left on flash are rules too, and would come back at the next boot.
+  for (const std::string &filename : this->left_on_flash_)
+    this->delete_file_(filename);
+  this->left_on_flash_.clear();
   this->next_id_ = 1;
   ESP_LOGD(TAG, "All automations removed");
 }
@@ -941,7 +1065,7 @@ bool AutomationStorage::ensure_directory_exists_(const std::string &path) {
   return false;
 }
 
-bool AutomationStorage::load_automation_from_file_(const std::string &filepath) {
+bool AutomationStorage::load_automation_from_file_(const std::string &filepath, bool *no_memory) {
   FILE *file = fopen(filepath.c_str(), "r");
   if (file == nullptr) {
     ESP_LOGW(TAG, "Failed to open file: %s", filepath.c_str());
@@ -970,6 +1094,8 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath) 
   DeserializationError error = deserializeJson(doc, json_data.get());
   if (error) {
     ESP_LOGE(TAG, "JSON parse error in %s: %s", filepath.c_str(), error.c_str());
+    if (no_memory != nullptr)
+      *no_memory = error == DeserializationError::NoMemory;
     return false;
   }
 
@@ -1190,8 +1316,11 @@ void AutomationStorage::normalize_filenames_(const std::vector<bool> &changed) {
   std::vector<std::string> loaded;
   canonical.reserve(count);
   loaded.reserve(count);
+  // While files wait on flash a move could take a rule past them in the boot's name order, and the
+  // next boot would leave it there: each stays in its file until none waits.
+  const bool stay = !this->left_on_flash_.empty();
   for (const auto &config : this->config_storage_.get_all_configs()) {
-    canonical.push_back(this->filename_for_(config.name, config.id));
+    canonical.push_back(stay ? config.file : this->filename_for_(config.name, config.id));
     loaded.push_back(config.file);
   }
 
@@ -1251,6 +1380,99 @@ void AutomationStorage::normalize_filenames_(const std::vector<bool> &changed) {
   }
 }
 
+// --- Room on the heap ---
+
+HeapRoom AutomationStorage::heap_() const {
+  HeapRoom heap;
+#ifdef USE_ESP32
+  // What new and std::string draw on: MALLOC_CAP_INTERNAL alone also counts IRAM that only 32-bit
+  // loads can use, so a check would pass on bytes no allocation here can take.
+  heap.free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  heap.largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+  heap.free = SIZE_MAX;
+  heap.largest_block = SIZE_MAX;
+#endif
+  return heap;
+}
+
+bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced) const {
+  // One that holds no more than the rule it replaces takes no room, as for a schedule: a rule can
+  // always be switched off or cut down. What the engine gives a rule, its file name and its build
+  // error, counts on neither side: the config has none of it until it is stored.
+  if (replaced != nullptr && config.own_heap_bytes() <= replaced->own_heap_bytes())
+    return true;
+  const HeapRoom heap = this->heap_();
+  // What it replaces goes once it is stored; saturating, as a heap with no end reads SIZE_MAX.
+  const size_t freed = replaced != nullptr ? replaced->own_heap_bytes() : 0;
+  const size_t free = heap.free > SIZE_MAX - freed ? SIZE_MAX : heap.free + freed;
+  const size_t need = SAVE_HEAP_FACTOR * config.heap_bytes();
+  // The name is the longest string a save holds, and its key copies it once more.
+  return free >= SAVE_HEAP_KEEP_BYTES + need && heap.largest_block > config.name.size();
+}
+
+// The block a file's text is read into, its parse gone before the services start.
+static_assert(MAX_FILE_BYTES < LOAD_HEAP_FLOOR_BLOCK, "the boot's block holds the largest file it reads");
+
+bool AutomationStorage::has_room_to_load_(size_t to_build) const {
+  const HeapRoom heap = this->heap_();
+  return heap.free >= LOAD_HEAP_FLOOR_BYTES + to_build && heap.largest_block >= LOAD_HEAP_FLOOR_BLOCK;
+}
+
+void AutomationStorage::leave_on_flash_(const std::string &filename) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory", filename.c_str());
+  this->left_on_flash_.push_back(filename);
+}
+
+// The file API deletes them, or moves them out, without the engine: the folder says which still wait.
+// One pass over it rather than a lookup for each name; the list is in name order, as the boot read it.
+const std::vector<std::string> &AutomationStorage::left_on_flash() {
+  std::vector<std::string> &left = this->left_on_flash_;
+  if (left.empty())
+    return left;
+  errno = 0;
+  DIR *dir = opendir(this->get_folder_path_().c_str());
+  if (dir == nullptr) {
+    // A folder deleted over the file API took them with it; any other failure says nothing.
+    if (errno == ENOENT)
+      left.clear();
+    return left;
+  }
+  std::vector<bool> there(left.size(), false);
+  errno = 0;
+  while (struct dirent *entry = readdir(dir)) {
+    const auto found = std::lower_bound(left.begin(), left.end(), entry->d_name,
+                                        [](const std::string &name, const char *key) { return name < key; });
+    if (found != left.end() && *found == entry->d_name)
+      there[found - left.begin()] = true;
+  }
+  // readdir ends on an error as at the end: a pass cut short saw only part of the folder.
+  const bool read_whole = errno == 0;
+  closedir(dir);
+  if (!read_whole)
+    return left;
+  size_t kept = 0;
+  for (size_t i = 0; i < left.size(); i++) {
+    if (!there[i])
+      continue;
+    // A string moved onto itself is left empty.
+    if (kept != i)
+      left[kept] = std::move(left[i]);
+    kept++;
+  }
+  left.resize(kept);
+  return left;
+}
+
+std::string AutomationStorage::files_wait_reason() {
+  const size_t waiting = this->left_on_flash().size();
+  if (waiting == 0)
+    return "";
+  return (waiting == 1 ? std::string("1 saved rule was not loaded for lack of memory; delete it")
+                       : std::to_string(waiting) + " saved rules were not loaded for lack of memory; delete them") +
+         FILES_WAIT_REASON_END;
+}
+
 int AutomationStorage::find_automation_index_by_id_(uint32_t id) const {
   const auto &configs = this->config_storage_.get_all_configs();
   for (size_t i = 0; i < configs.size(); i++) {
@@ -1270,6 +1492,8 @@ void AutomationStorage::dump_config() {
   }
   ESP_LOGCONFIG(TAG, "  Time source: %s", YESNO(this->rtc_ != nullptr));
   ESP_LOGCONFIG(TAG, "  Total: %u", static_cast<unsigned>(this->config_storage_.size()));
+  if (!this->left_on_flash().empty())
+    ESP_LOGCONFIG(TAG, "  Left on flash for lack of memory: %u", static_cast<unsigned>(this->left_on_flash_.size()));
 
   const auto &configs = this->config_storage_.get_all_configs();
   for (size_t i = 0; i < configs.size(); i++) {

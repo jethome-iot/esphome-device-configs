@@ -124,6 +124,10 @@ class FakeEngine : public AutomationStorage {
 
   uint32_t now_ms() const override { return this->ms; }
   uint64_t uptime_ms() const override { return this->uptime; }
+  // The internal heap the engine sees, when set; the host's has no end otherwise. Called for each
+  // check, so a test can make it shrink as rules load.
+  std::function<HeapRoom()> heap;
+  HeapRoom heap_() const override { return this->heap ? this->heap() : AutomationStorage::heap_(); }
   // One cron tick, as the engine's one-second interval would run it.
   void tick() { this->check_time_(); }
   // The startup event setup() defers.
@@ -137,6 +141,7 @@ class FakeEngine : public AutomationStorage {
   void forget() {
     this->automations_.clear();
     this->config_storage_.clear();
+    this->heap = nullptr;
   }
 
   void schedule_delay(uint32_t id, uint32_t delay_ms, std::function<void()> &&f) override {

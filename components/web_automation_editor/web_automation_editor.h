@@ -62,7 +62,8 @@ class WebAutomationEditor : public AsyncWebHandler, public Component {
   void handle_delete_(AsyncWebServerRequest *request);
   void handle_run_(AsyncWebServerRequest *request);
   void handle_export_(AsyncWebServerRequest *request);
-  // list and export: the rules a few at a time, sent as they are read.
+  // list and export: the rules a few at a time, sent as they are read, then the files the boot left
+  // on flash.
   void send_rules_(AsyncWebServerRequest *request, const char *head,
                    const std::function<void(const automations::AutomationConfig &, JsonArray)> &add);
   void handle_entities_(AsyncWebServerRequest *request);

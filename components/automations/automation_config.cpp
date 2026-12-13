@@ -602,6 +602,51 @@ bool ActionConfig::deserialize(const JsonObject &obj) {
   return true;
 }
 
+namespace {
+
+// A string's own block, with the allocator's header, as schedules count it: none while it fits
+// inside the object.
+size_t string_heap(const std::string &text) {
+  static const size_t INLINE = std::string().capacity();
+  return text.capacity() > INLINE ? text.capacity() + 1 + 2 * sizeof(void *) : 0;
+}
+
+size_t condition_heap(const ConditionConfig &condition) {
+  size_t bytes = condition.sub_conditions.capacity() * sizeof(ConditionConfig);
+  for (const ConditionConfig &sub : condition.sub_conditions)
+    bytes += condition_heap(sub);
+  return bytes;
+}
+
+size_t step_heap(const ClimateStep &step) { return string_heap(step.preset); }
+
+size_t actions_heap(const std::vector<ActionConfig> &actions) {
+  size_t bytes = actions.capacity() * sizeof(ActionConfig);
+  for (const ActionConfig &action : actions) {
+    // make_shared's one block: the config and the count beside it.
+    if (action.climate != nullptr)
+      bytes += sizeof(ClimateActionConfig) + 2 * sizeof(void *) + string_heap(action.climate->climate) +
+               step_heap(action.climate->step) + step_heap(action.climate->on) + step_heap(action.climate->off);
+  }
+  return bytes;
+}
+
+}  // namespace
+
+size_t AutomationConfig::heap_bytes() const {
+  size_t bytes = sizeof(AutomationConfig) + string_heap(this->name) + string_heap(this->file) +
+                 string_heap(this->build_error) + this->triggers.capacity() * sizeof(TriggerConfig);
+  for (const TriggerConfig &trigger : this->triggers)
+    bytes += trigger.cron_seconds.capacity() + trigger.cron_minutes.capacity() + trigger.cron_hours.capacity() +
+             trigger.cron_days_of_month.capacity() + trigger.cron_months.capacity() +
+             trigger.cron_days_of_week.capacity();
+  return bytes + condition_heap(this->condition) + actions_heap(this->actions) + actions_heap(this->else_actions);
+}
+
+size_t AutomationConfig::own_heap_bytes() const {
+  return this->heap_bytes() - string_heap(this->file) - string_heap(this->build_error);
+}
+
 void AutomationConfig::serialize(JsonObject &obj) const {
   obj["id"] = id;
   obj["name"] = name;
@@ -717,11 +762,13 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
   return true;
 }
 
-void AutomationConfigStorage::add_config(AutomationConfig config) { configs_.push_back(std::move(config)); }
+void AutomationConfigStorage::add_config(AutomationConfig config) {
+  configs_.push_back(std::make_unique<AutomationConfig>(std::move(config)));
+}
 
 void AutomationConfigStorage::update_config(uint8_t index, AutomationConfig config) {
   if (index < configs_.size()) {
-    configs_[index] = std::move(config);
+    *configs_[index] = std::move(config);
   }
 }
 
@@ -735,14 +782,16 @@ bool AutomationConfigStorage::remove_config(uint8_t index) {
 
 AutomationConfig *AutomationConfigStorage::get_config(uint8_t index) {
   if (index < configs_.size()) {
-    return &(configs_[index]);
+    return configs_[index].get();
   }
   return nullptr;
 }
 
 void AutomationConfigStorage::sort_by_id() {
   std::sort(configs_.begin(), configs_.end(),
-            [](const AutomationConfig &a, const AutomationConfig &b) { return a.id < b.id; });
+            [](const std::unique_ptr<AutomationConfig> &a, const std::unique_ptr<AutomationConfig> &b) {
+              return a->id < b->id;
+            });
 }
 
 }  // namespace esphome::automations

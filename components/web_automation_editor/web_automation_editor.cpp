@@ -88,6 +88,8 @@ static const char *status_line(int code) {
       return "404 Not Found";
     case 409:
       return "409 Conflict";
+    case 507:
+      return "507 Insufficient Storage";
     default:
       return "500 Internal Server Error";
   }
@@ -351,6 +353,28 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
   // Why the engine could not build it, when that was the refusal: what it names is missing.
   std::string missing;
   const bool wrote = this->storage_->run_on_loop([&]() {
+    const automations::AutomationConfig *stored = nullptr;
+    if (id > 0) {
+      stored = this->find_(id);
+      if (stored == nullptr) {
+        code = 404;
+        reason = "Automation not found";
+        return false;
+      }
+    } else {
+      // The engine's own refusal, here before the room is weighed: what waits on flash comes first.
+      reason = this->storage_->files_wait_reason();
+      if (!reason.empty()) {
+        code = 507;
+        return false;
+      }
+    }
+    // Before the names are compared, which copies the name twice.
+    if (!this->storage_->has_room_to_save(config, stored)) {
+      code = 507;
+      reason = automations::NO_MEMORY_TO_SAVE;
+      return false;
+    }
     // The engine refuses a taken name too; this is here to answer with the reason.
     // Whole: the check on the body held it to the name limit.
     if (this->storage_->is_name_taken(config.name, config.id)) {
@@ -358,13 +382,11 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       return false;
     }
     if (id > 0) {
-      if (this->find_(id) == nullptr) {
-        code = 404;
-        reason = "Automation not found";
-        return false;
-      }
       if (!this->storage_->update_automation(id, std::move(config), &missing)) {
         reason = missing.empty() ? "Failed to update automation" : missing;
+        // A rename while files wait on flash is refused as an add is.
+        if (missing == automations::NO_MEMORY_TO_SAVE || missing.ends_with(automations::FILES_WAIT_REASON_END))
+          code = 507;
         return false;
       }
       return true;
@@ -372,6 +394,8 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     assigned = this->storage_->add_automation(std::move(config), &missing);
     if (assigned == 0) {
       reason = missing.empty() ? "Failed to create automation" : missing;
+      if (missing == automations::NO_MEMORY_TO_SAVE)
+        code = 507;
       return false;
     }
     return true;
@@ -465,6 +489,7 @@ void WebAutomationEditor::handle_run_(AsyncWebServerRequest *request) {
 }
 
 // Every rule in its stored form, as the list's rows are sent.
+// The files the boot left on flash are named after them: a backup without their rules says so.
 void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
   this->send_rules_(request, R"({"version":1,"automations":[)",
                     [](const automations::AutomationConfig &config, JsonArray rules) {
@@ -473,22 +498,24 @@ void WebAutomationEditor::handle_export_(AsyncWebServerRequest *request) {
                     });
 }
 
-// `head`, then what `add` makes of each rule, then the closing brackets, a few rules at a time: each
-// loop job serializes rules into a small document until it holds BATCH_BYTES of text, and the
-// server sends that before asking for more. Neither the answer nor all the rules in one document
-// need room at once. The rule ids are taken first, so a rule deleted meanwhile is left out rather
-// than the walk losing its place. Once the first chunk is out the status is sent: a job the loop
-// does not take, or a batch the heap cannot hold, ends the answer short, which no client reads as
-// JSON.
+// `head`, then what `add` makes of each rule, then the files the boot left on flash and the closing
+// brackets, a few rules at a time: each loop job serializes rules into a small document until it
+// holds BATCH_BYTES of text, and the server sends that before asking for more. Neither the answer
+// nor all the rules in one document need room at once. The rule ids are taken first, so a rule
+// deleted meanwhile is left out rather than the walk losing its place. Once the first chunk is out
+// the status is sent: a job the loop does not take, or a batch the heap cannot hold, ends the
+// answer short, which no client reads as JSON.
 void WebAutomationEditor::send_rules_(
     AsyncWebServerRequest *request, const char *head,
     const std::function<void(const automations::AutomationConfig &, JsonArray)> &add) {
   std::vector<uint32_t> ids;
+  std::vector<std::string> left;
   const bool listed = this->storage_->run_on_loop([&]() {
     const auto &configs = this->storage_->configs().get_all_configs();
     ids.reserve(configs.size());
     for (const auto &config : configs)
       ids.push_back(config.id);
+    left = this->storage_->left_on_flash();
     return true;
   });
   if (!listed) {
@@ -525,7 +552,23 @@ void WebAutomationEditor::send_rules_(
       serializeJson(item, writer);
     }
   }
-  writer.write("]}");
+  writer.write("]");
+  // Names a person wrote over the file API: escaped as any other string.
+  writer.write(R"(,"not_loaded":[)");
+  JsonDocument name;
+  for (size_t i = 0; i < left.size(); i++) {
+    // A copy the heap cannot hold would read as null among the names.
+    if (!name.set(left[i])) {
+      ESP_LOGW(TAG, "Answer cut short: a file name did not fit the heap");
+      writer.finish();
+      return;
+    }
+    if (i > 0)
+      writer.write(",");
+    serializeJson(name, writer);
+  }
+  writer.write("]");
+  writer.write("}");
   writer.finish();
 }
 

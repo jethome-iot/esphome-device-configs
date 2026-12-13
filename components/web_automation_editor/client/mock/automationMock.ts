@@ -402,7 +402,9 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
               build_error: buildError(a),
               running: runsUnderWay(a.id).length > 0,
               last_run_s: secondsSinceRun(a.id)
-            }))
+            })),
+            // The mock's store has room for every rule it holds.
+            not_loaded: []
           }
         }
 
@@ -422,7 +424,8 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         return { status: 200, body: seedSchema }
 
       case '/export':
-        return { status: 200, body: { version: 1, automations } }
+        // The mock's store has room for every rule it holds.
+        return { status: 200, body: { version: 1, automations, not_loaded: [] } }
 
       case '/ping':
         return { status: 200, body: { status: 'ok' } }
@@ -456,15 +459,15 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         }
         // The device fills the defaults a client leaves out.
         const cfg: AutomationConfig = { ...parsed, id: parsed.id ?? 0, enabled: parsed.enabled ?? true, mode: parsed.mode ?? 'single' }
-        // Name clash by storage key, as the backend checks it.
+        // An id no rule has first, then a name clash by storage key, as the backend checks them.
+        if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
+          return { status: 404, body: { success: false, error: 'Automation not found' } }
+        }
         if (isNameTaken(cfg.name, cfg.id, automations)) {
           return {
             status: 400,
             body: { success: false, error: `An automation named "${cfg.name}" already exists` }
           }
-        }
-        if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
-          return { status: 404, body: { success: false, error: 'Automation not found' } }
         }
         // A name the rule already has passes, as on the device.
         const problem = automations.some((a) => a.id === cfg.id && a.name === cfg.name) ? '' : nameProblem(cfg.name)
