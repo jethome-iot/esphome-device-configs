@@ -1288,8 +1288,10 @@ bool AutomationStorage::delete_file_(const std::string &filename) {
     return true;
   }
   // Gone already — someone deleted it over the file API — and there is nothing to drop.
-  // Writing here would put a file the loader refuses back under a name nothing can reuse.
-  if (!file_exists(filepath))
+  // Writing here would put a file the loader refuses back under a name nothing can reuse. A stat
+  // that fails for another reason says nothing: the file may still be there, so it is blanked.
+  struct stat st;
+  if (stat(filepath.c_str(), &st) != 0 && errno == ENOENT)
     return true;
   // Blank it: left whole, the loader reads it back at the next boot and the rule this call
   // was dropping returns — beside its rename as a second copy, or from the dead.

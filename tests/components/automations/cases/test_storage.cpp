@@ -936,6 +936,23 @@ TEST_F(Storage, ARuleWhoseFileWillNotDeleteStaysRemoved) {
   EXPECT_TRUE(names().empty());
 }
 
+// A file whose state cannot be read is not taken for gone: a folder that cannot be searched answers
+// a stat with EACCES, not ENOENT, and the removal that cannot reach the file says it does not last.
+TEST_F(Storage, AFileThatCannotBeLookedAtIsNotTakenForGone) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root reads anywhere";
+  boot();
+  const uint32_t id = engine->add_automation(rule(R"({"name":"Porch","triggers":[{"source":"startup"}]})"));
+  ASSERT_NE(id, 0u);
+  chmod(rules().c_str(), 0600);
+  bool persisted = true;
+  EXPECT_TRUE(engine->remove_automation(id, &persisted));
+  chmod(rules().c_str(), 0755);
+  EXPECT_FALSE(persisted);
+  reboot();
+  EXPECT_EQ(names(), std::vector<std::string>{"Porch"});
+}
+
 // The file API can delete the folder while the device runs; a save makes it again, as the
 // schedules' and the thermostats' do, rather than refuse every rule until a restart.
 TEST_F(Storage, AFolderDeletedWhileRunningIsMadeAgainBySave) {
