@@ -68,9 +68,11 @@ struct SlotConfig {
 // How strictly read_slot() takes an object: a POST body or an entry of the file.
 enum class Source : uint8_t { BODY, FILE };
 
-// Types only, in the object's key order; the first bad key is the answer, "" when it read.
-// The body needs `enabled` and `kind`; an unknown key is refused there and skipped in the
-// file. The name is trimmed. `slot`, `pending`, `status` and `entity` are skipped.
+// Types, in the object's key order; the first bad key is the answer, "" when it read. The body
+// needs `enabled` and `kind`; an unknown key is refused there and skipped in the file. A file's
+// string past the limit a save holds it to is refused too, the name trimmed first, before it is
+// copied; a field its kind does not keep is not read. The name is trimmed. `slot`, `pending`,
+// `status` and `entity` are skipped.
 std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out);
 
 // The first rule of the slot alone it breaks, "" when none; the names it shares with other
@@ -101,9 +103,10 @@ struct SlotFile {
 // What a JSON parse error says about the file: running out of memory is no fault of its own.
 SlotFile::Status parse_failure_status(DeserializationError error);
 
-// The file's text. Entries past `max_slots`, repeated numbers and entries of the wrong type
-// are dropped with a log line; values that break a rule are kept, normalized as a save would:
-// an entry without a topic is an empty slot, and fields its kind does not use are defaults.
+// The file's text. Entries past `max_slots`, repeated numbers, entries of the wrong type and
+// entries with a string longer than a save takes are dropped with a log line; values that break
+// another rule are kept, normalized as a save would: an entry without a topic is an empty slot,
+// and fields its kind does not use are defaults.
 SlotFile parse_file(const char *data, size_t len, size_t max_slots);
 // How building the file's text went. Neither failure builds it: a document that ran out of
 // memory would give a text cut short, and one over the limit is measured, not written out.

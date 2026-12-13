@@ -231,18 +231,24 @@ TEST_F(MemoryTest, TheReadRoomCoversADenseFile) {
   EXPECT_LE(peak.load(), static_cast<long>(s.read_need_(text.size(), false)));
 }
 
-// A file written by hand can hold a string as long as itself where a slot's field or kind goes, or
-// as a key. None of it is copied into a std::string, which would take a block of its length and one
-// more, on the loop task where a failed allocation aborts: the entry goes while the string still
-// lies in the parsed document, and a key is compared there.
+// A file written by hand can hold a string as long as itself where a slot's field or kind goes, as
+// a key, or as the spaces around a name. None of it is copied into a std::string, which would take
+// a block of its length and one more, on the loop task where a failed allocation aborts: the entry
+// goes while the string still lies in the parsed document, a key is compared there, a field the
+// kind does not keep is not read, and a name is copied trimmed.
 TEST_F(MemoryTest, AStringPastASavesLimitsIsNeverCopied) {
   ASSERT_TRUE(hooked());
   const size_t length = 12000;
   const std::string text = std::string(length, 'x');
-  for (const std::string &entry :
-       {R"({"slot":1,"enabled":true,"name":")" + text + R"(","topic":"t","kind":"sensor"})",
-        R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":")" + text + R"("})",
-        R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":"sensor",")" + text + R"(":1})"}) {
+  // Each entry, and whether it stays: a long key, an unused field or a name that trims short do.
+  const std::vector<std::pair<std::string, bool>> cases = {
+      {R"({"slot":1,"enabled":true,"name":")" + text + R"(","topic":"t","kind":"sensor"})", false},
+      {R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":")" + text + R"("})", false},
+      {R"({"slot":1,"enabled":true,"name":"N","topic":"t","kind":"sensor",")" + text + R"(":1})", true},
+      {R"({"slot":1,"enabled":true,"name":"N","topic":"t","unit":")" + text + R"(","kind":"text_sensor"})", true},
+      {R"({"slot":1,"enabled":true,"name":")" + std::string(length, ' ') + R"(N","topic":"t","kind":"sensor"})", true},
+  };
+  for (const auto &[entry, stays] : cases) {
     this->plant_text(R"({"version":1,"slots":[)" + entry + "]}");
     watched.store(length + 1);
     watched_blocks.store(0);
@@ -251,9 +257,7 @@ TEST_F(MemoryTest, AStringPastASavesLimitsIsNeverCopied) {
     counting.store(false);
     watched.store(0);
     EXPECT_EQ(watched_blocks.load(), 0);
-    // The long key alone leaves the entry whole.
-    const bool dropped = entry.find(R"("kind":"sensor",")") == std::string::npos;
-    EXPECT_EQ(this->get()["slots"][0]["topic"].as<std::string>().empty(), dropped);
+    EXPECT_EQ(this->get()["slots"][0]["topic"].as<std::string>().empty(), !stays);
   }
 }
 
