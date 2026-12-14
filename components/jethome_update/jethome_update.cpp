@@ -22,6 +22,12 @@ namespace esphome::jethome_update {
 
 static const char *const TAG = "jethome_update";
 
+#ifdef ESPHOME_PROJECT_VERSION
+static const char *const CURRENT_VERSION = ESPHOME_PROJECT_VERSION;
+#else
+static const char *const CURRENT_VERSION = ESPHOME_VERSION;
+#endif
+
 static const size_t MAX_READ_SIZE = 256;
 // A device manifest is a couple of kilobytes. Anything larger is not one, and allocating it
 // would cost the heap the install itself needs.
@@ -137,7 +143,15 @@ void JethomeUpdate::update_task(void *params) {
 
 void JethomeUpdate::run_check_(CheckResult &result) {
   auto container = this->request_parent_->get(this->source_url_);
-  if (container == nullptr || container->status_code != http_request::HTTP_STATUS_OK) {
+  const auto answer = jethome_manifest::classify_answer(container == nullptr ? -1 : container->status_code);
+  if (answer == jethome_manifest::ManifestAnswer::NOTHING_PUBLISHED) {
+    // The entity then reads as up to date, with nothing to install, and stays free of an error.
+    ESP_LOGI(TAG, "No firmware is published for this device at %s", this->source_url_.c_str());
+    container->end();
+    jethome_manifest::set_nothing_published(result.info, CURRENT_VERSION);
+    return;
+  }
+  if (answer != jethome_manifest::ManifestAnswer::MANIFEST) {
     ESP_LOGE(TAG, "Failed to fetch the manifest from %s", this->source_url_.c_str());
     if (container != nullptr)
       container->end();
@@ -196,11 +210,7 @@ void JethomeUpdate::run_check_(CheckResult &result) {
     return;
   }
 
-#ifdef ESPHOME_PROJECT_VERSION
-  result.info.current_version = ESPHOME_PROJECT_VERSION;
-#else
-  result.info.current_version = ESPHOME_VERSION;
-#endif
+  result.info.current_version = CURRENT_VERSION;
 }
 
 void JethomeUpdate::finish_check_(CheckResult *result) {
