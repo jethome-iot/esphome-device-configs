@@ -312,12 +312,43 @@ class FakeBoard : public jethome_board_info::JetHomeBoardInfo {
   }
 };
 
+// The heap, counted: `refuse_at` refuses that allocation (1 for the first), 0 none. A case runs an
+// answer once to count what it takes, then again refusing the one it means to fail; `live` is what
+// it holds, which every answer gives back.
+struct CountingAllocator : ArduinoJson::Allocator {
+  void *allocate(size_t size) override {
+    void *block = ++this->calls == this->refuse_at ? nullptr : malloc(size);
+    if (block != nullptr)
+      this->live++;
+    return block;
+  }
+  void deallocate(void *ptr) override {
+    if (ptr != nullptr)
+      this->live--;
+    free(ptr);
+  }
+  void *reallocate(void *ptr, size_t size) override {
+    if (++this->calls == this->refuse_at)
+      return nullptr;
+    void *block = realloc(ptr, size);
+    if (ptr == nullptr && block != nullptr)
+      this->live++;
+    return block;
+  }
+  size_t calls{0};
+  size_t refuse_at{0};
+  int live{0};
+};
+
 // One answered request: whether a handler claimed it, and what it said.
 struct Reply {
   bool claimed{false};
   int code{0};
   std::string type;
   std::string body;
+  // How the body went out: one print for a whole answer, one per chunk for a streamed one.
+  size_t prints{0};
+  size_t largest_print{0};
   std::vector<std::pair<std::string, std::string>> headers;
   JsonDocument json;
 
@@ -377,6 +408,8 @@ class TestDashboard : public WebDeviceDashboard {
   const char *rollback_error{nullptr};
   // Hands the select to firmware_rollback, which off ESP32 always refuses.
   bool real_select{false};
+  // What the answers built a chunk at a time draw on, when set.
+  ArduinoJson::Allocator *allocator{nullptr};
 
  protected:
   void restart_() override {
@@ -393,6 +426,9 @@ class TestDashboard : public WebDeviceDashboard {
   const char *select_rollback_(const RollbackTarget &target) override {
     this->rollbacks++;
     return this->real_select ? WebDeviceDashboard::select_rollback_(target) : this->rollback_error;
+  }
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->allocator != nullptr ? this->allocator : WebDeviceDashboard::json_allocator_();
   }
   bool run_on_loop_(std::function<bool()> &&job) override {
     this->jobs++;
@@ -460,6 +496,8 @@ class Dashboard : public ::testing::Test {
     reply.code = request.response_code;
     reply.type = request.response_type;
     reply.body = request.response_body;
+    reply.prints = request.response_prints;
+    reply.largest_print = request.response_largest_print;
     reply.headers = request.response_headers;
     EXPECT_LE(request.responses, 1) << url << " was answered twice";
     if (!reply.body.empty() && reply.type == "application/json")

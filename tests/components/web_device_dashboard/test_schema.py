@@ -57,6 +57,10 @@ class MinimalConfig(unittest.TestCase):
         # The display menu's Rollback row asks the same one, so the two cannot disagree.
         self.assertIn("firmware_rollback", dashboard.AUTO_LOAD)
 
+    def test_the_long_answers_go_out_through_chunk_writer(self):
+        # The source includes it for the answers that grow with the device's config.
+        self.assertIn("chunk_writer", dashboard.AUTO_LOAD)
+
 
 class BoardInfoId(unittest.TestCase):
     def test_it_resolves_to_the_board_component(self):

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include "dashboard_index.h"
+#include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/alloc_helpers.h"
 #include "esphome/core/application.h"
@@ -333,6 +334,38 @@ void WebDeviceDashboard::send_error_(AsyncWebServerRequest *request, int code, c
     return;
   }
   this->send_status_(request, status, nullptr, body.c_str());
+}
+
+ArduinoJson::Allocator *WebDeviceDashboard::json_allocator_() const {
+#ifdef USE_PSRAM
+  static json::SpiRamAllocator allocator;
+  return &allocator;
+#else
+  return ArduinoJson::detail::DefaultAllocator::instance();
+#endif
+}
+
+// How much of such an answer goes out at a time.
+static const size_t CHUNK_BYTES = 512;
+
+// A chunk at a time: such an answer needs no block of its own size, and is never cut where
+// build_json cuts one, at 5 119 bytes. A failed allocation leaves members out and the rest would
+// still serialize: that answer is a 503, and the call can be made again, sent from a literal as
+// the heap just ran out. The chunk's buffer comes from the document's allocator for as long as the
+// answer takes, so no RAM is held between answers.
+void WebDeviceDashboard::send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc) {
+  ArduinoJson::Allocator *allocator = this->json_allocator_();
+  char *buffer = doc.overflowed() ? nullptr : static_cast<char *>(allocator->allocate(CHUNK_BYTES));
+  if (buffer == nullptr) {
+    ESP_LOGW(TAG, "An answer did not fit the heap");
+    this->send_status_(request, "503 Service Unavailable", nullptr,
+                       R"({"success":false,"error":"Device is low on memory; try again"})");
+    return;
+  }
+  chunk_writer::ChunkWriter writer(request, buffer, CHUNK_BYTES);
+  serializeJson(doc, writer);
+  writer.finish();
+  allocator->deallocate(buffer);
 }
 
 void WebDeviceDashboard::send_success_(AsyncWebServerRequest *request, const char *message) {
@@ -1073,62 +1106,61 @@ void WebDeviceDashboard::handle_temperature_slots_(AsyncWebServerRequest *reques
     this->send_error_(request, 404, "No temperature slots");
     return;
   }
-  std::string body;
+  // Up to 64 slots with their labels: past what build_json takes, so it goes out a chunk at a time.
+  JsonDocument doc(this->json_allocator_());
   const bool read = this->run_on_loop_([&]() {
-    body = this->temperature_slots_json_(scan);
+    write_temperature_slots_(doc.to<JsonObject>(), scan);
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  request->send(200, "application/json", body.c_str());
+  this->send_doc_(request, doc);
 }
 
 // What a forget or an assign edits is the saved table, so that is what a row describes; `name`
 // and `running_address` are what this boot's sensor is until the reboot.
-std::string WebDeviceDashboard::temperature_slots_json_(dallas_scan::DallasScan *scan) {
-  return json::build_json([scan](JsonObject root) {
-    const bool writable = scan->can_save();
-    root["max_slots"] = scan->max_sensors();
-    root["reboot_required"] = scan->reboot_required();
-    // Not the rows' can_forget: offsets and labels alone are something to forget for every slot.
-    root["can_forget_all"] = writable && scan->can_forget(-1);
-    // Floats, which print to their own precision: 0.1f as a double would print 0.100000001.
-    root["max_offset"] = dallas_scan::DallasScan::MAX_OFFSET;
-    root["offset_step"] = dallas_scan::DallasScan::OFFSET_STEP;
-    // Its presence tells the page this firmware keeps labels.
-    const bool labels = scan->labels_supported();
-    if (labels)
-      root["max_label_length"] = panel_text::LABEL_MAX_LENGTH;
-    JsonArray slots = root["slots"].to<JsonArray>();
-    size_t rows = std::max(scan->used_slots(), scan->saved_slots());
-    // A free slot past them may hold an offset or a label for the sensor that takes it.
-    for (size_t slot = rows; slot < scan->max_sensors(); slot++) {
-      if (scan->offset(slot) != 0.0f || !scan->label(slot).empty())
-        rows = slot + 1;
+void WebDeviceDashboard::write_temperature_slots_(JsonObject root, dallas_scan::DallasScan *scan) {
+  const bool writable = scan->can_save();
+  root["max_slots"] = scan->max_sensors();
+  root["reboot_required"] = scan->reboot_required();
+  // Not the rows' can_forget: offsets and labels alone are something to forget for every slot.
+  root["can_forget_all"] = writable && scan->can_forget(-1);
+  // Floats, which print to their own precision: 0.1f as a double would print 0.100000001.
+  root["max_offset"] = dallas_scan::DallasScan::MAX_OFFSET;
+  root["offset_step"] = dallas_scan::DallasScan::OFFSET_STEP;
+  // Its presence tells the page this firmware keeps labels.
+  const bool labels = scan->labels_supported();
+  if (labels)
+    root["max_label_length"] = panel_text::LABEL_MAX_LENGTH;
+  JsonArray slots = root["slots"].to<JsonArray>();
+  size_t rows = std::max(scan->used_slots(), scan->saved_slots());
+  // A free slot past them may hold an offset or a label for the sensor that takes it.
+  for (size_t slot = rows; slot < scan->max_sensors(); slot++) {
+    if (scan->offset(slot) != 0.0f || !scan->label(slot).empty())
+      rows = slot + 1;
+  }
+  for (size_t slot = 0; slot < rows; slot++) {
+    JsonObject entry = slots.add<JsonObject>();
+    entry["slot"] = slot + 1;
+    entry["name"] = scan->slot_name(slot);
+    const uint64_t saved = scan->saved_address(slot);
+    entry["free"] = saved == 0 && !scan->pinned(slot);
+    entry["listed"] = scan->pinned(slot);
+    if (saved != 0)
+      entry["address"] = rom_text(saved);
+    entry["can_forget"] = writable && scan->can_forget(slot);
+    const bool pending = scan->slot_pending(slot);
+    entry["pending"] = pending;
+    if (const uint64_t running = scan->address(slot); pending && running != 0)
+      entry["running_address"] = rom_text(running);
+    if (!scan->pinned(slot)) {
+      entry["offset"] = scan->offset(slot);
+      if (labels)
+        entry["label"] = scan->label(slot);
     }
-    for (size_t slot = 0; slot < rows; slot++) {
-      JsonObject entry = slots.add<JsonObject>();
-      entry["slot"] = slot + 1;
-      entry["name"] = scan->slot_name(slot);
-      const uint64_t saved = scan->saved_address(slot);
-      entry["free"] = saved == 0 && !scan->pinned(slot);
-      entry["listed"] = scan->pinned(slot);
-      if (saved != 0)
-        entry["address"] = rom_text(saved);
-      entry["can_forget"] = writable && scan->can_forget(slot);
-      const bool pending = scan->slot_pending(slot);
-      entry["pending"] = pending;
-      if (const uint64_t running = scan->address(slot); pending && running != 0)
-        entry["running_address"] = rom_text(running);
-      if (!scan->pinned(slot)) {
-        entry["offset"] = scan->offset(slot);
-        if (labels)
-          entry["label"] = scan->label(slot);
-      }
-    }
-  });
+  }
 }
 
 // What a forget or an assign answers once the saved table is written: whether it now waits for a
@@ -1795,33 +1827,34 @@ void WebDeviceDashboard::handle_virtual_inputs_(AsyncWebServerRequest *request) 
     this->send_error_(request, 404, "No virtual inputs");
     return;
   }
-  std::string body;
+  // Every input with its label and the rules on it, which nothing bounds: past what build_json
+  // takes, so it goes out a chunk at a time.
+  JsonDocument doc(this->json_allocator_());
   const bool read = this->run_on_loop_([&]() {
-    body = json::build_json([inputs](JsonObject root) {
-      root["max_inputs"] = inputs->max_inputs();
-      root["max_delay"] = virtual_inputs::MAX_DELAY_S;
-      root["can_save"] = inputs->can_save() && inputs->file_loaded();
-      JsonArray rows = root["inputs"].to<JsonArray>();
-      for (size_t slot = 0; slot < inputs->max_inputs(); slot++) {
-        if (inputs->configured(slot))
-          write_virtual_input_(rows.add<JsonObject>(), inputs, slot);
-      }
-      JsonArray sources = root["sources"].to<JsonArray>();
-      for (const auto *sensor : inputs->sources()) {
-        JsonObject entry = sources.add<JsonObject>();
-        char buf[OBJECT_ID_MAX_LEN];
-        entry["object_id"] = sensor->get_object_id_to(buf).str();
-        entry["name"] = sensor->get_name_progmem().ram_ref().str();
-        entry["label"] = input_label(*sensor);
-      }
-    });
+    JsonObject root = doc.to<JsonObject>();
+    root["max_inputs"] = inputs->max_inputs();
+    root["max_delay"] = virtual_inputs::MAX_DELAY_S;
+    root["can_save"] = inputs->can_save() && inputs->file_loaded();
+    JsonArray rows = root["inputs"].to<JsonArray>();
+    for (size_t slot = 0; slot < inputs->max_inputs(); slot++) {
+      if (inputs->configured(slot))
+        write_virtual_input_(rows.add<JsonObject>(), inputs, slot);
+    }
+    JsonArray sources = root["sources"].to<JsonArray>();
+    for (const auto *sensor : inputs->sources()) {
+      JsonObject entry = sources.add<JsonObject>();
+      char buf[OBJECT_ID_MAX_LEN];
+      entry["object_id"] = sensor->get_object_id_to(buf).str();
+      entry["name"] = sensor->get_name_progmem().ram_ref().str();
+      entry["label"] = input_label(*sensor);
+    }
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  request->send(200, "application/json", body.c_str());
+  this->send_doc_(request, doc);
 }
 
 // POST /api/device/virtual-inputs/save: {"slot": N, "source": "input_1", "on_delay": s, "off_delay": s}.

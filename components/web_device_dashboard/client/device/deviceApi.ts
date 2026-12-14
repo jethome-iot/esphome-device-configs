@@ -48,7 +48,8 @@ export interface DeviceApi {
    *  whole image or stopped being one to go back to. */
   rollback(confirm: ConfirmPayload): Promise<MutationResponse>
   /** GET /temperature-slots — the `dallas_scan` slots; `404` without
-   *  `capabilities.temperature_slots`, `503` when the loop task does not take it. */
+   *  `capabilities.temperature_slots`, `503` when the loop task does not take it or the answer
+   *  does not fit the free memory. */
   temperatureSlots(): Promise<TemperatureSlots>
   /** POST /temperature-slots/forget — requires a confirmation. Empties one slot or every
    *  unlisted one, applied after a reboot (every one also loses its offset and label, at once);
@@ -72,7 +73,8 @@ export interface DeviceApi {
    *  write fails. */
   setTemperatureSlotLabel(payload: SlotLabelPayload): Promise<TemperatureSlotLabelResult>
   /** GET /virtual-inputs — the virtual inputs in use and the inputs they may follow; `404`
-   *  without `capabilities.virtual_inputs`, `503` when the loop task does not take it. */
+   *  without `capabilities.virtual_inputs`, `503` when the loop task does not take it or the
+   *  answer does not fit the free memory. */
   virtualInputs(): Promise<VirtualInputs>
   /** POST /virtual-inputs/save — set up a virtual input or change one, in force at once; `400`
    *  for a bad slot, source or delay, `409` when no slot is free, `503` when it cannot be kept or
