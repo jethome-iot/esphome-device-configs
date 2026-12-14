@@ -159,4 +159,29 @@ TEST(Url, IgnoresAQueryAndFragmentOfTheManifestUrl) {
 
 TEST(Url, LeavesAnEmptyUrlAlone) { EXPECT_EQ(resolve_url(SOURCE, ""), ""); }
 
+TEST(Answer, TakesA200AsAManifest) { EXPECT_EQ(classify_answer(200), ManifestAnswer::MANIFEST); }
+
+TEST(Answer, TakesA404AsNothingPublished) { EXPECT_EQ(classify_answer(404), ManifestAnswer::NOTHING_PUBLISHED); }
+
+TEST(Answer, TakesEveryOtherStatusAsAFailure) {
+  for (const int status : {500, 503, 403, 401, 301, 204, 0, -1}) {
+    SCOPED_TRACE(status);
+    EXPECT_EQ(classify_answer(status), ManifestAnswer::FAILED);
+  }
+}
+
+TEST(Answer, NothingPublishedReadsAsUpToDateWithNothingToInstall) {
+  update::UpdateInfo info;
+  ASSERT_TRUE(parse(MANIFEST, "release", info));
+  set_nothing_published(info, "1.0.0");
+  EXPECT_EQ(info.current_version, "1.0.0");
+  EXPECT_EQ(info.latest_version, "1.0.0");
+  // A stale offer must not survive: perform() installs whatever firmware_url and md5 say.
+  EXPECT_TRUE(info.firmware_url.empty());
+  EXPECT_TRUE(info.md5.empty());
+  EXPECT_TRUE(info.release_url.empty());
+  EXPECT_TRUE(info.title.empty());
+  EXPECT_FALSE(info.summary.empty());
+}
+
 }  // namespace esphome::jethome_manifest::testing

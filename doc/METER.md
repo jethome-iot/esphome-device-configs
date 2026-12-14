@@ -15,9 +15,9 @@ on GPIO15. On this CPU board GPIO15 does not reset the Ethernet PHY, so the firm
 without a reset pin; another CPU board revision needs a check of where its GPIO15 goes first.
 
 The firmware is preliminary and is not published to the update server, so its update check
-fails with an error: the server has no manifest for it. Install it from a GitHub release:
-`jxd-pm380-e1eth-<version>-factory.bin` over USB, or `jxd-pm380-e1eth-<version>-ota.bin` as a
-firmware upload from the web dashboard.
+finds nothing to install and **Firmware update** reads as up to date. Install it from a GitHub
+release: `jxd-pm380-e1eth-<version>-factory.bin` over USB, or
+`jxd-pm380-e1eth-<version>-ota.bin` as a firmware upload from the web dashboard.
 
 ## What it measures
 

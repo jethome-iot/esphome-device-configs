@@ -32,6 +32,23 @@ static bool to_md5(std::string &hash) {
   return true;
 }
 
+ManifestAnswer classify_answer(int status_code) {
+  if (status_code == 200)
+    return ManifestAnswer::MANIFEST;
+  // The server keeps a manifest per device slug once a release reaches it; before that, or for a
+  // slug the pipeline does not upload, there is none, and that is not a fault of the device.
+  if (status_code == 404)
+    return ManifestAnswer::NOTHING_PUBLISHED;
+  return ManifestAnswer::FAILED;
+}
+
+void set_nothing_published(update::UpdateInfo &info, const std::string &current_version) {
+  info = {};
+  info.current_version = current_version;
+  info.latest_version = current_version;
+  info.summary = "No firmware is published for this device";
+}
+
 std::string resolve_url(const std::string &source_url, const std::string &url) {
   if (url.empty() || url.compare(0, 7, "http://") == 0 || url.compare(0, 8, "https://") == 0)
     return url;
