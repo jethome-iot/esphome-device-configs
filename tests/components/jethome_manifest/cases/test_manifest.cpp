@@ -180,6 +180,7 @@ TEST(Answer, NothingPublishedReadsAsUpToDateWithNothingToInstall) {
   EXPECT_TRUE(info.firmware_url.empty());
   EXPECT_TRUE(info.md5.empty());
   EXPECT_TRUE(info.release_url.empty());
+  EXPECT_TRUE(info.title.empty());
   EXPECT_FALSE(info.summary.empty());
 }
 
