@@ -42,6 +42,7 @@ external_components:
       - web_origin_guard
       - loop_job
       - firmware_rollback
+      - chunk_writer
   - source: ../../harness/components
     components: [spi, dir_storage, web_server_base, web_server]
 

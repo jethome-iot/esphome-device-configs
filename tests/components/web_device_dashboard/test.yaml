@@ -50,6 +50,7 @@ external_components:
       - timezone_settings
       - ntp_servers
       - virtual_inputs
+      - chunk_writer
   - source: ../../harness/components
     components: [dir_storage, mqtt, web_server_base, web_server, one_wire_host]
   # web_device_dashboard depends on web_server for the entity REST API its page calls, and

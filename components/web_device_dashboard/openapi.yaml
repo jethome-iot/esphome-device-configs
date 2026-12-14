@@ -666,14 +666,23 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
         "503":
-          description: The loop task did not take the request in time (`Device busy`). Nothing was read.
+          description: >-
+            The loop task did not take the request in time (`Device busy`), or
+            the answer did not fit the free memory (`Device is low on memory;
+            try again`). Nothing changed, and the call can be made again.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
-              example:
-                success: false
-                error: Device busy
+              examples:
+                busy:
+                  value:
+                    success: false
+                    error: Device busy
+                memory:
+                  value:
+                    success: false
+                    error: Device is low on memory; try again
 
   /temperature-slots/forget:
     post:
@@ -1755,14 +1764,23 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
         "503":
-          description: The loop task did not take the request in time (`Device busy`). Nothing was read.
+          description: >-
+            The loop task did not take the request in time (`Device busy`), or
+            the answer did not fit the free memory (`Device is low on memory;
+            try again`). Nothing changed, and the call can be made again.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
-              example:
-                success: false
-                error: Device busy
+              examples:
+                busy:
+                  value:
+                    success: false
+                    error: Device busy
+                memory:
+                  value:
+                    success: false
+                    error: Device is low on memory; try again
 
   /virtual-inputs/save:
     post:

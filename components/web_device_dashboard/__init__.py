@@ -9,7 +9,7 @@ from esphome.core import CORE
 
 CODEOWNERS = ["@jethome-iot"]
 DEPENDENCIES = ["web_server_base", "web_server"]
-AUTO_LOAD = ["web_origin_guard", "loop_job", "firmware_rollback"]
+AUTO_LOAD = ["web_origin_guard", "loop_job", "firmware_rollback", "chunk_writer"]
 
 CONF_BOARD_INFO_ID = "board_info_id"
 CONF_DALLAS_SCAN_ID = "dallas_scan_id"

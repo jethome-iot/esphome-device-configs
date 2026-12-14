@@ -192,6 +192,62 @@ TEST_F(VirtualInputRoutes, EachInputSaysWhatUsesItAndANewOneSkipsASlotARuleNames
   EXPECT_EQ(listed["inputs"][1]["used_by"]["rules"].as<JsonArray>().size(), 0u);
 }
 
+// The list grows with the inputs' labels and the rules on them, which nothing bounds: past the 5 119
+// bytes build_json cuts an answer at, it still arrives whole, two-byte letters and all.
+TEST_F(VirtualInputRoutes, AListPastWhatBuildJsonTakesArrivesWhole) {
+  std::string letters;
+  for (int i = 0; i < 46; i++)
+    letters += "Ж";
+  std::vector<std::string> rules;
+  for (int i = 0; i < 16; i++)
+    rules.push_back(std::to_string(i + 10) + letters);
+  pool().inputs.set_rule_finder([&rules](uint32_t) { return rules; });
+  std::string label;
+  for (int i = 0; i < 24; i++)
+    label += "Щ";
+  for (int slot = 1; slot <= 3; slot++) {
+    ASSERT_EQ(this->save(R"({"slot":)" + std::to_string(slot) + R"(,"source":"in_1"})").code, 200);
+    store().bs.seed(("virtual_input_" + std::to_string(slot)).c_str(), false, label.c_str());
+  }
+  Reply listed = this->get(LIST);
+  ASSERT_EQ(listed.code, 200);
+  ASSERT_GT(listed.body.size(), 5119u);
+  // A chunk at a time: never a block of the answer's size.
+  EXPECT_LE(listed.largest_print, 512u);
+  EXPECT_GE(listed.prints, (listed.body.size() + 511) / 512);
+  JsonArray inputs = listed["inputs"].as<JsonArray>();
+  ASSERT_EQ(inputs.size(), 3u) << listed.body;
+  for (JsonVariant input : inputs) {
+    EXPECT_EQ(input["label"].as<std::string>(), label);
+    ASSERT_EQ(input["used_by"]["rules"].as<JsonArray>().size(), rules.size());
+    EXPECT_EQ(input["used_by"]["rules"][15].as<std::string>(), rules[15]);
+  }
+  EXPECT_EQ(listed["sources"][0]["object_id"].as<std::string>(), "in_1");
+}
+
+// An answer the heap could not hold is a 503 to try again, not a 200 with rows left out: whether
+// the document ran out or the chunk it goes out in did.
+TEST_F(VirtualInputRoutes, AListTheHeapCannotHoldIsUnavailable) {
+  ASSERT_EQ(this->save(R"({"source":"in_1"})").code, 200);
+  CountingAllocator counted;
+  this->dashboard->allocator = &counted;
+  ASSERT_EQ(this->get(LIST).code, 200);
+  EXPECT_EQ(counted.live, 0);
+  const size_t calls = counted.calls;
+  // The first and the last allocation: the document's and the chunk's.
+  for (size_t refused : {size_t{1}, calls}) {
+    CountingAllocator refusing;
+    refusing.refuse_at = refused;
+    this->dashboard->allocator = &refusing;
+    Reply reply = this->get(LIST);
+    EXPECT_EQ(reply.code, 503) << refused;
+    EXPECT_EQ(reply.error(), "Device is low on memory; try again") << refused;
+    EXPECT_EQ(refusing.live, 0) << refused;
+  }
+  this->dashboard->allocator = nullptr;
+  EXPECT_EQ(this->get(LIST).code, 200);
+}
+
 TEST_F(VirtualInputRoutes, AnEditKeepsTheDelaysItLeavesOut) {
   ASSERT_EQ(this->save(R"({"slot":2,"source":"in_1","on_delay":5,"off_delay":10})").code, 200);
   Reply edited = this->save(R"({"slot":2,"source":"in_1","off_delay":20})");

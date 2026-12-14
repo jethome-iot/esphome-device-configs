@@ -1011,7 +1011,7 @@ class TemperatureSlotLabels : public TemperatureSlots {
 
   // storage: file; @p listed gives slot 1 to a YAML sensor; @p mounted false is a partition that
   // did not mount.
-  TestScan &boot_file(std::vector<uint64_t> devices, bool listed = false, bool mounted = true) {
+  TestScan &boot_file(std::vector<uint64_t> devices, bool listed = false, bool mounted = true, size_t slots = 4) {
     auto storage = std::make_unique<dir_storage::DirStorage>();
     storage->set_base_path(this->folder);
     if (mounted)
@@ -1023,7 +1023,7 @@ class TemperatureSlotLabels : public TemperatureSlots {
     this->bus.set_devices(std::move(devices));
     auto scan = std::make_unique<TestScan>();
     scan->set_one_wire_bus(&this->bus);
-    scan->set_max_sensors(4);
+    scan->set_max_sensors(slots);
     scan->set_slot_file(keeper.get(), "dallas_scan_temps");
     if (listed)
       scan->set_sensor(0, &boiler());
@@ -1058,6 +1058,50 @@ class TemperatureSlotLabels : public TemperatureSlots {
   std::vector<std::unique_ptr<dir_storage::DirStorage>> storages;
   std::vector<std::unique_ptr<config_json::ConfigJsonKeeper>> keepers;
 };
+
+// 64 slots, each with a label of 24 two-byte letters: past the 5 119 bytes build_json cuts an
+// answer at, the list still arrives whole.
+TEST_F(TemperatureSlotLabels, AListPastWhatBuildJsonTakesArrivesWhole) {
+  this->boot_file({ROM_A}, false, true, 64);
+  std::string label;
+  for (int i = 0; i < 24; i++)
+    label += "Ж";
+  for (int slot = 1; slot <= 64; slot++)
+    ASSERT_EQ(this->set_label(slot, "\"" + label + "\"").code, 200) << slot;
+  Reply reply = this->get(SLOTS);
+  ASSERT_EQ(reply.code, 200);
+  ASSERT_GT(reply.body.size(), 5119u);
+  // A chunk at a time: never a block of the answer's size.
+  EXPECT_LE(reply.largest_print, 512u);
+  EXPECT_GE(reply.prints, (reply.body.size() + 511) / 512);
+  JsonArray slots = reply["slots"].as<JsonArray>();
+  ASSERT_EQ(slots.size(), 64u) << reply.body;
+  for (JsonVariant slot : slots)
+    EXPECT_EQ(slot["label"].as<std::string>(), label) << slot["slot"].as<int>();
+}
+
+// An answer the heap could not hold is a 503 to try again, not a 200 with slots left out: whether
+// the document ran out or the chunk it goes out in did.
+TEST_F(TemperatureSlotLabels, AListTheHeapCannotHoldIsUnavailable) {
+  this->boot_file({ROM_A, ROM_B});
+  CountingAllocator counted;
+  this->dashboard->allocator = &counted;
+  ASSERT_EQ(this->get(SLOTS).code, 200);
+  EXPECT_EQ(counted.live, 0);
+  const size_t calls = counted.calls;
+  // The first and the last allocation: the document's and the chunk's.
+  for (size_t refused : {size_t{1}, calls}) {
+    CountingAllocator refusing;
+    refusing.refuse_at = refused;
+    this->dashboard->allocator = &refusing;
+    Reply reply = this->get(SLOTS);
+    EXPECT_EQ(reply.code, 503) << refused;
+    EXPECT_EQ(reply.error(), "Device is low on memory; try again") << refused;
+    EXPECT_EQ(refusing.live, 0) << refused;
+  }
+  this->dashboard->allocator = nullptr;
+  EXPECT_EQ(this->get(SLOTS).code, 200);
+}
 
 TEST_F(TemperatureSlotLabels, TheListCarriesTheLengthAndEveryUnlistedSlotsLabel) {
   this->boot_file({ROM_A, ROM_B}, true);

@@ -208,6 +208,9 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   /// Virtual for the same reason: a host build has one task, so nothing crosses on its own
   /// and only a stand-in can refuse a job or count what was handed over.
   virtual bool run_on_loop_(std::function<bool()> &&job);
+  /// Where an answer that grows with the device's config is built, and its chunks: PSRAM when the
+  /// board has it. A seam: the tests stand in one that runs out.
+  virtual ArduinoJson::Allocator *json_allocator_() const;
 #ifdef USE_WEB_DEVICE_DASHBOARD_BOARD_INFO
   void write_board_(JsonObject root);
 #endif
@@ -220,7 +223,7 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   void handle_temperature_slots_assign_(AsyncWebServerRequest *request);
   void handle_temperature_slots_offset_(AsyncWebServerRequest *request);
   void handle_temperature_slots_label_(AsyncWebServerRequest *request);
-  static std::string temperature_slots_json_(dallas_scan::DallasScan *scan);
+  static void write_temperature_slots_(JsonObject root, dallas_scan::DallasScan *scan);
   void send_slot_change_(AsyncWebServerRequest *request, std::string message, bool reboot_required,
                          const char *waits = "; applies after a reboot");
   bool check_slots_writable_(AsyncWebServerRequest *request, dallas_scan::DallasScan *scan);
@@ -262,6 +265,8 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #endif
   void send_error_(AsyncWebServerRequest *request, int code, const char *message);
   void send_success_(AsyncWebServerRequest *request, const char *message);
+  /// 200 with `doc`, a chunk at a time; 503 when a failed allocation cut it short.
+  void send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc);
   void send_status_(AsyncWebServerRequest *request, const char *status, const char *allow, const char *body);
 
   web_server_base::WebServerBase *base_;
