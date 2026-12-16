@@ -795,7 +795,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
     for (const auto &trigger_obj : triggers_array) {
       TriggerConfig trigger;
       if (trigger.deserialize(trigger_obj.as<JsonObject>())) {
-        triggers.push_back(trigger);
+        triggers.push_back(std::move(trigger));
       } else {
         ESP_LOGE(TAG, "Failed to load a trigger from the 'triggers' array");
         return false;
@@ -808,7 +808,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
       ESP_LOGE(TAG, "Failed to load the 'trigger'");
       return false;
     }
-    triggers.push_back(trigger);
+    triggers.push_back(std::move(trigger));
   } else {
     // No trigger or triggers field
     ESP_LOGE(TAG, "Automation config missing 'trigger' or 'triggers' field");
