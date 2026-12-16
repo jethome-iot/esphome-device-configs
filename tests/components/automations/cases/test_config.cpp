@@ -482,9 +482,9 @@ static size_t built_bytes(const AutomationConfig &c) {
   return bytes;
 }
 
-// The counts on the document are what deserialize() builds, so the block that holds it all is known
-// before it asks for any: what it then takes is exactly that with every cron field whole, and less
-// with fewer values.
+// The counts on the document are what deserialize() builds, so the block for its lists and the room
+// for all of it are known before it asks for any: what it then takes is exactly that with every cron
+// field whole, and less with fewer values.
 TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
   // 1 + (1 + 2) + (1 + 7) = 12 conditions, 11 of them members of a group.
   const std::string tree = group("and", "[" + group("or", list(LEAF, 2)) + "," + group("xor", list(LEAF, 7)) + "]");
@@ -516,6 +516,10 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
       // Fewer values than the whole ranges: counted at their most all the same.
       {R"({"name":"Noon","triggers":[)" + std::string(noon) + R"(],"actions":[)" + DELAY + "]}", 1, 1, 0, 0, 1, 0,
        sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), false},
+      // `triggers` wins over the older `trigger`, as deserialize() reads them.
+      {R"({"name":"Both","trigger":)" + std::string(every_second) + R"(,"triggers":[)" + STARTUP + "," + every_second +
+           "," + STARTUP + R"(],"actions":[)" + DELAY + "]}",
+       3, 1, 0, 0, 1, 0, 3 * sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), true},
   };
   for (const Case &c : cases) {
     JsonDocument doc;
@@ -528,6 +532,10 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
     EXPECT_EQ(counts.cron_triggers, c.cron_triggers) << c.json.substr(0, 60);
     EXPECT_EQ(counts.climate_actions, c.climate_actions) << c.json.substr(0, 60);
     EXPECT_EQ(counts.parse_bytes(), c.bytes) << c.json.substr(0, 60);
+    // The lists alone, which the block holds; the cron fields and the climate configs apart.
+    EXPECT_EQ(counts.lists_bytes(),
+              c.bytes - c.cron_triggers * CRON_VALUES_MAX - c.climate_actions * sizeof(ClimateActionConfig))
+        << c.json.substr(0, 60);
     AutomationConfig built;
     ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
     if (c.whole)
@@ -537,6 +545,18 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
   }
   // The six fields at their whole ranges.
   static_assert(CRON_VALUES_MAX == 195);
+
+  // A source that is not a string is no cron trigger and no climate action, in the count as in
+  // deserialize(), which refuses it.
+  JsonDocument odd;
+  ASSERT_EQ(deserializeJson(odd, R"({"name":"Odd","triggers":[{"source":["cron"],"cron":"* * * * * *"}],)"
+                                 R"("actions":[{"source":{"climate":1},"climate":"living-room","type":"turn_on"}]})"),
+            DeserializationError::Ok);
+  const RuleCounts odd_counts = RuleCounts::of(odd.as<JsonObjectConst>());
+  EXPECT_EQ(odd_counts.cron_triggers, 0u);
+  EXPECT_EQ(odd_counts.climate_actions, 0u);
+  AutomationConfig refused;
+  EXPECT_FALSE(refused.deserialize(odd.as<JsonObject>()));
 }
 
 }  // namespace esphome::automations::testing

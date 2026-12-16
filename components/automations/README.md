@@ -245,11 +245,11 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   curl -X POST $A 'http://<device>/files/rename' -d 'old_path=/automations/030.json&new_path=/030.json'
   ```
 - **Any save**, an update that does not grow the rule included, is refused when no block of the
-  memory holds the lists the rule takes together, in the config the editor builds from its body,
-  with its cron triggers' fields and its climate actions, or in the rule built from that, or its
-  name: `Not enough free memory on the device to save this rule`. The editor asks for the config's
-  block before it builds any of it. At the limits the config's lists take 14.5 KiB, and 12.2 KiB
-  more when every trigger is a cron one; the rule's 13.5 KiB.
+  memory holds the lists the rule takes together, in the config the editor builds from its body or
+  in the rule built from that, or its name: `Not enough free memory on the device to save this
+  rule`. The editor asks for the config's block before it builds any of it, and for free memory
+  for its cron triggers' fields and its climate actions as well. At the limits the config's lists
+  take 14.5 KiB and the rule's 13.5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
   its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
@@ -320,9 +320,9 @@ callback, say) they refuse and return false.
 - `has_room_to_save(config, replaced = nullptr)`: whether a save of it keeps the room above,
   counting what the rule it replaces frees, and finds a block that holds the lists its build takes
   together; an update that does not grow it needs only the block
-- `has_block_to_parse(RuleCounts::of(obj))`: whether a block holds what
-  `AutomationConfig::deserialize(obj)` takes together, its lists, cron fields and climate
-  actions, asked before it builds any; `RuleCounts::within_limits()`
+- `has_block_to_parse(RuleCounts::of(obj))`: whether a block holds the lists
+  `AutomationConfig::deserialize(obj)` takes together and the memory has room for all it takes,
+  asked before it builds any; `RuleCounts::within_limits()`
   says whether the document is within the limits
 - `left_on_flash()`: the files the boot left on flash for lack of memory, less those deleted or
   moved out of the folder since; `past_limits()`: those it left because their rule is past the

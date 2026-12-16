@@ -451,6 +451,36 @@ TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
   EXPECT_TRUE(this->files().empty());
 }
 
+// The cron triggers' fields and the climate configs are small allocations of their own: they need
+// free memory, not room in the lists' block.
+TEST_F(Editor, ASaveNeedsFreeMemoryForWhatItsListsHold) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  const std::string every_second = R"({"source":"cron","cron":"* * * * * *"})";
+  const std::string body =
+      R"({"name":"Cron","triggers":[)" + every_second + "," + every_second +
+      R"(,{"source":"inupt"}],"actions":[{"source":"climate","type":"turn_on","climate":"living-room"}]})";
+  const size_t lists = 3 * sizeof(automations::TriggerConfig) + sizeof(automations::ActionConfig);
+  const size_t all = lists + 2 * automations::CRON_VALUES_MAX + sizeof(automations::ClimateActionConfig);
+
+  struct Case {
+    automations::HeapRoom heap;
+    int code;
+  };
+  const std::vector<Case> cases = {
+      {{all, lists - 1}, 507},     // no block for the lists
+      {{all - 1, SIZE_MAX}, 507},  // too little free for all of it
+      {{all, lists}, 400},         // the block for the lists alone, and the room for the rest
+  };
+  for (const Case &c : cases) {
+    this->engine->heap = [heap = c.heap]() { return heap; };
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, c.code) << c.heap.free << " " << c.heap.largest_block << " " << reply.body;
+    EXPECT_EQ(reply.error(), c.code == 507 ? automations::NO_MEMORY_TO_SAVE : "Failed to parse automation config");
+  }
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
 // The files the boot left because their rule is past the limits are listed with those it left for
 // lack of memory, in name order, and hold no add back.
 TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {

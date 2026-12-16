@@ -163,15 +163,19 @@ struct RuleCounts {
   /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
   /// which limit it passes.
   bool within_limits(std::string *past_limit = nullptr) const;
-  /// What AutomationConfig::deserialize() takes for these together: the lists, each reserved at
-  /// its count, a cron trigger's fields at their most, and a climate action's config. A block
-  /// that holds them all holds each as it comes, short only of the few bytes the allocator and a
-  /// shared count add to each, however fragmented the rest; strings aside. Every condition but the
-  /// top one is a member of one group's list.
-  size_t parse_bytes() const {
+  /// What the lists AutomationConfig::deserialize() builds take together, each reserved at its
+  /// count: a block that holds them all holds each as it comes, short only of the few bytes the
+  /// allocator adds to each. Every condition but the top one is a member of one group's list.
+  size_t lists_bytes() const {
     return this->triggers * sizeof(TriggerConfig) + (this->actions + this->else_actions) * sizeof(ActionConfig) +
-           (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig) +
-           this->cron_triggers * CRON_VALUES_MAX + this->climate_actions * sizeof(ClimateActionConfig);
+           (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
+  }
+  /// All deserialize() takes, strings aside: the lists, a cron trigger's fields at their most and a
+  /// climate action's config. These last are small allocations of their own, which any piece of
+  /// free memory takes, so they count toward what is free and not toward the block.
+  size_t parse_bytes() const {
+    return this->lists_bytes() + this->cron_triggers * CRON_VALUES_MAX +
+           this->climate_actions * sizeof(ClimateActionConfig);
   }
 };
 

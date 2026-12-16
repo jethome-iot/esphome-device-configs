@@ -1505,7 +1505,8 @@ bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const A
 }
 
 bool AutomationStorage::has_block_to_parse(const RuleCounts &counts) const {
-  return this->heap_().largest_block >= counts.parse_bytes();
+  const HeapRoom heap = this->heap_();
+  return heap.largest_block >= counts.lists_bytes() && heap.free >= counts.parse_bytes();
 }
 
 // The block a file's text is read into, its parse gone before the services start.

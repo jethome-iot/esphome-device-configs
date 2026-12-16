@@ -104,8 +104,9 @@ class AutomationStorage : public Component {
   /// rule takes no room. Any save needs a block that holds the lists its build reserves together,
   /// and one for its name. Asked before the names are compared, which copies the name twice.
   bool has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced = nullptr) const;
-  /// Whether a block of the internal heap holds the lists a config of `counts` takes, together:
-  /// asked before AutomationConfig::deserialize() builds them, where new would abort. Any task.
+  /// Whether a block of the internal heap holds the lists a config of `counts` takes, together,
+  /// and the heap has room for all it takes: asked before AutomationConfig::deserialize() builds
+  /// it, where new would abort. Any task.
   bool has_block_to_parse(const RuleCounts &counts) const;
   /// The files the boot left on flash for lack of memory, unread, less those deleted or moved out
   /// of the folder since: none of their rules runs, and an add or a rename is refused while any
