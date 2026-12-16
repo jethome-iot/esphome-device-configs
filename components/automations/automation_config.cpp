@@ -713,8 +713,9 @@ namespace {
 // The conditions a condition holds as deserialize builds them: itself and, in a group, its members.
 void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
   counts.conditions++;
-  const ConditionType type = EnumUtils::string_to_condition_type(condition["type"] | "");
-  if (type != ConditionType::AND && type != ConditionType::OR && type != ConditionType::XOR)
+  // Read in place: a copy of the text would be a block as long as the value.
+  const std::string_view type = condition["type"] | "";
+  if (type != "and" && type != "or" && type != "xor")
     return;
   const JsonArrayConst members = condition["conditions"].as<JsonArrayConst>();
   counts.largest_group = std::max(counts.largest_group, members.size());
