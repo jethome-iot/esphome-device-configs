@@ -737,13 +737,27 @@ bool within(size_t count, size_t limit, const char *what, std::string *past_limi
 // nothing.
 RuleCounts RuleCounts::of(JsonObjectConst obj) {
   RuleCounts counts;
+  // Sources read in place, as the condition's type is.
+  auto is = [](JsonVariantConst element, std::string_view source) {
+    return std::string_view(element["source"] | "") == source;
+  };
   // The older format's one `trigger` is one.
-  if (!obj["triggers"].isNull())
-    counts.triggers = obj["triggers"].as<JsonArrayConst>().size();
-  else if (!obj["trigger"].isNull())
+  if (!obj["triggers"].isNull()) {
+    const JsonArrayConst triggers = obj["triggers"].as<JsonArrayConst>();
+    counts.triggers = triggers.size();
+    for (JsonVariantConst trigger : triggers)
+      counts.cron_triggers += is(trigger, "cron");
+  } else if (!obj["trigger"].isNull()) {
     counts.triggers = 1;
-  counts.actions = obj["actions"].as<JsonArrayConst>().size();
-  counts.else_actions = obj["else_actions"].as<JsonArrayConst>().size();
+    counts.cron_triggers = is(obj["trigger"], "cron");
+  }
+  const JsonArrayConst actions = obj["actions"].as<JsonArrayConst>();
+  const JsonArrayConst else_actions = obj["else_actions"].as<JsonArrayConst>();
+  counts.actions = actions.size();
+  counts.else_actions = else_actions.size();
+  for (const JsonArrayConst &branch : {actions, else_actions})
+    for (JsonVariantConst action : branch)
+      counts.climate_actions += is(action, "climate");
   if (!obj["condition"].isNull())
     count_conditions(obj["condition"].as<JsonObjectConst>(), counts);
   return counts;

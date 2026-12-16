@@ -467,24 +467,55 @@ static size_t member_capacity(const ConditionConfig &condition) {
   return members;
 }
 
-// The counts on the document are the lists deserialize() builds, so the block that holds them all is
-// known before it asks for any: what it then reserves takes exactly that.
+// What a built config holds that parse_bytes() counts: its lists, its cron fields, its climate
+// configs.
+static size_t built_bytes(const AutomationConfig &c) {
+  size_t bytes = c.triggers.capacity() * sizeof(TriggerConfig) +
+                 (c.actions.capacity() + c.else_actions.capacity()) * sizeof(ActionConfig) +
+                 member_capacity(c.condition) * sizeof(ConditionConfig);
+  for (const TriggerConfig &t : c.triggers)
+    bytes += t.cron_seconds.capacity() + t.cron_minutes.capacity() + t.cron_hours.capacity() +
+             t.cron_days_of_month.capacity() + t.cron_months.capacity() + t.cron_days_of_week.capacity();
+  for (const std::vector<ActionConfig> *branch : {&c.actions, &c.else_actions})
+    for (const ActionConfig &a : *branch)
+      bytes += a.climate != nullptr ? sizeof(ClimateActionConfig) : 0;
+  return bytes;
+}
+
+// The counts on the document are what deserialize() builds, so the block that holds it all is known
+// before it asks for any: what it then takes is exactly that with every cron field whole, and less
+// with fewer values.
 TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
   // 1 + (1 + 2) + (1 + 7) = 12 conditions, 11 of them members of a group.
   const std::string tree = group("and", "[" + group("or", list(LEAF, 2)) + "," + group("xor", list(LEAF, 7)) + "]");
+  const char *const every_second = R"({"source":"cron","cron":"* * * * * *"})";
+  const char *const noon = R"({"source":"cron","cron":"0 0 12 * * *"})";
+  const char *const climate = R"({"source":"climate","type":"turn_on","climate":"living-room"})";
   struct Case {
     std::string json;
-    size_t triggers, actions, else_actions, conditions, bytes;
+    size_t triggers, actions, else_actions, conditions, cron_triggers, climate_actions, bytes;
+    bool whole;  // every cron field holds its whole range
   };
   const std::vector<Case> cases = {
-      {many(9, 5, 3, tree), 9, 5, 3, 12,
-       9 * sizeof(TriggerConfig) + 8 * sizeof(ActionConfig) + 11 * sizeof(ConditionConfig)},
-      {many(1, 2, 70), 1, 2, 70, 0, sizeof(TriggerConfig) + 72 * sizeof(ActionConfig)},
+      {many(9, 5, 3, tree), 9, 5, 3, 12, 0, 0,
+       9 * sizeof(TriggerConfig) + 8 * sizeof(ActionConfig) + 11 * sizeof(ConditionConfig), true},
+      {many(1, 2, 70), 1, 2, 70, 0, 0, 0, sizeof(TriggerConfig) + 72 * sizeof(ActionConfig), true},
       // A member list on a condition that is not a group builds nothing.
-      {many(1, 1, 0, R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 5) + "}"), 1, 1, 0, 1,
-       sizeof(TriggerConfig) + sizeof(ActionConfig)},
-      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0,
-       sizeof(TriggerConfig) + sizeof(ActionConfig)},
+      {many(1, 1, 0, R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 5) + "}"), 1, 1, 0, 1, 0, 0,
+       sizeof(TriggerConfig) + sizeof(ActionConfig), true},
+      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0, 0,
+       0, sizeof(TriggerConfig) + sizeof(ActionConfig), true},
+      {R"({"name":"Old cron","trigger":)" + std::string(every_second) + R"(,"actions":[)" + climate + "]}", 1, 1, 0, 0,
+       1, 1, sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig) + sizeof(ClimateActionConfig), true},
+      // Two cron triggers and a startup one; a climate action in each branch and a delay.
+      {R"({"name":"Cron","triggers":[)" + std::string(every_second) + "," + every_second + "," + STARTUP +
+           R"(],"actions":[)" + climate + "," + DELAY + R"(],"else_actions":[)" + climate + "]}",
+       3, 2, 1, 0, 2, 2,
+       3 * sizeof(TriggerConfig) + 2 * CRON_VALUES_MAX + 3 * sizeof(ActionConfig) + 2 * sizeof(ClimateActionConfig),
+       true},
+      // Fewer values than the whole ranges: counted at their most all the same.
+      {R"({"name":"Noon","triggers":[)" + std::string(noon) + R"(],"actions":[)" + DELAY + "]}", 1, 1, 0, 0, 1, 0,
+       sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), false},
   };
   for (const Case &c : cases) {
     JsonDocument doc;
@@ -494,15 +525,18 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
     EXPECT_EQ(counts.actions, c.actions) << c.json.substr(0, 60);
     EXPECT_EQ(counts.else_actions, c.else_actions) << c.json.substr(0, 60);
     EXPECT_EQ(counts.conditions, c.conditions) << c.json.substr(0, 60);
-    EXPECT_EQ(counts.lists_bytes(), c.bytes) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.cron_triggers, c.cron_triggers) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.climate_actions, c.climate_actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.parse_bytes(), c.bytes) << c.json.substr(0, 60);
     AutomationConfig built;
     ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
-    EXPECT_EQ(built.triggers.capacity() * sizeof(TriggerConfig) +
-                  (built.actions.capacity() + built.else_actions.capacity()) * sizeof(ActionConfig) +
-                  member_capacity(built.condition) * sizeof(ConditionConfig),
-              counts.lists_bytes())
-        << c.json.substr(0, 60);
+    if (c.whole)
+      EXPECT_EQ(built_bytes(built), counts.parse_bytes()) << c.json.substr(0, 60);
+    else
+      EXPECT_LT(built_bytes(built), counts.parse_bytes()) << c.json.substr(0, 60);
   }
+  // The six fields at their whole ranges.
+  static_assert(CRON_VALUES_MAX == 195);
 }
 
 }  // namespace esphome::automations::testing
