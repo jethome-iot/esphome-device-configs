@@ -1,5 +1,8 @@
 #include "automation_config.h"
 #include <algorithm>
+#include <bit>
+#include <cctype>
+#include <string_view>
 #include <utility>
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -14,16 +17,28 @@ static const char *const TAG = "automations";
 // pending item instead of scheduling one, which would strand the run forever. Stay one below.
 static constexpr uint32_t MAX_DELAY_MS = SCHEDULER_DONT_RUN - 1;
 
-// Safe integer parsing without exceptions - returns true if parsing succeeded
-static bool safe_parse_uint8(const std::string &str, uint8_t &out) {
-  if (str.empty())
-    return false;
-  char *end;
-  int64_t val = strtol(str.c_str(), &end, 10);
-  if (end == str.c_str() || *end != '\0' || val < 0 || val > 255) {
-    return false;
+// A number in a cron field, read as strtol reads one: white space and a sign before the digits,
+// nothing after them; 0 to 255.
+static bool safe_parse_uint8(std::string_view text, uint8_t &out) {
+  size_t i = 0;
+  while (i < text.size() && isspace(static_cast<unsigned char>(text[i])))
+    i++;
+  bool negative = false;
+  if (i < text.size() && (text[i] == '+' || text[i] == '-')) {
+    negative = text[i] == '-';
+    i++;
   }
-  out = static_cast<uint8_t>(val);
+  if (i == text.size())
+    return false;
+  uint32_t value = 0;
+  for (; i < text.size(); i++) {
+    if (text[i] < '0' || text[i] > '9')
+      return false;
+    value = std::min<uint32_t>(value * 10 + static_cast<uint32_t>(text[i] - '0'), 256);
+  }
+  if (value > 255 || (negative && value != 0))
+    return false;
+  out = static_cast<uint8_t>(value);
   return true;
 }
 
@@ -146,14 +161,14 @@ static std::string serialize_cron_field(const std::vector<uint8_t> &values, uint
 
 // One member of a cron field: *, */N, X-Y, X-Y/N or N. Anything else, or a value outside the
 // field, refuses the member: skipping it would store a rule that runs at other times than written.
-static bool parse_cron_part(const std::string &part, uint8_t min_val, uint8_t max_val, std::vector<uint8_t> &result) {
+static bool parse_cron_part(std::string_view part, uint8_t min_val, uint8_t max_val, uint64_t &values) {
   if (part.empty())
     return false;
 
-  std::string base_part = part;
+  std::string_view base_part = part;
   uint8_t step = 1;
   const size_t slash_pos = part.find('/');
-  if (slash_pos != std::string::npos) {
+  if (slash_pos != std::string_view::npos) {
     base_part = part.substr(0, slash_pos);
     if (!safe_parse_uint8(part.substr(slash_pos + 1), step) || step == 0)
       return false;
@@ -163,7 +178,7 @@ static bool parse_cron_part(const std::string &part, uint8_t min_val, uint8_t ma
   uint8_t range_end = max_val;
   if (base_part != "*") {
     const size_t dash_pos = base_part.find('-');
-    if (dash_pos != std::string::npos) {
+    if (dash_pos != std::string_view::npos) {
       if (!safe_parse_uint8(base_part.substr(0, dash_pos), range_start) ||
           !safe_parse_uint8(base_part.substr(dash_pos + 1), range_end))
         return false;
@@ -176,30 +191,32 @@ static bool parse_cron_part(const std::string &part, uint8_t min_val, uint8_t ma
       return false;
   }
 
-  for (uint8_t i = range_start; i <= range_end; i += step) {
-    result.push_back(i);
-    // Prevent overflow when i + step > 255
-    if (i > range_end - step && step > 1)
-      break;
-  }
+  for (unsigned i = range_start; i <= range_end; i += step)
+    values |= uint64_t{1} << i;
   return true;
 }
 
-// A whole field: comma-separated members, sorted and unique.
-static bool deserialize_cron_field(const std::string &field, uint8_t min_val, uint8_t max_val,
+// A whole field: comma-separated members, sorted and unique. Read into the set of its values, so
+// it holds each once however often its members repeat it: no field is longer than its range.
+static bool deserialize_cron_field(std::string_view field, uint8_t min_val, uint8_t max_val,
                                    std::vector<uint8_t> &result) {
+  static_assert(sizeof(uint64_t) * 8 > 60, "the set holds every second");
   result.clear();
+  uint64_t values = 0;
   size_t start = 0;
-  while (start <= field.length()) {
+  while (start <= field.size()) {
     size_t comma_pos = field.find(',', start);
-    if (comma_pos == std::string::npos)
-      comma_pos = field.length();
-    if (!parse_cron_part(field.substr(start, comma_pos - start), min_val, max_val, result))
+    if (comma_pos == std::string_view::npos)
+      comma_pos = field.size();
+    if (!parse_cron_part(field.substr(start, comma_pos - start), min_val, max_val, values))
       return false;
     start = comma_pos + 1;
   }
-  std::sort(result.begin(), result.end());
-  result.erase(std::unique(result.begin(), result.end()), result.end());
+  result.reserve(static_cast<size_t>(std::popcount(values)));
+  for (unsigned i = min_val; i <= max_val; i++) {
+    if ((values >> i) & 1)
+      result.push_back(static_cast<uint8_t>(i));
+  }
   return true;
 }
 
@@ -293,26 +310,34 @@ bool TriggerConfig::deserialize(const JsonObject &obj) {
       break;
     }
     case SourceTrigger::CRON: {
-      if (obj["cron"].isNull())
+      // Read where the document holds it: a copy of the text, or of each field, would be one more
+      // block of its length. Nothing but a string reads as six fields.
+      if (!obj["cron"].is<const char *>())
         return false;
+      const JsonString cron = obj["cron"].as<JsonString>();
+      const std::string_view cron_str(cron.c_str(), cron.size());
 
-      std::string cron_str = obj["cron"].as<std::string>();
-
-      // Parse space-separated cron string: "seconds minutes hours days_of_month months days_of_week"
-      std::vector<std::string> fields;
+      // "seconds minutes hours days_of_month months days_of_week", a space apart; any past the
+      // sixth are only counted.
+      std::string_view fields[6];
+      size_t field_count = 0;
       size_t start = 0;
       size_t space_pos;
-      while ((space_pos = cron_str.find(' ', start)) != std::string::npos) {
-        fields.push_back(cron_str.substr(start, space_pos - start));
+      while ((space_pos = cron_str.find(' ', start)) != std::string_view::npos) {
+        if (field_count < 6)
+          fields[field_count] = cron_str.substr(start, space_pos - start);
+        field_count++;
         start = space_pos + 1;
       }
       // Last field
-      if (start < cron_str.length()) {
-        fields.push_back(cron_str.substr(start));
+      if (start < cron_str.size()) {
+        if (field_count < 6)
+          fields[field_count] = cron_str.substr(start);
+        field_count++;
       }
 
-      if (fields.size() != 6) {
-        ESP_LOGE(TAG, "Invalid cron format, expected 6 fields but got %u", static_cast<unsigned>(fields.size()));
+      if (field_count != 6) {
+        ESP_LOGE(TAG, "Invalid cron format, expected 6 fields but got %u", static_cast<unsigned>(field_count));
         return false;
       }
 
@@ -322,7 +347,7 @@ bool TriggerConfig::deserialize(const JsonObject &obj) {
           !deserialize_cron_field(fields[3], 1, 31, cron_days_of_month) ||
           !deserialize_cron_field(fields[4], 1, 12, cron_months) ||
           !deserialize_cron_field(fields[5], 1, 7, cron_days_of_week)) {
-        ESP_LOGE(TAG, "Invalid cron '%s': a field cannot be read", cron_str.c_str());
+        ESP_LOGE(TAG, "Invalid cron '%s': a field cannot be read", cron.c_str());
         return false;
       }
 
@@ -330,7 +355,7 @@ bool TriggerConfig::deserialize(const JsonObject &obj) {
       // "always": refuse the rule rather than store that.
       if (cron_seconds.empty() || cron_minutes.empty() || cron_hours.empty() || cron_days_of_month.empty() ||
           cron_months.empty() || cron_days_of_week.empty()) {
-        ESP_LOGE(TAG, "Invalid cron '%s': a field matches no value (would never fire)", cron_str.c_str());
+        ESP_LOGE(TAG, "Invalid cron '%s': a field matches no value (would never fire)", cron.c_str());
         return false;
       }
 

@@ -46,6 +46,60 @@ TEST(CronField, RefusesTheWrongNumberOfFields) {
   EXPECT_FALSE(load(R"({"source":"cron"})", t));
 }
 
+// A field holds each of its values once, however often its members repeat them: a list of
+// wildcards is no longer than the field's range, where it used to take a vector of every value each
+// member named before the repeats were dropped.
+TEST(CronField, HoldsEachValueOnce) {
+  std::string stars = "*";
+  for (int i = 0; i < 2000; i++)
+    stars += ",*";
+  TriggerConfig t;
+  ASSERT_TRUE(load_cron(stars + " * * * * *", t));
+  EXPECT_EQ(t.cron_seconds.size(), 61u);
+  EXPECT_EQ(t.cron_seconds.capacity(), 61u);
+  EXPECT_EQ(t.cron_string(), "* * * * * *");
+
+  TriggerConfig some;
+  ASSERT_TRUE(load_cron("30,0,30,0-0 */20,40 * * * *", some));
+  EXPECT_EQ(some.cron_seconds, (std::vector<uint8_t>{0, 30}));
+  EXPECT_EQ(some.cron_seconds.capacity(), 2u);
+  EXPECT_EQ(some.cron_minutes, (std::vector<uint8_t>{0, 20, 40}));
+  EXPECT_EQ(some.cron_string(), "0,30 */20 * * * *");
+}
+
+// A number is read as before: white space and a sign ahead of the digits, leading zeros, and
+// nothing after them.
+TEST(CronField, ReadsANumberAsBefore) {
+  EXPECT_EQ(round_trip("+5 * * * * *"), "5 * * * * *");
+  EXPECT_EQ(round_trip("0-+5 * * * * *"), "0-5 * * * * *");
+  // A minus is a range's.
+  EXPECT_EQ(round_trip("-0 * * * * *"), "<refused>");
+  EXPECT_EQ(round_trip("\\t7 * * * * *"), "7 * * * * *");
+  EXPECT_EQ(round_trip("0000000000009 * * * * *"), "9 * * * * *");
+  EXPECT_EQ(round_trip("*/+15 * * * * *"), "*/15 * * * * *");
+  EXPECT_EQ(round_trip("+ * * * * *"), "<refused>");
+  EXPECT_EQ(round_trip("5x * * * * *"), "<refused>");
+  EXPECT_EQ(round_trip("*/256 * * * * *"), "<refused>");
+  EXPECT_EQ(round_trip("*/99999999999 * * * * *"), "<refused>");
+}
+
+// Fields past the sixth are counted, not kept, and refuse the trigger; a field with nothing in it
+// does too.
+TEST(CronField, RefusesFieldsPastTheSixth) {
+  std::string many = "*";
+  for (int i = 0; i < 500; i++)
+    many += " *";
+  EXPECT_EQ(round_trip(many.c_str()), "<refused>");
+  EXPECT_EQ(round_trip("0  0 0 * * *"), "<refused>");
+  EXPECT_EQ(round_trip(" 0 0 0 * * *"), "<refused>");
+  // A space at the end starts no field.
+  EXPECT_EQ(round_trip("0 0 0 * * * "), "0 0 0 * * *");
+  for (const char *other : {"5", "true", "[\"* * * * * *\"]"}) {
+    TriggerConfig t;
+    EXPECT_FALSE(load((R"({"source":"cron","cron":)" + std::string(other) + "}").c_str(), t)) << other;
+  }
+}
+
 TEST(CronPreset, IsKeptOnlyWhenTheFileHasOne) {
   TriggerConfig with;
   ASSERT_TRUE(load(R"({"source":"cron","cron":"0 0 6 * * *","cron_preset":"daily"})", with));
