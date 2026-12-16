@@ -309,7 +309,7 @@ callback, say) they refuse and return false.
   written before the rule is put in place, the folder made again if it is gone, so a refused add
   leaves nothing behind
 - `update_automation(id, config, &error, persisted = nullptr)`, the same, the room weighed only when
-  the rule grows, and files waiting on flash refuse it only when it moves the rule to another file;
+  the rule grows and the block for its longest list on any update, and files waiting on flash refuse it only when it moves the rule to another file;
   a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
   rename left the old file whole, neither removed nor blanked: the rule comes back under its old
   name at the next boot

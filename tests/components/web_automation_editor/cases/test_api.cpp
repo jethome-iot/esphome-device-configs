@@ -380,9 +380,6 @@ TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {
   EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, before.body);
 }
 
-// The files the boot left on flash are named in the list and the export, so a client shows them
-// without the log; while any waits an add or a rename is refused, as the engine refuses it, and
-// nothing is written. The file API drops them without the editor: the names follow the folder.
 // A rule with these many triggers, actions, else actions and members of an `and`.
 static std::string many(size_t triggers, size_t actions, size_t else_actions, size_t members) {
   auto list = [](const char *item, size_t count) {
@@ -487,6 +484,9 @@ TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {
             "renaming a rule");
 }
 
+// The files the boot left on flash are named in the list and the export, so a client shows them
+// without the log; while any waits an add or a rename is refused, as the engine refuses it, and
+// nothing is written. The file API drops them without the editor: the names follow the folder.
 TEST_F(Editor, TheFilesLeftOnFlashAreListedAndHoldAddsBack) {
   const uint32_t id = this->create(PORCH_LIGHT);
   ASSERT_GT(id, 0u);

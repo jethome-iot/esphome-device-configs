@@ -176,8 +176,10 @@ paths:
             The save would leave the device too little memory, or the memory has
             no block for the longest list the rule builds, or it is an add, or an
             update that moves the rule to another file, while files the boot left
-            on flash for lack of memory wait (`not_loaded` in `/list`): the next
-            boot might load one of them in its place. Nothing changed. An update
+            on flash for lack of memory wait: the next boot might load one of
+            them in its place. `not_loaded` in `/list` names them with the files
+            past the rule limits, which hold an add back only at 255 rules; the
+            reason counts only the former. Nothing changed. An update
             that holds no more than the rule it replaces takes no room, but still
             needs that block.
           content:
@@ -593,6 +595,7 @@ components:
           $ref: "#/components/schemas/Mode"
         triggers:
           type: array
+          maxItems: 64
           description: Any of them fires the rule.
           items:
             $ref: "#/components/schemas/Trigger"
@@ -600,10 +603,12 @@ components:
           $ref: "#/components/schemas/Condition"
         actions:
           type: array
+          maxItems: 128
           items:
             $ref: "#/components/schemas/Action"
         else_actions:
           type: array
+          maxItems: 128
           description: Run instead of `actions` when the condition is false.
           items:
             $ref: "#/components/schemas/Action"
@@ -693,7 +698,9 @@ components:
           type: number
         conditions:
           type: array
-          description: For `and`, `or`, `xor`; nested freely.
+          description: >-
+            For `and`, `or`, `xor`, and nested: 64 conditions in a rule's
+            condition at most, every group and member counted.
           items:
             $ref: "#/components/schemas/Condition"
 

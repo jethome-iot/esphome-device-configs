@@ -114,8 +114,8 @@ A rule holds at most 64 triggers, 128 actions and 128 more for when its conditio
 conditions, every group and member counted, so that no list of it needs a larger piece of memory
 than the device keeps. The editor refuses a larger rule with the limit it passes, `More than 64
 triggers`. A rule an older firmware saved past them stays on flash at boot and does not run: the
-editor lists its file with the rules left for lack of memory, but it holds back no other rule and
-no add. Delete it, or cut it down to the limits, over the file API.
+editor lists its file with the rules left for lack of memory, but it holds back no other rule, and
+no add until the rules and such files make 255. Delete it, or cut it down to the limits, over the file API.
 
 A thermostat is named by its id, which a rename leaves as it is, and a preset by its key. A
 rule naming a thermostat or a preset that is not there cannot be saved. One that loses it —
