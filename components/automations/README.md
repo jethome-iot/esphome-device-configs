@@ -248,7 +248,8 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   memory holds the lists the rule takes together, in the config the editor builds from its body or
   in the rule built from that, or its name: `Not enough free memory on the device to save this
   rule`. The editor asks for the config's block before it builds any of it, and for free memory
-  for its cron triggers' fields and its climate actions as well. At the limits the config's lists
+  for all the config takes, its cron triggers' fields and its climate actions with the lists, on
+  any save as well. At the limits the config's lists
   take 14.5 KiB and the rule's 13.5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document

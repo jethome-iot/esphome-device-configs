@@ -92,6 +92,8 @@ TEST(CronField, RefusesFieldsPastTheSixth) {
   EXPECT_EQ(round_trip(many.c_str()), "<refused>");
   EXPECT_EQ(round_trip("0  0 0 * * *"), "<refused>");
   EXPECT_EQ(round_trip(" 0 0 0 * * *"), "<refused>");
+  // Six fields, the second of them empty.
+  EXPECT_EQ(round_trip("0  0 * * *"), "<refused>");
   // A space at the end starts no field.
   EXPECT_EQ(round_trip("0 0 0 * * * "), "0 0 0 * * *");
   for (const char *other : {"5", "true", "[\"* * * * * *\"]"}) {

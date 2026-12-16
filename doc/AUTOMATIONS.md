@@ -103,8 +103,8 @@ and a virtual input set up in that slot starts them again.
 The rules share the device's internal memory with the network, the web server and the API. A
 save that would leave too little of it is refused, `Not enough free memory on the device to save
 this rule`; a save in the editor that switches a rule off or cuts it down is refused for that only
-when the memory has no single piece left that holds the rule's lists together, and otherwise when
-its file cannot be written, the memory unable to hold the file's document included. The switch on
+when the memory has no single piece left that holds the rule's lists together, or too little free
+to read the rule at all, and otherwise when its file cannot be written, the memory unable to hold the file's document included. The switch on
 the display is put back when its file cannot be written. At boot, the rules that do
 not fit stay on flash, not loaded, and do not run: the editor lists their files, and no rule can be
 added or renamed until they are dealt with, by deleting other rules and restarting, or by deleting
