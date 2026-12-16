@@ -157,8 +157,9 @@ struct RuleCounts {
   /// which limit it passes.
   bool within_limits(std::string *past_limit = nullptr) const;
   /// What the lists AutomationConfig::deserialize() builds take together, each reserved at its
-  /// count: a block that holds them all holds each as it comes, however fragmented the rest. Every
-  /// condition but the top one is a member of one group's list.
+  /// count: a block that holds them all holds each as it comes, short only of the few bytes the
+  /// allocator adds to each, however fragmented the rest. Every condition but the top one is a
+  /// member of one group's list.
   size_t lists_bytes() const {
     return this->triggers * sizeof(TriggerConfig) + (this->actions + this->else_actions) * sizeof(ActionConfig) +
            (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
