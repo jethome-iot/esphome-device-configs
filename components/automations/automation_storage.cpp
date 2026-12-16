@@ -1502,6 +1502,10 @@ bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const A
   return free >= SAVE_HEAP_KEEP_BYTES + need;
 }
 
+bool AutomationStorage::has_block_to_parse(const RuleCounts &counts) const {
+  return this->heap_().largest_block >= counts.largest_block();
+}
+
 // The block a file's text is read into, its parse gone before the services start.
 static_assert(MAX_FILE_BYTES < LOAD_HEAP_FLOOR_BLOCK, "the boot's block holds the largest file it reads");
 #ifdef USE_ESP32

@@ -711,14 +711,15 @@ void AutomationConfig::serialize(JsonObject &obj) const {
 namespace {
 
 // The conditions a condition holds as deserialize builds them: itself and, in a group, its members.
-size_t count_conditions(JsonObjectConst condition) {
-  size_t count = 1;
+void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
+  counts.conditions++;
   const ConditionType type = EnumUtils::string_to_condition_type(condition["type"] | "");
   if (type != ConditionType::AND && type != ConditionType::OR && type != ConditionType::XOR)
-    return count;
-  for (JsonVariantConst member : condition["conditions"].as<JsonArrayConst>())
-    count += count_conditions(member.as<JsonObjectConst>());
-  return count;
+    return;
+  const JsonArrayConst members = condition["conditions"].as<JsonArrayConst>();
+  counts.largest_group = std::max(counts.largest_group, members.size());
+  for (JsonVariantConst member : members)
+    count_conditions(member.as<JsonObjectConst>(), counts);
 }
 
 bool within(size_t count, size_t limit, const char *what, std::string *past_limit) {
@@ -731,29 +732,37 @@ bool within(size_t count, size_t limit, const char *what, std::string *past_limi
   return false;
 }
 
-// Counted on the document before anything is built, so a rule past them asks the heap for nothing.
-bool within_limits(JsonObjectConst obj, std::string *past_limit) {
+}  // namespace
+
+// Counted on the document before anything is built, so a rule past the limits asks the heap for
+// nothing.
+RuleCounts RuleCounts::of(JsonObjectConst obj) {
+  RuleCounts counts;
   // The older format's one `trigger` is one.
-  size_t triggers = 0;
   if (!obj["triggers"].isNull())
-    triggers = obj["triggers"].as<JsonArrayConst>().size();
+    counts.triggers = obj["triggers"].as<JsonArrayConst>().size();
   else if (!obj["trigger"].isNull())
-    triggers = 1;
-  const size_t conditions = obj["condition"].isNull() ? 0 : count_conditions(obj["condition"].as<JsonObjectConst>());
-  return within(triggers, MAX_TRIGGERS, "triggers", past_limit) &&
-         within(obj["actions"].as<JsonArrayConst>().size(), MAX_ACTIONS, "actions", past_limit) &&
-         within(obj["else_actions"].as<JsonArrayConst>().size(), MAX_ACTIONS, "else actions", past_limit) &&
-         within(conditions, MAX_CONDITIONS, "conditions", past_limit);
+    counts.triggers = 1;
+  counts.actions = obj["actions"].as<JsonArrayConst>().size();
+  counts.else_actions = obj["else_actions"].as<JsonArrayConst>().size();
+  if (!obj["condition"].isNull())
+    count_conditions(obj["condition"].as<JsonObjectConst>(), counts);
+  return counts;
 }
 
-}  // namespace
+bool RuleCounts::within_limits(std::string *past_limit) const {
+  return within(this->triggers, MAX_TRIGGERS, "triggers", past_limit) &&
+         within(this->actions, MAX_ACTIONS, "actions", past_limit) &&
+         within(this->else_actions, MAX_ACTIONS, "else actions", past_limit) &&
+         within(this->conditions, MAX_CONDITIONS, "conditions", past_limit);
+}
 
 bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limit) {
   // Not as<std::string>() on anything else: it would write out a whole object or array as text.
   if (!obj["name"].is<const char *>()) {
     return false;
   }
-  if (!within_limits(obj, past_limit))
+  if (!RuleCounts::of(obj).within_limits(past_limit))
     return false;
 
   id = obj["id"] | 0u;  // Optional: old files won't have it, default to 0 (unassigned)

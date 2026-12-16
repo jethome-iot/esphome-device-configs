@@ -104,6 +104,9 @@ class AutomationStorage : public Component {
   /// rule takes no room. Any save needs a block for the longest list its build holds, and for its
   /// name. Asked before the names are compared, which copies the name twice.
   bool has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced = nullptr) const;
+  /// Whether a block of the internal heap holds the longest list a config of `counts` takes:
+  /// asked before AutomationConfig::deserialize() builds it, where new would abort. Any task.
+  bool has_block_to_parse(const RuleCounts &counts) const;
   /// The files the boot left on flash for lack of memory, unread, less those deleted or moved out
   /// of the folder since: none of their rules runs, and an add or a rename is refused while any
   /// waits. Loop task: it looks at the folder.

@@ -345,10 +345,20 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       this->send_error_(request, too_long);
       return;
     }
-    // The limits are counted on the document first: a rule past them builds nothing.
+    // The lists are counted on the document first: a rule past the limits builds nothing, and one
+    // within them builds its lists only where a block holds the longest.
+    const automations::RuleCounts counts = automations::RuleCounts::of(doc.as<JsonObjectConst>());
     std::string past_limit;
-    if (!config.deserialize(doc.as<JsonObject>(), &past_limit)) {
-      this->send_error_(request, past_limit.empty() ? "Failed to parse automation config" : past_limit);
+    if (!counts.within_limits(&past_limit)) {
+      this->send_error_(request, past_limit);
+      return;
+    }
+    if (!this->storage_->has_block_to_parse(counts)) {
+      this->send_error_(request, automations::NO_MEMORY_TO_SAVE, 507);
+      return;
+    }
+    if (!config.deserialize(doc.as<JsonObject>())) {
+      this->send_error_(request, "Failed to parse automation config");
       return;
     }
   }

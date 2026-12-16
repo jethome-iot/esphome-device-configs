@@ -459,4 +459,41 @@ TEST(RuleLimits, EveryConditionOfTheTreeCounts) {
   EXPECT_EQ(past_limit, "");
 }
 
+// The counts on the document are the lists deserialize() builds, so the block it takes is known
+// before it asks for one: the longest list, a group's members counted on their own.
+TEST(RuleLimits, TheCountsGiveTheBlockTheConfigTakes) {
+  // 1 + (1 + 2) + (1 + 7) = 12 conditions; the group of 7 is the largest.
+  const std::string tree = group("and", "[" + group("or", list(LEAF, 2)) + "," + group("xor", list(LEAF, 7)) + "]");
+  struct Case {
+    std::string json;
+    size_t triggers, actions, else_actions, conditions, largest_group, block;
+  };
+  const std::vector<Case> cases = {
+      {many(9, 5, 3, tree), 9, 5, 3, 12, 7,
+       std::max({9 * sizeof(TriggerConfig), 5 * sizeof(ActionConfig), 7 * sizeof(ConditionConfig)})},
+      {many(1, 2, 70), 1, 2, 70, 0, 0, std::max(sizeof(TriggerConfig), 70 * sizeof(ActionConfig))},
+      {many(1, 1, 0, group("and", list(LEAF, 40))), 1, 1, 0, 41, 40,
+       std::max(sizeof(TriggerConfig), 40 * sizeof(ConditionConfig))},
+      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0, 0,
+       std::max(sizeof(TriggerConfig), sizeof(ActionConfig))},
+  };
+  for (const Case &c : cases) {
+    JsonDocument doc;
+    ASSERT_EQ(deserializeJson(doc, c.json), DeserializationError::Ok);
+    const RuleCounts counts = RuleCounts::of(doc.as<JsonObjectConst>());
+    EXPECT_EQ(counts.triggers, c.triggers) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.actions, c.actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.else_actions, c.else_actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.conditions, c.conditions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.largest_group, c.largest_group) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.largest_block(), c.block) << c.json.substr(0, 60);
+    // What deserialize() builds from it is no larger.
+    AutomationConfig built;
+    ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
+    EXPECT_LE(built.triggers.capacity() * sizeof(TriggerConfig), counts.largest_block());
+    EXPECT_LE(std::max(built.actions.capacity(), built.else_actions.capacity()) * sizeof(ActionConfig),
+              counts.largest_block());
+  }
+}
+
 }  // namespace esphome::automations::testing

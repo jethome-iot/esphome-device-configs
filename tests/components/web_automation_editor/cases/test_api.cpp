@@ -424,6 +424,35 @@ TEST_F(Editor, ARulePastTheLimitsIs400WithTheLimit) {
   EXPECT_EQ(this->files(), std::vector<std::string>{"many.json"});
 }
 
+// A body within the limits builds its lists only where a block holds the longest: asked on the
+// counts before the config is built, so a heap without one answers 507 rather than abort. A body
+// past the limits is refused with the limit whatever the heap.
+TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  std::string body = many(automations::MAX_TRIGGERS, 1, 1, 1);
+  const size_t last = body.rfind(R"({"source":"startup"})");
+  body.replace(last, 20, R"({"source":"inupt"})");
+  const size_t block = automations::MAX_TRIGGERS * sizeof(automations::TriggerConfig);
+  ASSERT_GT(block, sizeof(automations::ActionConfig));
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block - 1}; };
+  Reply reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block}; };
+  reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "Failed to parse automation config");
+
+  this->engine->heap = []() { return automations::HeapRoom{SIZE_MAX, 0}; };
+  reply = this->post("save", many(automations::MAX_TRIGGERS + 1, 1, 1, 1));
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "More than 64 triggers");
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
 // The files the boot left because their rule is past the limits are listed with those it left for
 // lack of memory, in name order, and hold no add back.
 TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {
