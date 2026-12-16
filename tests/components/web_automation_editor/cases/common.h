@@ -61,6 +61,7 @@ class TestEngine : public automations::AutomationStorage {
     this->automations_.clear();
     this->config_storage_.clear();
     this->left_on_flash_.clear();
+    this->past_limits_.clear();
     this->undeletable.clear();
     this->heap = nullptr;
   }
@@ -69,6 +70,8 @@ class TestEngine : public automations::AutomationStorage {
   automations::HeapRoom heap_() const override { return this->heap ? this->heap() : AutomationStorage::heap_(); }
   // What a boot short of heap leaves of a file: its name, the file unread.
   void leave_on_flash(const std::string &filename) { this->left_on_flash_.push_back(filename); }
+  // What a boot leaves of a file whose rule is past the limits: its name, the file as it was.
+  void leave_past_the_limits(const std::string &filename) { this->past_limits_.push_back(filename); }
   // Rule files the flash refuses to unlink, by basename, as a full or failing partition does.
   std::vector<std::string> undeletable;
   // A rule read from its file as a boot reads it, past the checks a save makes: one an older

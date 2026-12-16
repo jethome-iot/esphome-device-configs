@@ -383,6 +383,81 @@ TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {
 // The files the boot left on flash are named in the list and the export, so a client shows them
 // without the log; while any waits an add or a rename is refused, as the engine refuses it, and
 // nothing is written. The file API drops them without the editor: the names follow the folder.
+// A rule with these many triggers, actions, else actions and members of an `and`.
+static std::string many(size_t triggers, size_t actions, size_t else_actions, size_t members) {
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += std::string(i > 0 ? "," : "") + item;
+    return out + "]";
+  };
+  return R"({"name":"Many","triggers":)" + list(R"({"source":"startup"})", triggers) +
+         R"(,"condition":{"type":"and","conditions":)" + list(R"({"type":"input","object_id":"in_1"})", members) +
+         R"(},"actions":)" + list(R"({"source":"delay","delay_ms":1000})", actions) + R"(,"else_actions":)" +
+         list(R"({"source":"delay","delay_ms":1000})", else_actions) + "}";
+}
+
+// A rule past the engine's limits is refused with the limit it passes, and nothing is written; one
+// at every limit is saved.
+TEST_F(Editor, ARulePastTheLimitsIs400WithTheLimit) {
+  using automations::MAX_ACTIONS;
+  using automations::MAX_CONDITIONS;
+  using automations::MAX_TRIGGERS;
+  struct Case {
+    std::string body;
+    const char *error;
+  };
+  const std::vector<Case> cases = {
+      {many(MAX_TRIGGERS + 1, 1, 1, 1), "More than 64 triggers"},
+      {many(1, MAX_ACTIONS + 1, 1, 1), "More than 128 actions"},
+      {many(1, 1, MAX_ACTIONS + 1, 1), "More than 128 else actions"},
+      {many(1, 1, 1, MAX_CONDITIONS), "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    Reply refused = this->post("save", c.body);
+    EXPECT_EQ(refused.code, 400) << c.error;
+    EXPECT_EQ(refused.error(), c.error);
+  }
+  EXPECT_TRUE(this->files().empty());
+  Reply saved = this->post("save", many(MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, MAX_CONDITIONS - 1));
+  EXPECT_EQ(saved.code, 200) << saved.body;
+  EXPECT_EQ(this->files(), std::vector<std::string>{"many.json"});
+}
+
+// The files the boot left because their rule is past the limits are listed with those it left for
+// lack of memory, in name order, and hold no add back.
+TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {
+  ASSERT_GT(this->create(PORCH_LIGHT), 0u);
+  for (const char *name : {"a_past.json", "c_past.json"}) {
+    std::ofstream file(this->rules() + "/" + name);
+    file << PORCH_LIGHT;
+    this->engine->leave_past_the_limits(name);
+  }
+  for (const char *route : {"list", "export"}) {
+    Reply reply = this->get(route);
+    ASSERT_EQ(reply.code, 200) << route;
+    ASSERT_EQ(reply.json["not_loaded"].size(), 2u) << reply.body;
+    EXPECT_EQ(reply.json["not_loaded"][0].as<std::string>(), "a_past.json");
+    EXPECT_EQ(reply.json["not_loaded"][1].as<std::string>(), "c_past.json");
+  }
+  Reply saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 200) << saved.body;
+
+  {
+    std::ofstream file(this->rules() + "/b_waits.json");
+    file << PORCH_LIGHT;
+  }
+  this->engine->leave_on_flash("b_waits.json");
+  Reply listed = this->get("list");
+  ASSERT_EQ(listed.json["not_loaded"].size(), 3u) << listed.body;
+  EXPECT_EQ(listed.json["not_loaded"][1].as<std::string>(), "b_waits.json");
+  saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before adding or "
+            "renaming a rule");
+}
+
 TEST_F(Editor, TheFilesLeftOnFlashAreListedAndHoldAddsBack) {
   const uint32_t id = this->create(PORCH_LIGHT);
   ASSERT_GT(id, 0u);

@@ -138,6 +138,13 @@ struct ActionConfig {
   bool deserialize(const JsonObject &obj);
 };
 
+// What one rule may hold. Each list is one block of the heap, in the config and again in its build;
+// at these counts a rule's blocks fit, beside its file's text, the block the boot keeps
+// (automation_storage.cpp checks it for the ESP32).
+static constexpr size_t MAX_TRIGGERS = 64;
+static constexpr size_t MAX_ACTIONS = 128;    // in `actions`, and again in `else_actions`
+static constexpr size_t MAX_CONDITIONS = 64;  // in the condition, every group and member counted
+
 struct AutomationConfig {
   uint32_t id{0};  // Unique ID, assigned by AutomationStorage (0 = not yet assigned)
   std::string name;
@@ -154,7 +161,9 @@ struct AutomationConfig {
   optional<uint64_t> last_run_ms;
 
   void serialize(JsonObject &obj) const;
-  bool deserialize(const JsonObject &obj);
+  /// Refuses a rule past MAX_TRIGGERS, MAX_ACTIONS or MAX_CONDITIONS before building any of it;
+  /// `past_limit`, when given, then says which, and stays empty for any other refusal.
+  bool deserialize(const JsonObject &obj, std::string *past_limit = nullptr);
   /// About what the config holds on the heap: itself, its strings and its vectors.
   size_t heap_bytes() const;
   /// What the config holds of its own: the same less its file name and its build error, which the

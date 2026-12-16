@@ -124,7 +124,10 @@ paths:
         form: a form-encoded body is parsed into fields by the server and answered
         `Empty request body`. A name is text of at most 48 characters, counted
         as characters, without control characters; a longer one is refused
-        before the rest of the body (`Name is longer than 48 characters`). Names collide by the file name they spell before it is cut to fit
+        before the rest of the body (`Name is longer than 48 characters`). A
+        rule past the engine's limits, 64 triggers, 128 actions and 128 else
+        actions, 64 conditions, is refused before it is built, with the limit it
+        passes (`More than 64 triggers`). Names collide by the file name they spell before it is cut to fit
         (`Porch light` and `porch-LIGHT` are one, and so are `Свет` and
         `СВЕТ`), and a name another rule owns,
         or one with a control character, is refused with the reason. So is a
@@ -133,7 +136,7 @@ paths:
         (`Action 1: thermostat "attic" not found`), and one with a `condition`
         trigger and no condition (`Trigger 1: no condition to watch`). The
         engine's other refusals
-        — the rule limit, a file the loader had refused under that name, a call
+        — 255 rules reached, a file the loader had refused under that name, a call
         from inside a running rule — come back as `Failed to create automation`
         / `Failed to update automation`.
       requestBody:
@@ -170,11 +173,13 @@ paths:
                 error: Request body over 16 KiB
         "507":
           description: >-
-            The save would leave the device too little memory, or it is an add,
-            or an update that moves the rule to another file, while files the
-            boot left on flash wait (`not_loaded` in `/list`): the next boot
-            might load one of them in its place. Nothing changed. An update that
-            holds no more than the rule it replaces takes no room.
+            The save would leave the device too little memory, or the memory has
+            no block for the longest list the rule builds, or it is an add, or an
+            update that moves the rule to another file, while files the boot left
+            on flash for lack of memory wait (`not_loaded` in `/list`): the next
+            boot might load one of them in its place. Nothing changed. An update
+            that holds no more than the rule it replaces takes no room, but still
+            needs that block.
           content:
             application/json:
               schema:
@@ -305,8 +310,9 @@ paths:
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
         file rule by rule through `/save`, with the `id` dropped so each is created.
-        A rule the boot left on flash for lack of memory is not in it: its file
-        stays on the device, and `not_loaded` names it. The rule ids are read
+        A rule the boot left on flash, for lack of memory or past the engine's
+        limits, is not in it: its file stays on the device, and `not_loaded`
+        names it. The rule ids are read
         first, then the rules a few at a time, sent as they are read. A loop task that does not take the ids is `503`; once
         they are read the status is `200`, and a loop task that stops taking
         the reads or a part that does not fit the free memory ends the body
@@ -451,8 +457,8 @@ components:
     BadRequest:
       description: >-
         Bad request — a missing `id`, a body that is empty, not JSON or not a
-        rule, a name past 48 characters or one another rule owns, or a refusal
-        from the engine.
+        rule, a rule past the engine's limits, a name past 48 characters or one
+        another rule owns, or a refusal from the engine.
       content:
         application/json:
           schema:
@@ -800,10 +806,10 @@ components:
     NotLoaded:
       type: array
       description: >-
-        The files the boot left on flash for lack of memory, less those deleted
-        or moved out of the folder since: their rules do not run, and an add or
-        a rename is refused while any waits. `[]` when none; absent from older
-        firmware.
+        The files the boot left on flash, for lack of memory or because their
+        rule is past the engine's limits, less those deleted or moved out of the
+        folder since: their rules do not run, and an add or a rename is refused
+        while any waits for memory. `[]` when none; absent from older firmware.
       items:
         type: string
       example: [030.json]

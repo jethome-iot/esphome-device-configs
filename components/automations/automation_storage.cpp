@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <iterator>
 #include <sys/stat.h>
 #include "esphome/components/case_fold/case_fold.h"
 #include "esphome/components/switch_hold/switch_hold.h"
@@ -175,7 +176,7 @@ void AutomationStorage::setup() {
       if (read == FolderRead::CUT_SHORT)
         ESP_LOGE(TAG, "Reading '%s' failed midway: the files it did not reach are not loaded", folder_path.c_str());
       for (const std::string &filename : filenames) {
-        if (this->config_storage_.size() + this->left_on_flash_.size() >= MAX_AUTOMATIONS) {
+        if (this->config_storage_.size() + this->left_on_flash_.size() + this->past_limits_.size() >= MAX_AUTOMATIONS) {
           ESP_LOGE(TAG, "More than %u automations in '%s'; ignoring '%s' and any after it",
                    static_cast<unsigned>(MAX_AUTOMATIONS), folder_path.c_str(), filename.c_str());
           full = true;
@@ -199,10 +200,13 @@ void AutomationStorage::setup() {
           this->leave_on_flash_(filename);
           continue;
         }
-        bool no_memory = false;
-        if (!this->load_automation_from_file_(path, &no_memory)) {
-          if (no_memory)
+        NotLoaded why = NotLoaded::REFUSED;
+        if (!this->load_automation_from_file_(path, &why)) {
+          if (why == NotLoaded::NO_MEMORY)
             this->leave_on_flash_(filename);
+          // No heap loads it, so it holds back none of the files after it.
+          if (why == NotLoaded::PAST_LIMITS)
+            this->past_limits_.push_back(filename);
           continue;
         }
         // What the rule keeps, its file's text and parse gone, and what its build will hold.
@@ -714,7 +718,8 @@ RunResult AutomationStorage::run_automation(uint32_t id) {
 }
 
 uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::string *error) {
-  if (this->config_storage_.size() >= MAX_AUTOMATIONS) {
+  // The files past the limits keep their places at the next boot: more would leave rules out.
+  if (this->config_storage_.size() + this->past_limits().size() >= MAX_AUTOMATIONS) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
              static_cast<unsigned>(MAX_AUTOMATIONS));
     return 0;
@@ -982,6 +987,9 @@ void AutomationStorage::reset_all_() {
   for (const std::string &filename : this->left_on_flash_)
     this->delete_file_(filename);
   this->left_on_flash_.clear();
+  for (const std::string &filename : this->past_limits_)
+    this->delete_file_(filename);
+  this->past_limits_.clear();
   this->next_id_ = 1;
   ESP_LOGD(TAG, "All automations removed");
 }
@@ -1104,7 +1112,7 @@ bool AutomationStorage::ensure_directory_exists_(const std::string &path) {
   return false;
 }
 
-bool AutomationStorage::load_automation_from_file_(const std::string &filepath, bool *no_memory) {
+bool AutomationStorage::load_automation_from_file_(const std::string &filepath, NotLoaded *why) {
   FILE *file = fopen(filepath.c_str(), "r");
   if (file == nullptr) {
     ESP_LOGW(TAG, "Failed to open file: %s", filepath.c_str());
@@ -1133,13 +1141,20 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath, 
   DeserializationError error = deserializeJson(doc, json_data.get());
   if (error) {
     ESP_LOGE(TAG, "JSON parse error in %s: %s", filepath.c_str(), error.c_str());
-    if (no_memory != nullptr)
-      *no_memory = error == DeserializationError::NoMemory;
+    if (why != nullptr && error == DeserializationError::NoMemory)
+      *why = NotLoaded::NO_MEMORY;
     return false;
   }
 
   AutomationConfig config;
-  if (!config.deserialize(doc.as<JsonObject>())) {
+  std::string past_limit;
+  if (!config.deserialize(doc.as<JsonObject>(), &past_limit)) {
+    if (!past_limit.empty()) {
+      ESP_LOGW(TAG, "%s left on flash: %s", filepath.c_str(), past_limit.c_str());
+      if (why != nullptr)
+        *why = NotLoaded::PAST_LIMITS;
+      return false;
+    }
     ESP_LOGE(TAG, "Failed to deserialize automation from %s", filepath.c_str());
     return false;
   }
@@ -1453,23 +1468,55 @@ HeapRoom AutomationStorage::heap_() const {
   return heap;
 }
 
+// The longest list of members a group holds, at any depth.
+static size_t largest_group(const ConditionConfig &condition) {
+  size_t largest = condition.sub_conditions.size();
+  for (const ConditionConfig &sub : condition.sub_conditions)
+    largest = std::max(largest, largest_group(sub));
+  return largest;
+}
+
+// The largest block a save asks for once its config is built: the longest list its build holds, each
+// reserved at its size, or the name, which its key copies.
+static size_t largest_block_to_save(const AutomationConfig &config) {
+  return std::max({config.name.size() + 1, config.triggers.size() * sizeof(CompiledTrigger),
+                   std::max(config.actions.size(), config.else_actions.size()) * sizeof(CompiledAction),
+                   largest_group(config.condition) * sizeof(CompiledCondition)});
+}
+
 bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced) const {
+  const HeapRoom heap = this->heap_();
+  // new aborts on a block the heap does not have, whatever the total: a rule that does not grow is
+  // built beside the one it replaces all the same.
+  if (heap.largest_block < largest_block_to_save(config))
+    return false;
   // One that holds no more than the rule it replaces takes no room, as for a schedule: a rule can
   // always be switched off or cut down. What the engine gives a rule, its file name and its build
   // error, counts on neither side: the config has none of it until it is stored.
   if (replaced != nullptr && config.own_heap_bytes() <= replaced->own_heap_bytes())
     return true;
-  const HeapRoom heap = this->heap_();
   // What it replaces goes once it is stored; saturating, as a heap with no end reads SIZE_MAX.
   const size_t freed = replaced != nullptr ? replaced->own_heap_bytes() : 0;
   const size_t free = heap.free > SIZE_MAX - freed ? SIZE_MAX : heap.free + freed;
   const size_t need = SAVE_HEAP_FACTOR * config.heap_bytes();
-  // The name is the longest string a save holds, and its key copies it once more.
-  return free >= SAVE_HEAP_KEEP_BYTES + need && heap.largest_block > config.name.size();
+  return free >= SAVE_HEAP_KEEP_BYTES + need;
 }
 
 // The block a file's text is read into, its parse gone before the services start.
 static_assert(MAX_FILE_BYTES < LOAD_HEAP_FLOOR_BLOCK, "the boot's block holds the largest file it reads");
+#ifdef USE_ESP32
+// A rule at every limit asks for no block the boot does not keep: its config's lists side by side
+// with its file's text, and its build's once the text is gone. The sizes are the ESP32's; the
+// host's are larger and its heap has no floor.
+static_assert(MAX_FILE_BYTES + 1 + MAX_TRIGGERS * sizeof(TriggerConfig) + 2 * MAX_ACTIONS * sizeof(ActionConfig) +
+                      MAX_CONDITIONS * sizeof(ConditionConfig) <=
+                  LOAD_HEAP_FLOOR_BLOCK,
+              "a rule at the limits fits the boot's block beside its file's text");
+static_assert(MAX_TRIGGERS * sizeof(CompiledTrigger) + 2 * MAX_ACTIONS * sizeof(CompiledAction) +
+                      MAX_CONDITIONS * sizeof(CompiledCondition) <=
+                  LOAD_HEAP_FLOOR_BLOCK,
+              "a rule at the limits is built within the boot's block");
+#endif
 
 bool AutomationStorage::has_room_to_load_(size_t to_build) const {
   const HeapRoom heap = this->heap_();
@@ -1481,44 +1528,76 @@ void AutomationStorage::leave_on_flash_(const std::string &filename) {
   this->left_on_flash_.push_back(filename);
 }
 
-// The file API deletes them, or moves them out, without the engine: the folder says which still wait.
-// One pass over it rather than a lookup for each name; the list is in name order, as the boot read it.
-const std::vector<std::string> &AutomationStorage::left_on_flash() {
-  std::vector<std::string> &left = this->left_on_flash_;
-  if (left.empty())
-    return left;
+// Marks the name in a list of them in name order.
+static void mark_there(const std::vector<std::string> &names, std::vector<bool> &there, const char *name) {
+  const auto found = std::lower_bound(names.begin(), names.end(), name,
+                                      [](const std::string &entry, const char *key) { return entry < key; });
+  if (found != names.end() && *found == name)
+    there[found - names.begin()] = true;
+}
+
+static void keep_there(std::vector<std::string> &names, const std::vector<bool> &there) {
+  size_t kept = 0;
+  for (size_t i = 0; i < names.size(); i++) {
+    if (!there[i])
+      continue;
+    // A string moved onto itself is left empty.
+    if (kept != i)
+      names[kept] = std::move(names[i]);
+    kept++;
+  }
+  names.resize(kept);
+}
+
+// The file API deletes them, or moves them out, without the engine: the folder says which are still
+// there. One pass over it for both lists rather than a lookup for each name; each list is in name
+// order, as the boot read it.
+void AutomationStorage::prune_not_loaded_() {
+  if (this->left_on_flash_.empty() && this->past_limits_.empty())
+    return;
   errno = 0;
   DIR *dir = opendir(this->get_folder_path_().c_str());
   if (dir == nullptr) {
     // A folder deleted over the file API took them with it; any other failure says nothing.
-    if (errno == ENOENT)
-      left.clear();
-    return left;
+    if (errno == ENOENT) {
+      this->left_on_flash_.clear();
+      this->past_limits_.clear();
+    }
+    return;
   }
-  std::vector<bool> there(left.size(), false);
+  std::vector<bool> left_there(this->left_on_flash_.size(), false);
+  std::vector<bool> past_there(this->past_limits_.size(), false);
   errno = 0;
   while (struct dirent *entry = readdir(dir)) {
-    const auto found = std::lower_bound(left.begin(), left.end(), entry->d_name,
-                                        [](const std::string &name, const char *key) { return name < key; });
-    if (found != left.end() && *found == entry->d_name)
-      there[found - left.begin()] = true;
+    mark_there(this->left_on_flash_, left_there, entry->d_name);
+    mark_there(this->past_limits_, past_there, entry->d_name);
   }
   // readdir ends on an error as at the end: a pass cut short saw only part of the folder.
   const bool read_whole = errno == 0;
   closedir(dir);
   if (!read_whole)
-    return left;
-  size_t kept = 0;
-  for (size_t i = 0; i < left.size(); i++) {
-    if (!there[i])
-      continue;
-    // A string moved onto itself is left empty.
-    if (kept != i)
-      left[kept] = std::move(left[i]);
-    kept++;
-  }
-  left.resize(kept);
-  return left;
+    return;
+  keep_there(this->left_on_flash_, left_there);
+  keep_there(this->past_limits_, past_there);
+}
+
+const std::vector<std::string> &AutomationStorage::left_on_flash() {
+  this->prune_not_loaded_();
+  return this->left_on_flash_;
+}
+
+const std::vector<std::string> &AutomationStorage::past_limits() {
+  this->prune_not_loaded_();
+  return this->past_limits_;
+}
+
+std::vector<std::string> AutomationStorage::not_loaded() {
+  this->prune_not_loaded_();
+  std::vector<std::string> names;
+  names.reserve(this->left_on_flash_.size() + this->past_limits_.size());
+  std::merge(this->left_on_flash_.begin(), this->left_on_flash_.end(), this->past_limits_.begin(),
+             this->past_limits_.end(), std::back_inserter(names));
+  return names;
 }
 
 std::string AutomationStorage::files_wait_reason() {
@@ -1549,8 +1628,11 @@ void AutomationStorage::dump_config() {
   }
   ESP_LOGCONFIG(TAG, "  Time source: %s", YESNO(this->rtc_ != nullptr));
   ESP_LOGCONFIG(TAG, "  Total: %u", static_cast<unsigned>(this->config_storage_.size()));
-  if (!this->left_on_flash().empty())
+  this->prune_not_loaded_();
+  if (!this->left_on_flash_.empty())
     ESP_LOGCONFIG(TAG, "  Left on flash for lack of memory: %u", static_cast<unsigned>(this->left_on_flash_.size()));
+  if (!this->past_limits_.empty())
+    ESP_LOGCONFIG(TAG, "  Left on flash past the rule limits: %u", static_cast<unsigned>(this->past_limits_.size()));
 
   const auto &configs = this->config_storage_.get_all_configs();
   for (size_t i = 0; i < configs.size(); i++) {

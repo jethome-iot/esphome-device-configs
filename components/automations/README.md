@@ -68,6 +68,13 @@ of it. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
+A rule holds at most 64 triggers, 128 actions in `actions` and 128 in `else_actions`, and 64
+conditions, every group and every member counted. These keep each list a rule builds to a block the
+memory the engine keeps can give (see Memory). A rule past one is refused whole, before any of it is
+built: a save with the limit it passes, `More than 64 triggers`, `More than 128 actions`, `More
+than 128 else actions` or `More than 64 conditions`, and at boot its file stays on flash (see
+Memory).
+
 | Key                 | Values                                                                      |
 | ------------------- | --------------------------------------------------------------------------- |
 | `triggers[].source` | `input` (`press`, `release`, `click`, `state_change`), `switch` (`turn_on`, `turn_off`, `state_change`), `temperature` — any numeric sensor, despite the key (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`, in the sensor's unit), `cron`, `startup`, `condition` |
@@ -216,6 +223,12 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   The log names each file, `dump_config` counts them, and the editor's `list` and `export` name
   them under `not_loaded`. A file that is empty or over 16 KiB is refused whole without being read,
   and holds back no other.
+- **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
+  its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
+  and `not_loaded` names it with the others. No memory loads it, so it holds back no other file
+  and no add; it keeps its place among the 255 rules, and an add is refused once the rules and such
+  files make 255. Delete it, or move it out of the folder, as below, or cut it down to the limits
+  over the file API; it loads at the next boot.
 - **While files wait on flash** an add or a rename is refused, since the rule would take a place
   before some of them at the next boot, or its own after them: `N saved rules were not loaded for
   lack of memory; delete them, or make room and restart, before adding or renaming a rule`, or
@@ -231,6 +244,9 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   curl -X POST $A 'http://<device>/files/delete' -d 'path=/automations/030.json'
   curl -X POST $A 'http://<device>/files/rename' -d 'old_path=/automations/030.json&new_path=/030.json'
   ```
+- **Any save**, an update that does not grow the rule included, is refused when no block of the
+  memory holds the longest list the rule's build takes, or its name: `Not enough free memory on the
+  device to save this rule`. At the limits that list is 5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
   its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
@@ -299,12 +315,14 @@ callback, say) they refuse and return false.
   says whether its file is gone, or blanked so the loader refuses it. When it is neither, the rule
   comes back at the next boot
 - `has_room_to_save(config, replaced = nullptr)`: whether a save of it keeps the room above,
-  counting what the rule it replaces frees; true for an update that does not grow it
+  counting what the rule it replaces frees, and finds a block for the longest list its build takes;
+  an update that does not grow it needs only the block
 - `left_on_flash()`: the files the boot left on flash for lack of memory, less those deleted or
-  moved out of the folder since; `files_wait_reason()`: why an add or a rename is refused while any
-  waits, `""` when none does. Both on the loop task
+  moved out of the folder since; `past_limits()`: those it left because their rule is past the
+  limits, the same way; `not_loaded()`: both, in name order; `files_wait_reason()`: why an add or a
+  rename is refused while any file waits for memory, `""` when none does. All on the loop task
 - `set_enable_automation(id, enable, persisted = nullptr)`: `persisted` says whether it reached flash
-- `reset_all()`: remove every rule and its file, those left on flash too
+- `reset_all()`: remove every rule and its file, those left on flash too, past the limits or not
 - `run_automation(id)`: play the rule's actions now, skipping its triggers and its condition,
   enabled or not; the mode applies as for a trigger, and a `follow` has no state to copy unless
   a trigger arrives while the run plays. A rule with a `condition` trigger plays the branch its

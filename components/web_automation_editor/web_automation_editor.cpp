@@ -345,8 +345,10 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       this->send_error_(request, too_long);
       return;
     }
-    if (!config.deserialize(doc.as<JsonObject>())) {
-      this->send_error_(request, "Failed to parse automation config");
+    // The limits are counted on the document first: a rule past them builds nothing.
+    std::string past_limit;
+    if (!config.deserialize(doc.as<JsonObject>(), &past_limit)) {
+      this->send_error_(request, past_limit.empty() ? "Failed to parse automation config" : past_limit);
       return;
     }
   }
@@ -531,7 +533,7 @@ void WebAutomationEditor::send_rules_(
     ids.reserve(configs.size());
     for (const auto &config : configs)
       ids.push_back(config.id);
-    left = this->storage_->left_on_flash();
+    left = this->storage_->not_loaded();
     return true;
   });
   if (!listed) {

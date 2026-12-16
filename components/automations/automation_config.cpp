@@ -436,11 +436,12 @@ bool ConditionConfig::deserialize(const JsonObject &obj) {
     case ConditionType::XOR: {
       if (!obj["conditions"].isNull()) {
         JsonArray sub_array = obj["conditions"].as<JsonArray>();
+        sub_conditions.reserve(sub_array.size());
         for (const auto &sub_obj : sub_array) {
           ConditionConfig sub_condition;
           if (!sub_condition.deserialize(sub_obj.as<JsonObject>()))
             return false;
-          sub_conditions.push_back(sub_condition);
+          sub_conditions.push_back(std::move(sub_condition));
         }
       }
       // Fail closed: a group that lost its members would quietly stop gating anything.
@@ -707,11 +708,53 @@ void AutomationConfig::serialize(JsonObject &obj) const {
   }
 }
 
-bool AutomationConfig::deserialize(const JsonObject &obj) {
+namespace {
+
+// The conditions a condition holds as deserialize builds them: itself and, in a group, its members.
+size_t count_conditions(JsonObjectConst condition) {
+  size_t count = 1;
+  const ConditionType type = EnumUtils::string_to_condition_type(condition["type"] | "");
+  if (type != ConditionType::AND && type != ConditionType::OR && type != ConditionType::XOR)
+    return count;
+  for (JsonVariantConst member : condition["conditions"].as<JsonArrayConst>())
+    count += count_conditions(member.as<JsonObjectConst>());
+  return count;
+}
+
+bool within(size_t count, size_t limit, const char *what, std::string *past_limit) {
+  if (count <= limit)
+    return true;
+  ESP_LOGE(TAG, "%u %s, more than the %u a rule takes", static_cast<unsigned>(count), what,
+           static_cast<unsigned>(limit));
+  if (past_limit != nullptr)
+    *past_limit = "More than " + std::to_string(limit) + " " + what;
+  return false;
+}
+
+// Counted on the document before anything is built, so a rule past them asks the heap for nothing.
+bool within_limits(JsonObjectConst obj, std::string *past_limit) {
+  // The older format's one `trigger` is one.
+  size_t triggers = 0;
+  if (!obj["triggers"].isNull())
+    triggers = obj["triggers"].as<JsonArrayConst>().size();
+  else if (!obj["trigger"].isNull())
+    triggers = 1;
+  const size_t conditions = obj["condition"].isNull() ? 0 : count_conditions(obj["condition"].as<JsonObjectConst>());
+  return within(triggers, MAX_TRIGGERS, "triggers", past_limit) &&
+         within(obj["actions"].as<JsonArrayConst>().size(), MAX_ACTIONS, "actions", past_limit) &&
+         within(obj["else_actions"].as<JsonArrayConst>().size(), MAX_ACTIONS, "else actions", past_limit) &&
+         within(conditions, MAX_CONDITIONS, "conditions", past_limit);
+}
+
+}  // namespace
+
+bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limit) {
   // Not as<std::string>() on anything else: it would write out a whole object or array as text.
   if (!obj["name"].is<const char *>()) {
     return false;
   }
+  if (!within_limits(obj, past_limit))
+    return false;
 
   id = obj["id"] | 0u;  // Optional: old files won't have it, default to 0 (unassigned)
   name = obj["name"].as<std::string>();
@@ -725,6 +768,8 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
   if (!obj["triggers"].isNull()) {
     // New format: array of triggers
     JsonArray triggers_array = obj["triggers"].as<JsonArray>();
+    // One block of the size counted, not the larger one a vector grows into.
+    triggers.reserve(triggers_array.size());
     for (const auto &trigger_obj : triggers_array) {
       TriggerConfig trigger;
       if (trigger.deserialize(trigger_obj.as<JsonObject>())) {
@@ -759,6 +804,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
 
   if (!obj["actions"].isNull()) {
     JsonArray actions_array = obj["actions"].as<JsonArray>();
+    actions.reserve(actions_array.size());
     for (const auto &action_obj : actions_array) {
       ActionConfig action;
       if (action.deserialize(action_obj.as<JsonObject>())) {
@@ -773,6 +819,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj) {
   // Deserialize else_actions if they exist (optional)
   if (!obj["else_actions"].isNull()) {
     JsonArray else_actions_array = obj["else_actions"].as<JsonArray>();
+    else_actions.reserve(else_actions_array.size());
     for (const auto &action_obj : else_actions_array) {
       ActionConfig action;
       if (action.deserialize(action_obj.as<JsonObject>())) {

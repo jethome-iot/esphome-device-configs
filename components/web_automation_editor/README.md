@@ -67,12 +67,12 @@ made again.
 
 | Method | Path | |
 |---|---|---|
-| GET | `list` | `{"automations": [{"id", "name", "enabled", "trigger_count", "action_count", "else_action_count", "mode", "built", "build_error", "running", "last_run_s"}, ...], "not_loaded": ["<file>", ...]}`; `built` is false for a rule on the device that cannot be built, and `build_error` says why (`Action 1: thermostat "attic" not found`), `""` when it runs. `running` is true while a run is under way; `last_run_s` is the seconds since a run that played an action last started, from a trigger or from `run`, `null` when none has since boot. `not_loaded` names the files the boot left on flash for lack of memory, less those deleted or moved out of the folder since, `[]` when none: their rules do not run, and an add or a rename is refused while any waits |
+| GET | `list` | `{"automations": [{"id", "name", "enabled", "trigger_count", "action_count", "else_action_count", "mode", "built", "build_error", "running", "last_run_s"}, ...], "not_loaded": ["<file>", ...]}`; `built` is false for a rule on the device that cannot be built, and `build_error` says why (`Action 1: thermostat "attic" not found`), `""` when it runs. `running` is true while a run is under way; `last_run_s` is the seconds since a run that played an action last started, from a trigger or from `run`, `null` when none has since boot. `not_loaded` names the files the boot left on flash, for lack of memory or because their rule is past the engine's limits, less those deleted or moved out of the folder since, `[]` when none: their rules do not run, and an add or a rename is refused while any waits for memory |
 | GET | `get?id=` | One rule, in the file format of [automations](../automations/README.md#a-rule) |
 | POST | `save` | A rule as a JSON body; `id` absent or `0` creates, an existing `id` replaces that rule, renamed or not. Answers `{"success": true, "message", "id"}` on create, `{"success": true, "message", "persisted"}` on update: `persisted` is false, and the message says the rule comes back under its old name at the next boot, when a rename left its old file neither removed nor blanked |
 | POST | `delete?id=` | Removes the rule and its file. Answers `{"success": true, "message", "persisted"}`; `persisted` is false, and the message says the rule comes back at the next boot, when its file could be neither removed nor blanked. `Failed to delete automation` when the engine refuses |
 | POST | `run?id=` | Plays the rule's actions now, skipping its triggers and its condition, enabled or not; a rule with a `condition` trigger plays the branch its condition gives now. Answers `{"success": true, "message": "Automation started"}` once the run has started; `409` when it cannot |
-| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created. A rule the boot left on flash for lack of memory is not in it: its file stays on the device, and `not_loaded` names it as the list does |
+| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created. A rule the boot left on flash, for lack of memory or past the limits, is not in it: its file stays on the device, and `not_loaded` names it as the list does |
 | GET | `entities` | `{"binary_sensors", "sensors", "switches"}`, each `[{"object_id", "name"}, ...]`, sensors with `"unit"`; internal entities and config switches are left out. `"climates"`: the thermostats, `[{"id", "name", "presets": [{"key", "name"}, ...]}, ...]`, by the id and keys a climate action names; empty on a firmware without them |
 | GET | `schema` | The trigger, condition and action types and subtypes and the cron presets the engine parses, for an editor's menus, and `name_max_length`, the most characters a rule's name may have. The `climate` action only on a firmware with thermostats (`climate_hub`) |
 | POST | `reboot` | Answers, then `App.safe_reboot()` |
@@ -87,12 +87,15 @@ reason, and so is a name with a control character in it, a rule that names somet
 does not have, an entity, a thermostat or a preset key: `Action 1: thermostat "attic" not found`,
 and one with a `condition` trigger and no condition: `Trigger 1: no condition to watch`. A name is
 at most 48 characters, counted as characters, not bytes; a longer one is `400` with
-`Name is longer than 48 characters`, checked on the parsed body before anything else. A rule an
+`Name is longer than 48 characters`, checked on the parsed body before anything else. A rule past
+the engine's limits, 64 triggers, 128 actions and 128 else actions, 64 conditions, is `400` with the
+one it passes, `More than 64 triggers`, counted on the parsed body before the rule is built. A rule an
 older firmware saved with a longer name still loads and is in the export; a save of it, or an
 import of that export, is refused until the name is shortened. A reason quotes a name whole, and a
 thermostat id or a preset key up to its first 64 bytes, ending it with `…` when it was longer. A
 save that would leave the device too little memory is `507` with `Not enough free memory on the
-device to save this rule`; an update that holds no more than the rule it replaces takes no room. An
+device to save this rule`, and so is one whose longest list the memory has no block for; an update
+that holds no more than the rule it replaces takes no room, but still needs that block. An
 add while files wait on flash (`not_loaded` in the list), or an update that renames the rule to
 another file, which the next boot could leave on flash in its place, is `507` too, with `N saved
 rules were not loaded for lack of memory; delete them, or make room and restart, before adding or
@@ -101,7 +104,7 @@ says how to drop such a file over the file API, which takes no restart. A save w
 refuses, or whose document the memory cannot hold, is `500` with `The automation's file could not
 be written`, and changes nothing: the rule is written before it is put in place, as a thermostat or
 a schedule is. The
-engine's other refusals (a rule limit reached, a
+engine's other refusals (255 rules reached, the files past the limits counted, a
 file the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.
 

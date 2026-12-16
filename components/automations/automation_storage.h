@@ -101,12 +101,19 @@ class AutomationStorage : public Component {
   RunResult run_automation(uint32_t id);
   /// Whether the internal heap takes a save of `config` and keeps SAVE_HEAP_KEEP_BYTES, counting
   /// what `replaced`, the rule an update replaces, frees; an update that holds no more than that
-  /// rule takes no room. Asked before the names are compared, which copies the name twice.
+  /// rule takes no room. Any save needs a block for the longest list its build holds, and for its
+  /// name. Asked before the names are compared, which copies the name twice.
   bool has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced = nullptr) const;
   /// The files the boot left on flash for lack of memory, unread, less those deleted or moved out
   /// of the folder since: none of their rules runs, and an add or a rename is refused while any
   /// waits. Loop task: it looks at the folder.
   const std::vector<std::string> &left_on_flash();
+  /// The files the boot left on flash because their rule is past MAX_TRIGGERS, MAX_ACTIONS or
+  /// MAX_CONDITIONS, less those deleted or moved out of the folder since: none of their rules runs,
+  /// whatever the heap, and they hold back nothing but a place among the MAX_AUTOMATIONS. Loop task.
+  const std::vector<std::string> &past_limits();
+  /// Both, in name order. Loop task.
+  std::vector<std::string> not_loaded();
   /// Why an add or a rename is refused while files wait on flash, "" when none does. Loop task.
   std::string files_wait_reason();
   /// Names collide by their key, the file name before it is cut to fit; `exclude_id` never
@@ -186,6 +193,8 @@ class AutomationStorage : public Component {
   // Before a file is read and after: the floor above what the rules loaded so far will build.
   bool has_room_to_load_(size_t to_build) const;
   void leave_on_flash_(const std::string &filename);
+  // Drops from both lists of files not loaded those no longer in the folder.
+  void prune_not_loaded_();
   // Both take the config out of what they are given once its checks pass.
   uint32_t add_automation_(AutomationConfig &config, std::string *error);
   bool update_automation_(uint32_t id, AutomationConfig &new_config, std::string *error, bool *persisted);
@@ -234,8 +243,11 @@ class AutomationStorage : public Component {
   std::string filename_for_(const std::string &name, uint32_t id) const;
   uint32_t allocate_id_();
   bool ensure_directory_exists_(const std::string &path);
-  // `no_memory` says the parse ran out of heap, which leaves the file for a later boot.
-  bool load_automation_from_file_(const std::string &filepath, bool *no_memory = nullptr);
+  // Why a file read holds no rule: one the loader refuses, or one it leaves on flash and counts.
+  enum class NotLoaded : uint8_t { REFUSED, NO_MEMORY, PAST_LIMITS };
+  // `why` says which: a parse that ran out of heap leaves the file for a later boot, a rule past
+  // the limits for its author.
+  bool load_automation_from_file_(const std::string &filepath, NotLoaded *why = nullptr);
   // Whether the config's file fits MAX_FILE_BYTES; `cut_short` says the heap could not hold its
   // document, which no measure of what is left can tell.
   bool fits_a_file_(const AutomationConfig &config, bool *cut_short) const;
@@ -258,6 +270,7 @@ class AutomationStorage : public Component {
   std::vector<std::unique_ptr<RuntimeAutomation>> automations_;
   AutomationConfigStorage config_storage_;
   std::vector<std::string> left_on_flash_;
+  std::vector<std::string> past_limits_;
   uint32_t next_id_{1};
   time::RealTimeClock *rtc_{nullptr};
   optional<ESPTime> last_check_;

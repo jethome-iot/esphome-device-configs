@@ -208,26 +208,32 @@ TEST_F(LargeAnswers, ListLeavesInChunksWithNoBlockOfItsSize) {
 
 // A rule near the 16 KiB a save takes: whole, its answer's string would have needed 30 721 bytes.
 TEST_F(LargeAnswers, GetOfALargeRuleLeavesInChunksWithNoBlockOfItsSize) {
-  std::string rule =
-      R"({"name":"Many steps","enabled":true,"mode":"single","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[)";
-  for (int i = 0; i < 270; i++) {
-    if (i > 0)
-      rule += ",";
-    rule += R"({"source":"switch","type":"turn_on","object_id":"relay_1"})";
-  }
-  rule += "]}";
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += std::string(i > 0 ? "," : "") + item;
+    return out + "]";
+  };
+  // Both branches at the limit, and triggers to take the answer past 15 360 bytes.
+  const char *const turn_on = R"({"source":"switch","type":"turn_on","object_id":"relay_1"})";
+  const std::string rule = R"({"name":"Many steps","enabled":true,"mode":"single","triggers":)" +
+                           list(R"({"source":"input","type":"press","object_id":"in_1"})", 12) +
+                           R"(,"condition":{"type":"input","object_id":"in_1"},"actions":)" +
+                           list(turn_on, automations::MAX_ACTIONS) + R"(,"else_actions":)" +
+                           list(turn_on, automations::MAX_ACTIONS) + "}";
   ASSERT_LE(rule.size(), 16384u);
   const uint32_t id = this->create(rule.c_str());
   ASSERT_GT(id, 0u);
   AsyncWebServerRequest request(HTTP_GET, "/automation-editor/api/get?id=" + std::to_string(id));
   this->fetch(request);
   ASSERT_EQ(request.response_code, 200);
-  std::printf("GET get, 270 actions: %zu bytes in %zu chunks; largest block %zu\n", request.response_body.size(),
+  std::printf("GET get, 256 actions: %zu bytes in %zu chunks; largest block %zu\n", request.response_body.size(),
               request.response_prints, largest_block.load());
   expect_chunked(request, 15360);
   JsonDocument answer;
   ASSERT_EQ(deserializeJson(answer, request.response_body), DeserializationError::Ok);
-  EXPECT_EQ(answer["actions"].size(), 270u);
+  EXPECT_EQ(answer["actions"].size(), automations::MAX_ACTIONS);
+  EXPECT_EQ(answer["else_actions"].size(), automations::MAX_ACTIONS);
 }
 
 // A name of 16 000 bytes is refused from the parsed body, before a config copies it and before
@@ -353,16 +359,18 @@ TEST_F(SaveFootprint, ABodyIsTakenInOneBlockOfItsSize) {
 }
 
 TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
-  std::string body = R"({"name":"Many steps","triggers":[{"source":"startup"}],"actions":[)";
-  for (int i = 0; i < 270; i++)
-    body += std::string(i > 0 ? "," : "") + R"({"source":"delay","delay_ms":1000})";
-  body += "]}";
+  // Both branches at the limit.
+  std::string steps = "[";
+  for (size_t i = 0; i < automations::MAX_ACTIONS; i++)
+    steps += std::string(i > 0 ? "," : "") + R"({"source":"delay","delay_ms":1000})";
+  steps += "]";
+  const std::string body = R"({"name":"Many steps","triggers":[{"source":"startup"}],"actions":)" + steps +
+                           R"(,"else_actions":)" + steps + "}";
   const size_t created = this->save(body, 200);
   // Written: the file is part of what the peak counts.
   EXPECT_EQ(this->files(), std::vector<std::string>{"many_steps.json"});
   const size_t taken = this->save(body, 400);
-  std::printf("POST save, 270 actions (%zu B): peak alive %zu new (was 146 037), %zu taken (was 63 180)\n", body.size(),
-              created, taken);
+  std::printf("POST save, 256 actions (%zu B): peak alive %zu new, %zu taken\n", body.size(), created, taken);
   EXPECT_LT(created, 11 * body.size());
   EXPECT_LT(taken, 6 * body.size());
 }

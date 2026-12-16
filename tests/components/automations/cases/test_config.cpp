@@ -336,4 +336,127 @@ TEST(AutomationConfig, RefusesWhatItCannotKeep) {
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"}],"actions":[{"source":"relay"}]})", c));
 }
 
+// --- Limits ---
+
+static const char *const STARTUP = R"({"source":"startup"})";
+static const char *const DELAY = R"({"source":"delay","delay_ms":1000})";
+static const char *const LEAF = R"({"type":"input","object_id":"in_1"})";
+
+static std::string list(const char *item, size_t count) {
+  std::string out = "[";
+  for (size_t i = 0; i < count; i++)
+    out += std::string(i > 0 ? "," : "") + item;
+  return out + "]";
+}
+
+static std::string group(const char *type, const std::string &members) {
+  return R"({"type":")" + std::string(type) + R"(","conditions":)" + members + "}";
+}
+
+// A rule with these lists, each left out when empty.
+static std::string many(size_t triggers, size_t actions, size_t else_actions, const std::string &condition = "") {
+  std::string json = R"({"name":"Many","triggers":)" + list(STARTUP, triggers);
+  if (!condition.empty())
+    json += R"(,"condition":)" + condition;
+  json += R"(,"actions":)" + list(DELAY, actions);
+  if (else_actions > 0)
+    json += R"(,"else_actions":)" + list(DELAY, else_actions);
+  return json + "}";
+}
+
+static bool load_rule(const std::string &json, AutomationConfig &out, std::string *past_limit) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) != DeserializationError::Ok) {
+    ADD_FAILURE() << "test JSON does not parse: " << json.substr(0, 80);
+    return false;
+  }
+  return out.deserialize(doc.as<JsonObject>(), past_limit);
+}
+
+// At its limit each list loads, in a block of its own size: the one a vector grows into could be
+// twice that.
+TEST(RuleLimits, EachListLoadsUpToItsLimit) {
+  AutomationConfig c;
+  std::string past_limit;
+  ASSERT_TRUE(load_rule(many(MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, group("and", list(LEAF, MAX_CONDITIONS - 1))), c,
+                        &past_limit));
+  EXPECT_EQ(past_limit, "");
+  EXPECT_EQ(c.triggers.size(), MAX_TRIGGERS);
+  EXPECT_EQ(c.triggers.capacity(), MAX_TRIGGERS);
+  EXPECT_EQ(c.actions.size(), MAX_ACTIONS);
+  EXPECT_EQ(c.actions.capacity(), MAX_ACTIONS);
+  EXPECT_EQ(c.else_actions.size(), MAX_ACTIONS);
+  EXPECT_EQ(c.else_actions.capacity(), MAX_ACTIONS);
+  EXPECT_EQ(c.condition.sub_conditions.size(), MAX_CONDITIONS - 1);
+  EXPECT_EQ(c.condition.sub_conditions.capacity(), MAX_CONDITIONS - 1);
+}
+
+// Below the limits too: a vector grown to five holds eight.
+TEST(RuleLimits, EachListIsABlockOfItsSize) {
+  AutomationConfig c;
+  ASSERT_TRUE(load_rule(many(3, 5, 3, group("and", list(LEAF, 3))), c, nullptr));
+  EXPECT_EQ(c.triggers.capacity(), 3u);
+  EXPECT_EQ(c.actions.capacity(), 5u);
+  EXPECT_EQ(c.else_actions.capacity(), 3u);
+  EXPECT_EQ(c.condition.sub_conditions.capacity(), 3u);
+}
+
+// One past a limit refuses the rule with the limit it passes, before any of it is built, so a rule
+// past them asks the heap for nothing.
+TEST(RuleLimits, OnePastALimitRefusesTheRuleBeforeItIsBuilt) {
+  struct Case {
+    std::string json;
+    const char *reason;
+  };
+  const std::vector<Case> cases = {
+      {many(MAX_TRIGGERS + 1, 1, 0), "More than 64 triggers"},
+      {many(1, MAX_ACTIONS + 1, 0), "More than 128 actions"},
+      {many(1, 1, MAX_ACTIONS + 1), "More than 128 else actions"},
+      {many(1, 1, 0, group("or", list(LEAF, MAX_CONDITIONS))), "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    AutomationConfig config;
+    std::string past_limit;
+    EXPECT_FALSE(load_rule(c.json, config, &past_limit)) << c.reason;
+    EXPECT_EQ(past_limit, c.reason);
+    EXPECT_EQ(config.name, "") << c.reason;
+    EXPECT_EQ(config.triggers.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.actions.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.else_actions.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.condition.sub_conditions.capacity(), 0u) << c.reason;
+    // Without a place for the reason it is refused all the same.
+    AutomationConfig quiet;
+    EXPECT_FALSE(load_rule(c.json, quiet, nullptr)) << c.reason;
+  }
+  // The limits were written for the numbers in these reasons.
+  static_assert(MAX_TRIGGERS == 64 && MAX_ACTIONS == 128 && MAX_CONDITIONS == 64);
+}
+
+// Every condition of the tree counts, the groups too, at any depth; a refusal for any other reason
+// gives none.
+TEST(RuleLimits, EveryConditionOfTheTreeCounts) {
+  // 1 + (1 + 32) + (1 + 29) = 64.
+  const std::string at_limit =
+      group("and", "[" + group("or", list(LEAF, 32)) + "," + group("xor", list(LEAF, 29)) + "]");
+  const std::string past = group("and", "[" + group("or", list(LEAF, 32)) + "," + group("xor", list(LEAF, 30)) + "]");
+  AutomationConfig loaded;
+  std::string past_limit;
+  EXPECT_TRUE(load_rule(many(1, 1, 0, at_limit), loaded, &past_limit)) << past_limit;
+  AutomationConfig refused;
+  EXPECT_FALSE(load_rule(many(1, 1, 0, past), refused, &past_limit));
+  EXPECT_EQ(past_limit, "More than 64 conditions");
+
+  // A member list on a condition that is not a group builds nothing, so it counts for nothing.
+  const std::string stray = R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 100) + "}";
+  AutomationConfig leaf;
+  past_limit.clear();
+  EXPECT_TRUE(load_rule(many(1, 1, 0, stray), leaf, &past_limit)) << past_limit;
+  EXPECT_TRUE(leaf.condition.sub_conditions.empty());
+
+  AutomationConfig typo;
+  past_limit.clear();
+  EXPECT_FALSE(load_rule(R"({"name":"Typo","triggers":[{"source":"inupt"}]})", typo, &past_limit));
+  EXPECT_EQ(past_limit, "");
+}
+
 }  // namespace esphome::automations::testing
