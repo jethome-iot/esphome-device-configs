@@ -421,7 +421,7 @@ TEST_F(Editor, ARulePastTheLimitsIs400WithTheLimit) {
   EXPECT_EQ(this->files(), std::vector<std::string>{"many.json"});
 }
 
-// A body within the limits builds its lists only where a block holds the longest: asked on the
+// A body within the limits builds its lists only where one block holds them all: asked on the
 // counts before the config is built, so a heap without one answers 507 rather than abort. A body
 // past the limits is refused with the limit whatever the heap.
 TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
@@ -429,8 +429,9 @@ TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
   std::string body = many(automations::MAX_TRIGGERS, 1, 1, 1);
   const size_t last = body.rfind(R"({"source":"startup"})");
   body.replace(last, 20, R"({"source":"inupt"})");
-  const size_t block = automations::MAX_TRIGGERS * sizeof(automations::TriggerConfig);
-  ASSERT_GT(block, sizeof(automations::ActionConfig));
+  // 64 triggers, an action in each branch, an `and` of one member.
+  const size_t block = automations::MAX_TRIGGERS * sizeof(automations::TriggerConfig) +
+                       2 * sizeof(automations::ActionConfig) + sizeof(automations::ConditionConfig);
 
   this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block - 1}; };
   Reply reply = this->post("save", body);

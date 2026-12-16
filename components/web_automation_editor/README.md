@@ -94,7 +94,7 @@ older firmware saved with a longer name still loads and is in the export; a save
 import of that export, is refused until the name is shortened. A reason quotes a name whole, and a
 thermostat id or a preset key up to its first 64 bytes, ending it with `…` when it was longer. A
 save that would leave the device too little memory is `507` with `Not enough free memory on the
-device to save this rule`, and so is one whose longest list the memory has no block for; an update
+device to save this rule`, and so is one whose lists no block of the memory holds together; an update
 that holds no more than the rule it replaces takes no room, but still needs that block. An
 add while files the boot left for lack of memory wait on flash (`not_loaded` in the list names
 them with the files past the limits, which hold an add back only at 255 rules), or an update that renames the rule to

@@ -245,10 +245,10 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   curl -X POST $A 'http://<device>/files/rename' -d 'old_path=/automations/030.json&new_path=/030.json'
   ```
 - **Any save**, an update that does not grow the rule included, is refused when no block of the
-  memory holds the longest list the rule takes, in the config the editor builds from its body or in
-  the rule built from that, or its name: `Not enough free memory on the device to save this rule`.
-  The editor asks for the config's block before it builds any of it. At the limits the longest is
-  the config's triggers, 6.25 KiB.
+  memory holds the lists the rule takes together, in the config the editor builds from its body or
+  in the rule built from that, or its name: `Not enough free memory on the device to save this
+  rule`. The editor asks for the config's block before it builds any of it. At the limits the
+  config's lists take 14.5 KiB and the rule's 13.5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
   its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
@@ -309,18 +309,18 @@ callback, say) they refuse and return false.
   written before the rule is put in place, the folder made again if it is gone, so a refused add
   leaves nothing behind
 - `update_automation(id, config, &error, persisted = nullptr)`, the same, the room weighed only when
-  the rule grows and the block for its longest list on any update, and files waiting on flash refuse it only when it moves the rule to another file;
-  a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
+  the rule grows and the block for its lists on any update, and files waiting on flash refuse it
+  only when it moves the rule to another file; a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
   rename left the old file whole, neither removed nor blanked: the rule comes back under its old
   name at the next boot
 - `remove_automation(id, persisted = nullptr)`: the rule goes from memory either way; `persisted`
   says whether its file is gone, or blanked so the loader refuses it. When it is neither, the rule
   comes back at the next boot
 - `has_room_to_save(config, replaced = nullptr)`: whether a save of it keeps the room above,
-  counting what the rule it replaces frees, and finds a block for the longest list its build takes;
-  an update that does not grow it needs only the block
-- `has_block_to_parse(RuleCounts::of(obj))`: whether a block holds the longest list
-  `AutomationConfig::deserialize(obj)` takes, asked before it builds any; `RuleCounts::within_limits()`
+  counting what the rule it replaces frees, and finds a block that holds the lists its build takes
+  together; an update that does not grow it needs only the block
+- `has_block_to_parse(RuleCounts::of(obj))`: whether a block holds the lists
+  `AutomationConfig::deserialize(obj)` takes together, asked before it builds any; `RuleCounts::within_limits()`
   says whether the document is within the limits
 - `left_on_flash()`: the files the boot left on flash for lack of memory, less those deleted or
   moved out of the folder since; `past_limits()`: those it left because their rule is past the

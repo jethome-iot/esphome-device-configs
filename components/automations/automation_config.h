@@ -1,6 +1,5 @@
 #pragma once
 #include <ArduinoJson.h>
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -151,19 +150,18 @@ struct RuleCounts {
   size_t triggers{0};
   size_t actions{0};
   size_t else_actions{0};
-  size_t conditions{0};     // every group and member, as MAX_CONDITIONS counts them
-  size_t largest_group{0};  // the most members one group holds, at any depth
+  size_t conditions{0};  // every group and member, as MAX_CONDITIONS counts them
 
   static RuleCounts of(JsonObjectConst obj);
   /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
   /// which limit it passes.
   bool within_limits(std::string *past_limit = nullptr) const;
-  /// The largest block AutomationConfig::deserialize() takes for these lists, each reserved at its
-  /// count.
-  size_t largest_block() const {
-    return std::max({this->triggers * sizeof(TriggerConfig),
-                     std::max(this->actions, this->else_actions) * sizeof(ActionConfig),
-                     this->largest_group * sizeof(ConditionConfig)});
+  /// What the lists AutomationConfig::deserialize() builds take together, each reserved at its
+  /// count: a block that holds them all holds each as it comes, however fragmented the rest. Every
+  /// condition but the top one is a member of one group's list.
+  size_t lists_bytes() const {
+    return this->triggers * sizeof(TriggerConfig) + (this->actions + this->else_actions) * sizeof(ActionConfig) +
+           (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
   }
 };
 

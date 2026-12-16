@@ -717,9 +717,7 @@ void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
   const std::string_view type = condition["type"] | "";
   if (type != "and" && type != "or" && type != "xor")
     return;
-  const JsonArrayConst members = condition["conditions"].as<JsonArrayConst>();
-  counts.largest_group = std::max(counts.largest_group, members.size());
-  for (JsonVariantConst member : members)
+  for (JsonVariantConst member : condition["conditions"].as<JsonArrayConst>())
     count_conditions(member.as<JsonObjectConst>(), counts);
 }
 

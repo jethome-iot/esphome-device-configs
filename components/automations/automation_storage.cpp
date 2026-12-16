@@ -1468,27 +1468,29 @@ HeapRoom AutomationStorage::heap_() const {
   return heap;
 }
 
-// The longest list of members a group holds, at any depth.
-static size_t largest_group(const ConditionConfig &condition) {
-  size_t largest = condition.sub_conditions.size();
+// The members of a group and of the groups in it, each in one group's list.
+static size_t members_of(const ConditionConfig &condition) {
+  size_t members = condition.sub_conditions.size();
   for (const ConditionConfig &sub : condition.sub_conditions)
-    largest = std::max(largest, largest_group(sub));
-  return largest;
+    members += members_of(sub);
+  return members;
 }
 
-// The largest block a save asks for once its config is built: the longest list its build holds, each
-// reserved at its size, or the name, which its key copies.
-static size_t largest_block_to_save(const AutomationConfig &config) {
-  return std::max({config.name.size() + 1, config.triggers.size() * sizeof(CompiledTrigger),
-                   std::max(config.actions.size(), config.else_actions.size()) * sizeof(CompiledAction),
-                   largest_group(config.condition) * sizeof(CompiledCondition)});
+// The block a save asks for once its config is built: one that holds the lists its build reserves,
+// each at its size, together, so each finds room as it comes however fragmented the rest; or the
+// name, which its key copies.
+static size_t block_to_save(const AutomationConfig &config) {
+  return std::max(config.name.size() + 1,
+                  config.triggers.size() * sizeof(CompiledTrigger) +
+                      (config.actions.size() + config.else_actions.size()) * sizeof(CompiledAction) +
+                      members_of(config.condition) * sizeof(CompiledCondition));
 }
 
 bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced) const {
   const HeapRoom heap = this->heap_();
   // new aborts on a block the heap does not have, whatever the total: a rule that does not grow is
   // built beside the one it replaces all the same.
-  if (heap.largest_block < largest_block_to_save(config))
+  if (heap.largest_block < block_to_save(config))
     return false;
   // One that holds no more than the rule it replaces takes no room, as for a schedule: a rule can
   // always be switched off or cut down. What the engine gives a rule, its file name and its build
@@ -1503,7 +1505,7 @@ bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const A
 }
 
 bool AutomationStorage::has_block_to_parse(const RuleCounts &counts) const {
-  return this->heap_().largest_block >= counts.largest_block();
+  return this->heap_().largest_block >= counts.lists_bytes();
 }
 
 // The block a file's text is read into, its parse gone before the services start.

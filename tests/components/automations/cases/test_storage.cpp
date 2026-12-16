@@ -2459,10 +2459,11 @@ TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
   EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
 }
 
-// A save needs a block for the longest list its build takes, each in a block of its size: past the
-// heap's largest, new would abort however much is free. An update that does not grow the rule
-// needs it too, as it is built beside the rule it replaces.
-TEST_F(Storage, ASaveNeedsABlockForItsLongestList) {
+// A save needs a block that holds the lists its build takes together, each reserved at its size:
+// one that holds only the longest leaves the next to a heap that may have no room left for it, and
+// new would abort however much is free. An update that does not grow the rule needs it too, as it is
+// built beside the rule it replaces.
+TEST_F(Storage, ASaveNeedsABlockForItsLists) {
   boot();
   size_t largest = SIZE_MAX;
   this->engine->heap = [&largest]() { return HeapRoom{SIZE_MAX, largest}; };
@@ -2472,15 +2473,15 @@ TEST_F(Storage, ASaveNeedsABlockForItsLongestList) {
   };
   const std::vector<Case> cases = {
       {limits_rule("Triggers", 10, 0, 0), 10 * sizeof(CompiledTrigger)},
-      // The longer of the two branches.
-      {limits_rule("Branches", 1, 3, 12), 12 * sizeof(CompiledAction)},
-      // A group inside a group, longer than the one that holds it.
+      // Both branches and the trigger.
+      {limits_rule("Branches", 1, 3, 12), sizeof(CompiledTrigger) + 15 * sizeof(CompiledAction)},
+      // A group inside a group: the members of both.
       {R"({"name":"Groups","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[)"
        R"({"type":"input","object_id":"in_1"},{"type":"or","conditions":[)" +
            std::string(R"({"type":"input","object_id":"in_1"},)") + R"({"type":"input","object_id":"in_1"},)" +
            R"({"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_1"},)" +
            R"({"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_1"}]}]}})",
-       6 * sizeof(CompiledCondition)},
+       sizeof(CompiledTrigger) + 8 * sizeof(CompiledCondition)},
   };
   for (const Case &c : cases) {
     const AutomationConfig config = this->rule(c.json.c_str());

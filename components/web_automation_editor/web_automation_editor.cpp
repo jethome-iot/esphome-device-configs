@@ -346,7 +346,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       return;
     }
     // The lists are counted on the document first: a rule past the limits builds nothing, and one
-    // within them builds its lists only where a block holds the longest.
+    // within them builds its lists only where a block holds them all.
     const automations::RuleCounts counts = automations::RuleCounts::of(doc.as<JsonObjectConst>());
     std::string past_limit;
     if (!counts.within_limits(&past_limit)) {

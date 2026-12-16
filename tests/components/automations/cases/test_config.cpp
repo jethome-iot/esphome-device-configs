@@ -459,23 +459,32 @@ TEST(RuleLimits, EveryConditionOfTheTreeCounts) {
   EXPECT_EQ(past_limit, "");
 }
 
-// The counts on the document are the lists deserialize() builds, so the block it takes is known
-// before it asks for one: the longest list, a group's members counted on their own.
-TEST(RuleLimits, TheCountsGiveTheBlockTheConfigTakes) {
-  // 1 + (1 + 2) + (1 + 7) = 12 conditions; the group of 7 is the largest.
+// The members of every group in the tree, each in one group's list.
+static size_t member_capacity(const ConditionConfig &condition) {
+  size_t members = condition.sub_conditions.capacity();
+  for (const ConditionConfig &sub : condition.sub_conditions)
+    members += member_capacity(sub);
+  return members;
+}
+
+// The counts on the document are the lists deserialize() builds, so the block that holds them all is
+// known before it asks for any: what it then reserves takes exactly that.
+TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
+  // 1 + (1 + 2) + (1 + 7) = 12 conditions, 11 of them members of a group.
   const std::string tree = group("and", "[" + group("or", list(LEAF, 2)) + "," + group("xor", list(LEAF, 7)) + "]");
   struct Case {
     std::string json;
-    size_t triggers, actions, else_actions, conditions, largest_group, block;
+    size_t triggers, actions, else_actions, conditions, bytes;
   };
   const std::vector<Case> cases = {
-      {many(9, 5, 3, tree), 9, 5, 3, 12, 7,
-       std::max({9 * sizeof(TriggerConfig), 5 * sizeof(ActionConfig), 7 * sizeof(ConditionConfig)})},
-      {many(1, 2, 70), 1, 2, 70, 0, 0, std::max(sizeof(TriggerConfig), 70 * sizeof(ActionConfig))},
-      {many(1, 1, 0, group("and", list(LEAF, 40))), 1, 1, 0, 41, 40,
-       std::max(sizeof(TriggerConfig), 40 * sizeof(ConditionConfig))},
-      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0, 0,
-       std::max(sizeof(TriggerConfig), sizeof(ActionConfig))},
+      {many(9, 5, 3, tree), 9, 5, 3, 12,
+       9 * sizeof(TriggerConfig) + 8 * sizeof(ActionConfig) + 11 * sizeof(ConditionConfig)},
+      {many(1, 2, 70), 1, 2, 70, 0, sizeof(TriggerConfig) + 72 * sizeof(ActionConfig)},
+      // A member list on a condition that is not a group builds nothing.
+      {many(1, 1, 0, R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 5) + "}"), 1, 1, 0, 1,
+       sizeof(TriggerConfig) + sizeof(ActionConfig)},
+      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0,
+       sizeof(TriggerConfig) + sizeof(ActionConfig)},
   };
   for (const Case &c : cases) {
     JsonDocument doc;
@@ -485,14 +494,14 @@ TEST(RuleLimits, TheCountsGiveTheBlockTheConfigTakes) {
     EXPECT_EQ(counts.actions, c.actions) << c.json.substr(0, 60);
     EXPECT_EQ(counts.else_actions, c.else_actions) << c.json.substr(0, 60);
     EXPECT_EQ(counts.conditions, c.conditions) << c.json.substr(0, 60);
-    EXPECT_EQ(counts.largest_group, c.largest_group) << c.json.substr(0, 60);
-    EXPECT_EQ(counts.largest_block(), c.block) << c.json.substr(0, 60);
-    // What deserialize() builds from it is no larger.
+    EXPECT_EQ(counts.lists_bytes(), c.bytes) << c.json.substr(0, 60);
     AutomationConfig built;
     ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
-    EXPECT_LE(built.triggers.capacity() * sizeof(TriggerConfig), counts.largest_block());
-    EXPECT_LE(std::max(built.actions.capacity(), built.else_actions.capacity()) * sizeof(ActionConfig),
-              counts.largest_block());
+    EXPECT_EQ(built.triggers.capacity() * sizeof(TriggerConfig) +
+                  (built.actions.capacity() + built.else_actions.capacity()) * sizeof(ActionConfig) +
+                  member_capacity(built.condition) * sizeof(ConditionConfig),
+              counts.lists_bytes())
+        << c.json.substr(0, 60);
   }
 }
 
