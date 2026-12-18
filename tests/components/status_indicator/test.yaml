@@ -23,8 +23,7 @@ esphome:
       # dump_config case reads the config lines through one.
       - -DUSE_LOG_LISTENERS
       - -DESPHOME_LOG_MAX_LISTENERS=1
-  # Compile-only: every action. No !lambda values here, as run.py reads this file with
-  # yaml.safe_load; the cases cover the templated fields.
+  # Compile-only: every action; the cases cover the templated fields.
   on_boot:
     - status_indicator.turn_on: led
     - status_indicator.turn_off: led
