@@ -76,4 +76,19 @@ the whole patch against the installed ESPHome, and its `--check` fails on an unm
 
 ## Changes
 
-None yet: the copy is upstream's.
+- **The TCP transport closes with a reset** (#378). `initialize_()` hands esp-mqtt the transport of
+  `mqtt_reset_transport.cpp`, esp-mqtt's own TCP transport wrapped so that `SO_LINGER {1, 0}` is
+  set on its socket once it connects; `__init__.py` turns on `CONFIG_LWIP_SO_LINGER`, which lwIP
+  needs for that.
+  - A connection the client drops behind a broker that stopped reading then gives back its unsent
+    data and its lwIP PCB at once. Closed the usual way, it waits in FIN_WAIT_1 behind the broker's
+    zero window: every probe the broker answers resets lwIP's count, so `TCP_MAXRTX` never ends
+    it, and it goes only when lwIP's pool of 16 needs the room.
+  - Every close is a reset, so a DISCONNECT still queued is lost and the broker may publish the
+    will.
+  - esp-mqtt reads a failure's errno and esp-tls error from the transport it holds. The wrapper has
+    no store for them, so its error line says `0x103` and `-1`; the wrapper logs the socket's errno
+    itself (`Socket … failed`).
+  - A failed `esp_mqtt_client_init()` destroys a transport it was given on some paths and not on
+    others; `reset_transport_settle()` frees it on the others.
+  - The TLS and WebSocket transports are upstream's.
