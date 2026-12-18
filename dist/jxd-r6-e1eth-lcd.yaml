@@ -1173,6 +1173,7 @@ external_components:
       ref: master
       path: components
     components:
+      - mqtt
       - mqtt_config
       - switch_hold
   - source:
