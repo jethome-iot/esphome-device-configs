@@ -1,4 +1,5 @@
 #include "common.h"
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -478,7 +479,7 @@ static size_t built_bytes(const AutomationConfig &c) {
              t.cron_days_of_month.capacity() + t.cron_months.capacity() + t.cron_days_of_week.capacity();
   for (const std::vector<ActionConfig> *branch : {&c.actions, &c.else_actions})
     for (const ActionConfig &a : *branch)
-      bytes += a.climate != nullptr ? sizeof(ClimateActionConfig) : 0;
+      bytes += a.climate != nullptr ? CLIMATE_ACTION_BYTES : 0;
   return bytes;
 }
 
@@ -506,13 +507,12 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
       {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0, 0,
        0, sizeof(TriggerConfig) + sizeof(ActionConfig), true},
       {R"({"name":"Old cron","trigger":)" + std::string(every_second) + R"(,"actions":[)" + climate + "]}", 1, 1, 0, 0,
-       1, 1, sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig) + sizeof(ClimateActionConfig), true},
+       1, 1, sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig) + CLIMATE_ACTION_BYTES, true},
       // Two cron triggers and a startup one; a climate action in each branch and a delay.
       {R"({"name":"Cron","triggers":[)" + std::string(every_second) + "," + every_second + "," + STARTUP +
            R"(],"actions":[)" + climate + "," + DELAY + R"(],"else_actions":[)" + climate + "]}",
        3, 2, 1, 0, 2, 2,
-       3 * sizeof(TriggerConfig) + 2 * CRON_VALUES_MAX + 3 * sizeof(ActionConfig) + 2 * sizeof(ClimateActionConfig),
-       true},
+       3 * sizeof(TriggerConfig) + 2 * CRON_VALUES_MAX + 3 * sizeof(ActionConfig) + 2 * CLIMATE_ACTION_BYTES, true},
       // Fewer values than the whole ranges: counted at their most all the same.
       {R"({"name":"Noon","triggers":[)" + std::string(noon) + R"(],"actions":[)" + DELAY + "]}", 1, 1, 0, 0, 1, 0,
        sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), false},
@@ -534,7 +534,7 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
     EXPECT_EQ(counts.parse_bytes(), c.bytes) << c.json.substr(0, 60);
     // The lists alone, which the block holds; the cron fields and the climate configs apart.
     EXPECT_EQ(counts.lists_bytes(),
-              c.bytes - c.cron_triggers * CRON_VALUES_MAX - c.climate_actions * sizeof(ClimateActionConfig))
+              c.bytes - c.cron_triggers * CRON_VALUES_MAX - c.climate_actions * CLIMATE_ACTION_BYTES)
         << c.json.substr(0, 60);
     AutomationConfig built;
     ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
@@ -557,6 +557,34 @@ TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
   EXPECT_EQ(odd_counts.climate_actions, 0u);
   AutomationConfig refused;
   EXPECT_FALSE(refused.deserialize(odd.as<JsonObject>()));
+}
+
+// Counts what an allocation asks for; stored in the block it serves, so it asks for no less than
+// make_shared's own allocator, which is empty.
+template<class T> struct CountingAllocator {
+  using value_type = T;
+  size_t *asked;
+  explicit CountingAllocator(size_t *asked) : asked(asked) {}
+  template<class U> CountingAllocator(const CountingAllocator<U> &other) : asked(other.asked) {}
+  T *allocate(size_t n) {
+    *this->asked += n * sizeof(T);
+    return std::allocator<T>().allocate(n);
+  }
+  void deallocate(T *p, size_t n) { std::allocator<T>().deallocate(p, n); }
+  template<class U> bool operator==(const CountingAllocator<U> &other) const { return this->asked == other.asked; }
+  template<class U> bool operator!=(const CountingAllocator<U> &other) const { return this->asked != other.asked; }
+};
+
+// A climate action's config shares its block with its count: the block asked for is within
+// CLIMATE_ACTION_BYTES, the count's words with it.
+TEST(RuleLimits, AClimateConfigAndItsCountFitTheirBytes) {
+  size_t asked = 0;
+  {
+    auto shared = std::allocate_shared<ClimateActionConfig>(CountingAllocator<ClimateActionConfig>(&asked));
+    ASSERT_NE(shared, nullptr);
+  }
+  EXPECT_GT(asked, sizeof(ClimateActionConfig));
+  EXPECT_LE(asked, CLIMATE_ACTION_BYTES);
 }
 
 }  // namespace esphome::automations::testing

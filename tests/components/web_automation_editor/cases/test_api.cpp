@@ -460,7 +460,7 @@ TEST_F(Editor, ASaveNeedsFreeMemoryForWhatItsListsHold) {
       R"({"name":"Cron","triggers":[)" + every_second + "," + every_second +
       R"(,{"source":"inupt"}],"actions":[{"source":"climate","type":"turn_on","climate":"living-room"}]})";
   const size_t lists = 3 * sizeof(automations::TriggerConfig) + sizeof(automations::ActionConfig);
-  const size_t all = lists + 2 * automations::CRON_VALUES_MAX + sizeof(automations::ClimateActionConfig);
+  const size_t all = lists + 2 * automations::CRON_VALUES_MAX + automations::CLIMATE_ACTION_BYTES;
 
   struct Case {
     automations::HeapRoom heap;

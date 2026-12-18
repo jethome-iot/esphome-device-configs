@@ -149,6 +149,10 @@ static constexpr size_t MAX_CONDITIONS = 64;  // in the condition, every group a
 /// hours, days of the month, months, days of the week.
 static constexpr size_t CRON_VALUES_MAX = 61 + 60 + 24 + 31 + 12 + 7;
 
+/// What make_shared takes for a climate action's config: the config and, in the same block, its
+/// shared count, a pointer and two counters in libstdc++; four words leave it room.
+static constexpr size_t CLIMATE_ACTION_BYTES = sizeof(ClimateActionConfig) + 4 * sizeof(void *);
+
 /// The lists a rule's document asks for, and what their elements hold, counted on it before any is
 /// built.
 struct RuleCounts {
@@ -157,7 +161,7 @@ struct RuleCounts {
   size_t else_actions{0};
   size_t conditions{0};       // every group and member, as MAX_CONDITIONS counts them
   size_t cron_triggers{0};    // each holds its fields' values
-  size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig
+  size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig and its count
 
   static RuleCounts of(JsonObjectConst obj);
   /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
@@ -171,11 +175,10 @@ struct RuleCounts {
            (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
   }
   /// All deserialize() takes, strings aside: the lists, a cron trigger's fields at their most and a
-  /// climate action's config. These last are small allocations of their own, which any piece of
+  /// climate action's config with its count. These last are small allocations of their own, which any piece of
   /// free memory takes, so they count toward what is free and not toward the block.
   size_t parse_bytes() const {
-    return this->lists_bytes() + this->cron_triggers * CRON_VALUES_MAX +
-           this->climate_actions * sizeof(ClimateActionConfig);
+    return this->lists_bytes() + this->cron_triggers * CRON_VALUES_MAX + this->climate_actions * CLIMATE_ACTION_BYTES;
   }
 };
 
