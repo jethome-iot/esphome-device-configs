@@ -7,9 +7,19 @@
 #include <string>
 #include <vector>
 #include "enums.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/optional.h"
 
 namespace esphome::automations {
+
+/// The longest string each key of a rule takes, in bytes: a longer one, or a value that is not a
+/// string, is refused with the reason before anything copies it. An object id is what upstream
+/// writes into its OBJECT_ID_MAX_LEN buffer, a byte for each byte of the entity's name or, for an
+/// entity without one, of the device's friendly name with its MAC suffix (120 bytes and " aabbcc");
+/// a thermostat's id and a preset's key are slugs of at most climate_hub's ID_MAX_LENGTH. An enum
+/// word takes no more than its enum's longest word.
+static constexpr size_t OBJECT_ID_MAX_BYTES = OBJECT_ID_MAX_LEN - 1;
+static constexpr size_t CLIMATE_ID_MAX_BYTES = 48;
 
 struct TriggerConfig {
   SourceTrigger source = SourceTrigger::NONE;
@@ -58,7 +68,8 @@ struct TriggerConfig {
   TriggerConfig &operator=(TriggerConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
-  bool deserialize(const JsonObject &obj);
+  /// `error`, when given, says why a string of it is refused; it stays empty for any other refusal.
+  bool deserialize(const JsonObject &obj, std::string *error = nullptr);
 };
 
 struct ConditionConfig {
@@ -88,7 +99,8 @@ struct ConditionConfig {
   ConditionConfig &operator=(ConditionConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
-  bool deserialize(const JsonObject &obj);
+  /// As TriggerConfig's, its members' strings too.
+  bool deserialize(const JsonObject &obj, std::string *error = nullptr);
   bool is_valid() const { return type != ConditionType::NONE; }
 };
 
@@ -135,7 +147,8 @@ struct ActionConfig {
   ActionConfig &operator=(ActionConfig &&other) noexcept = default;
 
   void serialize(JsonObject &obj) const;
-  bool deserialize(const JsonObject &obj);
+  /// As TriggerConfig's.
+  bool deserialize(const JsonObject &obj, std::string *error = nullptr);
 };
 
 // What one rule may hold. Each list is one block of the heap, in the config and again in its build;
@@ -174,7 +187,8 @@ struct RuleCounts {
     return this->triggers * sizeof(TriggerConfig) + (this->actions + this->else_actions) * sizeof(ActionConfig) +
            (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
   }
-  /// All deserialize() takes, strings aside: the lists, a cron trigger's fields at their most and a
+  /// All deserialize() takes, strings aside, each a small block no longer than its key takes and all
+  /// of them within the document's text: the lists, a cron trigger's fields at their most and a
   /// climate action's config with its count. These last are small allocations of their own, which any piece of
   /// free memory takes, so they count toward what is free and not toward the block.
   size_t parse_bytes() const {
@@ -198,9 +212,10 @@ struct AutomationConfig {
   optional<uint64_t> last_run_ms;
 
   void serialize(JsonObject &obj) const;
-  /// Refuses a rule past MAX_TRIGGERS, MAX_ACTIONS or MAX_CONDITIONS before building any of it;
-  /// `past_limit`, when given, then says which, and stays empty for any other refusal.
-  bool deserialize(const JsonObject &obj, std::string *past_limit = nullptr);
+  /// Refuses a rule past MAX_TRIGGERS, MAX_ACTIONS or MAX_CONDITIONS before building any of it, and
+  /// one with a string past its key's longest, or a value there that is not a string, before
+  /// copying it; `error`, when given, then says why, and stays empty for any other refusal.
+  bool deserialize(const JsonObject &obj, std::string *error = nullptr);
   /// About what the config holds on the heap: itself, its strings and its vectors.
   size_t heap_bytes() const;
   /// What the config holds of its own: the same less its file name and its build error, which the

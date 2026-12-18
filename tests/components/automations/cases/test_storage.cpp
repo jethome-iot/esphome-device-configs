@@ -2340,6 +2340,21 @@ TEST_F(Storage, AFileRefusedByItsSizeIsNoRuleLeftOnFlash) {
   EXPECT_EQ(this->read("c_backup.json"), big);
 }
 
+// A string longer than its key takes is the loader's to refuse, as a word it does not know: the log
+// names the file and why, the file stays as it is, and it is no rule left on flash (#466).
+TEST_F(Storage, AStringPastItsLongestIsRefusedAtBoot) {
+  const std::string text = R"({"id":1,"name":"Long","triggers":[{"source":"input","type":"press","object_id":")" +
+                           std::string(OBJECT_ID_MAX_BYTES + 1, 'a') + R"("}],"actions":[]})";
+  this->write("a_long.json", text);
+  this->write("b_press.json", PRESS_RELAY_1);
+  boot();
+  EXPECT_EQ(this->names(), std::vector<std::string>{"Input press"});
+  EXPECT_TRUE(this->built("Input press"));
+  EXPECT_TRUE(this->engine->not_loaded().empty());
+  EXPECT_EQ(this->read("a_long.json"), text);
+  EXPECT_TRUE(log().has(log().errors, "a_long.json: \"object_id\" is longer than 127 bytes"));
+}
+
 // --- The rule limits (#450) ---
 
 // A rule with these many triggers, actions, else actions and members of an `and`, each list left

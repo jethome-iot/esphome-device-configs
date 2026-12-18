@@ -357,8 +357,10 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
       this->send_error_(request, automations::NO_MEMORY_TO_SAVE, 507);
       return;
     }
-    if (!config.deserialize(doc.as<JsonObject>())) {
-      this->send_error_(request, "Failed to parse automation config");
+    // A string past its key's longest is refused before it is copied, with the reason.
+    std::string refused;
+    if (!config.deserialize(doc.as<JsonObject>(), &refused)) {
+      this->send_error_(request, refused.empty() ? "Failed to parse automation config" : refused);
       return;
     }
   }

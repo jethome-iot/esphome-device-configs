@@ -75,6 +75,13 @@ built: a save with the limit it passes, `More than 64 triggers`, `More than 128 
 than 128 else actions` or `More than 64 conditions`, and at boot its file stays on flash (see
 Memory).
 
+Each string a rule carries is at most as long as its key can be: an object id 127 bytes, as upstream
+writes it, a thermostat id and a preset key 48, as the hub has them, and an enum word
+its enum's longest (`state_change`, 12). A longer one, or a value there that is not a string, is
+refused with the reason before anything copies it: `"object_id" is longer than 127 bytes`, `"mode"
+is not a string`. A save answers it `400`; at boot the file is refused as one with a word the
+engine does not know (see Storage).
+
 | Key                 | Values                                                                      |
 | ------------------- | --------------------------------------------------------------------------- |
 | `triggers[].source` | `input` (`press`, `release`, `click`, `state_change`), `switch` (`turn_on`, `turn_off`, `state_change`), `temperature` — any numeric sensor, despite the key (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`, in the sensor's unit), `cron`, `startup`, `condition` |
@@ -201,8 +208,8 @@ editor then saves the rule only once it is renamed if the name is past what `nam
 than 48 characters before its first byte that is not UTF-8, or, with the number, more than 192
 bytes.
 
-A file that is empty, larger than 16 KiB, not valid JSON, or that spells any of the words above
-in a way the engine does not know is refused whole and left exactly as it is: the log names the
+A file that is empty, larger than 16 KiB, not valid JSON, that spells any of the words above in a
+way the engine does not know, or that carries a string longer than its key takes is refused whole and left exactly as it is: the log names the
 word and the file. Nothing is loaded from it, so a rule with one typo never runs half of what it
 says — and a repair never writes the engine's guess over what its author wrote.
 
