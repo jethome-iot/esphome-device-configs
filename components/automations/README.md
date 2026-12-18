@@ -85,7 +85,7 @@ engine does not know (see Storage).
 | Key                 | Values                                                                      |
 | ------------------- | --------------------------------------------------------------------------- |
 | `triggers[].source` | `input` (`press`, `release`, `click`, `state_change`), `switch` (`turn_on`, `turn_off`, `state_change`), `temperature` — any numeric sensor, despite the key (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`, in the sensor's unit), `cron`, `startup`, `condition` |
-| `condition.type`    | `input` and `switch` with `state` (`"true"` when absent), `temperature` with `temperature_type` — any numeric sensor, as for the trigger (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`), and `and` / `or` / `xor` over a `conditions` list, nested, 64 conditions in all |
+| `condition.type`    | `input` and `switch` with `state` (`"true"` when absent), `temperature` with `temperature_type` — any numeric sensor, as for the trigger (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`), and `and` / `or` / `xor` over a `conditions` list, nested up to 4 groups deep, 64 conditions in all |
 | `actions[].source`  | `switch` (`turn_on`, `turn_off`, `toggle`, `follow` with `invert`), `delay` with `delay_ms`, `climate` with `climate` (`turn_on`, `turn_off`, `set_preset` with `preset`, `set_target` with `target`, `follow` with `on` and `off`) |
 | `mode`              | `single` ignores a trigger while the rule runs, `restart` starts over, `parallel` runs up to 8 copies |
 | `enabled`           | `true` when absent; a disabled rule is loaded and listed but never fires |
@@ -318,7 +318,9 @@ callback, say) they refuse and return false.
 - `add_automation(config, &error)`: the assigned id, `0` on failure; `error`, when given, says
   why the rule cannot be built, when that is why, the limit it passes, `More than 64 triggers` (see
   A rule: a config built here meets the limits a document does, or the next boot would leave its
-  file on flash), that memory is short (`NO_MEMORY_TO_SAVE`), or
+  file on flash), that its condition groups nest more than 4 deep, `Conditions nested more than 4
+  groups deep` (a file reads back no deeper: the next boot would not load it), that memory is short
+  (`NO_MEMORY_TO_SAVE`), or
   that files wait on flash (`files_wait_reason()`), or that its file could not be written
   (`NOT_WRITTEN`): the partition refused it, or the memory could not hold its document. The file is
   written before the rule is put in place, the folder made again if it is gone, so a refused add

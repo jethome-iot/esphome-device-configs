@@ -2606,6 +2606,44 @@ TEST_F(Storage, TheApiRefusesARulePastTheLimits) {
   EXPECT_EQ(this->config("Many")->condition.sub_conditions.front().sub_conditions.size(), 29u);
 }
 
+// A config whose condition groups nest deeper than a file reads back is refused by the API with a
+// reason of its own, an add and an update alike, nothing written; one at the depth is stored and
+// loads at the next boot (#472).
+TEST_F(Storage, TheApiRefusesGroupsDeeperThanAFileReadsBack) {
+  boot();
+  const AutomationConfig base =
+      this->rule(R"({"name":"Deep","triggers":[{"source":"startup"}],"condition":{"type":"input","object_id":"in_1"},)"
+                 R"("actions":[{"source":"delay","delay_ms":1}]})");
+  auto nested = [&base](size_t depth) {
+    AutomationConfig config = base;
+    for (size_t i = 0; i < depth; i++) {
+      ConditionConfig group;
+      group.type = ConditionType::OR;
+      group.sub_conditions.push_back(std::move(config.condition));
+      config.condition = std::move(group);
+    }
+    return config;
+  };
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(nested(MAX_GROUP_DEPTH + 1), &error), 0u);
+  EXPECT_EQ(error, "Conditions nested more than 4 groups deep");
+  EXPECT_TRUE(this->files().empty());
+
+  const uint32_t id = this->engine->add_automation(nested(MAX_GROUP_DEPTH), &error);
+  ASSERT_GT(id, 0u) << error;
+  const std::string written = this->read("deep.json");
+  error.clear();
+  EXPECT_FALSE(this->engine->update_automation(id, nested(MAX_GROUP_DEPTH + 1), &error));
+  EXPECT_EQ(error, "Conditions nested more than 4 groups deep");
+  EXPECT_EQ(this->read("deep.json"), written);
+
+  reboot();
+  EXPECT_EQ(this->names(), std::vector<std::string>{"Deep"});
+  EXPECT_TRUE(this->built("Deep"));
+  ASSERT_NE(this->config("Deep"), nullptr);
+  EXPECT_EQ(RuleCounts::of(*this->config("Deep")).group_depth, MAX_GROUP_DEPTH);
+}
+
 // A rule at every limit loads on a heap with room for what it keeps: what its file's text and parse
 // take goes before the services start.
 TEST_F(Storage, ARuleAtTheLimitsLoads) {

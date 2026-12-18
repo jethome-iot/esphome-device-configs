@@ -732,8 +732,9 @@ RunResult AutomationStorage::run_automation(uint32_t id) {
 
 uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::string *error) {
   // A config built in a lambda meets no parser: past the limits, the next boot would leave its file
-  // on flash and the rule would stop.
-  if (!RuleCounts::of(config).within_limits(error)) {
+  // on flash and the rule would stop; nested deeper than the file reads back, it would not load.
+  const RuleCounts counts = RuleCounts::of(config);
+  if (!counts.reads_back(error) || !counts.within_limits(error)) {
     ESP_LOGE(TAG, "Refusing to add '%s': it is past the rule limits", config.name.c_str());
     return 0;
   }
@@ -825,7 +826,8 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     return false;
   }
   auto index = static_cast<size_t>(found);
-  if (!RuleCounts::of(new_config).within_limits(error)) {
+  const RuleCounts counts = RuleCounts::of(new_config);
+  if (!counts.reads_back(error) || !counts.within_limits(error)) {
     ESP_LOGE(TAG, "Refusing to update automation id=%u: it is past the rule limits", static_cast<unsigned>(id));
     return false;
   }
