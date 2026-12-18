@@ -12,6 +12,11 @@ namespace esphome::automations {
 
 static const char *const TAG = "automations";
 
+#ifdef USE_CLIMATE_HUB
+// The parser refuses a thermostat id or a preset key past what the hub can have.
+static_assert(CLIMATE_ID_MAX_BYTES == climate_hub::ID_MAX_LENGTH, "a thermostat id and a preset key are hub slugs");
+#endif
+
 // Same window the core click trigger was given in the previous engine.
 static const uint32_t CLICK_MIN_MS = 200;
 static const uint32_t CLICK_MAX_MS = 1000;

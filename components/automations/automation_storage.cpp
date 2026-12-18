@@ -1146,16 +1146,20 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath, 
     return false;
   }
 
-  AutomationConfig config;
+  // A rule past the limits waits on flash for its author, counted. Any other refusal is the
+  // loader's, a string longer than its key takes as a word it does not know.
   std::string past_limit;
-  if (!config.deserialize(doc.as<JsonObject>(), &past_limit)) {
-    if (!past_limit.empty()) {
-      ESP_LOGW(TAG, "%s left on flash: %s", filepath.c_str(), past_limit.c_str());
-      if (why != nullptr)
-        *why = NotLoaded::PAST_LIMITS;
-      return false;
-    }
-    ESP_LOGE(TAG, "Failed to deserialize automation from %s", filepath.c_str());
+  if (!RuleCounts::of(doc.as<JsonObjectConst>()).within_limits(&past_limit)) {
+    ESP_LOGW(TAG, "%s left on flash: %s", filepath.c_str(), past_limit.c_str());
+    if (why != nullptr)
+      *why = NotLoaded::PAST_LIMITS;
+    return false;
+  }
+  AutomationConfig config;
+  std::string refused;
+  if (!config.deserialize(doc.as<JsonObject>(), &refused)) {
+    ESP_LOGE(TAG, "Failed to deserialize automation from %s%s%s", filepath.c_str(), refused.empty() ? "" : ": ",
+             refused.c_str());
     return false;
   }
   config.file = filepath.substr(filepath.rfind('/') + 1);

@@ -481,6 +481,30 @@ TEST_F(Editor, ASaveNeedsFreeMemoryForWhatItsListsHold) {
   EXPECT_TRUE(this->files().empty());
 }
 
+// A string longer than its key takes, or a value there that is not a string, is 400 with the reason,
+// and nothing is written (#466).
+TEST_F(Editor, AStringPastItsLongestIs400WithTheReason) {
+  struct Case {
+    std::string body;
+    const char *error;
+  };
+  const std::string startup = R"({"name":"Long","triggers":[{"source":"startup"}],)";
+  const std::vector<Case> cases = {
+      {startup + R"("actions":[{"source":"switch","type":"toggle","object_id":")" + std::string(121, 'a') + R"("}]})",
+       "\"object_id\" is longer than 120 bytes"},
+      {startup + R"("actions":[{"source":"climate","type":"turn_on","climate":")" + std::string(49, 'a') + R"("}]})",
+       "\"climate\" is longer than 48 bytes"},
+      {startup + R"("mode":"parallels","actions":[]})", "\"mode\" is longer than 8 bytes"},
+      {startup + R"("mode":5,"actions":[]})", "\"mode\" is not a string"},
+  };
+  for (const Case &c : cases) {
+    Reply refused = this->post("save", c.body);
+    EXPECT_EQ(refused.code, 400) << c.error;
+    EXPECT_EQ(refused.error(), c.error);
+  }
+  EXPECT_TRUE(this->files().empty());
+}
+
 // The files the boot left because their rule is past the limits are listed with those it left for
 // lack of memory, in name order, and hold no add back.
 TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {

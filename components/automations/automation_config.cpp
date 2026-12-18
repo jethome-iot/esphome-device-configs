@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <utility>
 #include "esphome/core/component.h"
@@ -60,16 +62,61 @@ static bool ordered_range(float min, float max) {
   return false;
 }
 
+static bool refuse_text(std::string *error, const std::string &why) {
+  ESP_LOGE(TAG, "%s", why.c_str());
+  if (error != nullptr)
+    *error = why;
+  return false;
+}
+
+// A string the rule carries, read where the document holds it: one that is not a string, or is
+// longer than its key takes, is refused with the reason before anything copies it. Absent reads as
+// "". The view ends where the document's string does, at a NUL.
+static bool read_text(JsonVariantConst value, const char *key, size_t max_bytes, std::string_view &out,
+                      std::string *error) {
+  out = "";
+  if (value.isNull())
+    return true;
+  if (!value.is<const char *>())
+    return refuse_text(error, std::string("\"") + key + "\" is not a string");
+  const JsonString text = value.as<JsonString>();
+  if (text.size() > max_bytes)
+    return refuse_text(error, std::string("\"") + key + "\" is longer than " + std::to_string(max_bytes) + " bytes");
+  out = std::string_view(text.c_str(), text.size());
+  return true;
+}
+
+// An entity's object id, as the hash the engine keeps of it; absent hashes "", which names no entity.
+static bool read_object_id(const JsonObject &obj, uint32_t &out, std::string *error) {
+  std::string_view object_id;
+  if (!read_text(obj["object_id"], "object_id", OBJECT_ID_MAX_BYTES, object_id, error))
+    return false;
+  out = fnv1_hash(object_id.data());
+  return true;
+}
+
+// The longest word an enum has, read off its words: a longer text is none of them.
+template<typename E> static size_t longest_word(const char *(*to_string)(E)) {
+  static_assert(sizeof(E) == 1, "every value the enum can hold is read");
+  size_t longest = 0;
+  for (unsigned value = 0; value <= UINT8_MAX; value++)
+    longest = std::max(longest, strlen(to_string(static_cast<E>(value))));
+  return longest;
+}
+
 // A word the engine does not know reads back as a default, and the next save would write that
 // default over what the file says: refuse the rule instead and leave the file alone.
 template<typename E>
 static bool parse_enum(const JsonObject &obj, const char *key, E (*from_string)(const std::string &),
-                       const char *(*to_string)(E), E &out) {
+                       const char *(*to_string)(E), E &out, std::string *error) {
   if (obj[key].isNull()) {
     ESP_LOGE(TAG, "Missing %s", key);
     return false;
   }
-  const std::string text = obj[key].as<std::string>();
+  std::string_view word;
+  if (!read_text(obj[key], key, longest_word(to_string), word, error))
+    return false;
+  const std::string text(word);
   out = from_string(text);
   if (text != "none" && text == to_string(out))
     return true;
@@ -266,28 +313,29 @@ void TriggerConfig::serialize(JsonObject &obj) const {
   }
 }
 
-bool TriggerConfig::deserialize(const JsonObject &obj) {
+bool TriggerConfig::deserialize(const JsonObject &obj, std::string *error) {
   if (obj["source"].isNull())
     return false;
 
-  if (!parse_enum(obj, "source", EnumUtils::string_to_source_trigger, EnumUtils::source_trigger_to_string, source))
+  if (!parse_enum(obj, "source", EnumUtils::string_to_source_trigger, EnumUtils::source_trigger_to_string, source,
+                  error))
     return false;
 
   switch (source) {
     case SourceTrigger::INPUT: {
       if (!parse_enum(obj, "type", EnumUtils::string_to_input_trigger_type, EnumUtils::input_trigger_type_to_string,
-                      params.input.type))
+                      params.input.type, error))
         return false;
-      std::string object_id = obj["object_id"].as<std::string>();
-      params.input.input_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, params.input.input_id, error))
+        return false;
       break;
     }
     case SourceTrigger::TEMPERATURE: {
       if (!parse_enum(obj, "type", EnumUtils::string_to_temperature_trigger_type,
-                      EnumUtils::temperature_trigger_type_to_string, params.temperature.type))
+                      EnumUtils::temperature_trigger_type_to_string, params.temperature.type, error))
         return false;
-      std::string object_id = obj["object_id"].as<std::string>();
-      params.temperature.sensor_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, params.temperature.sensor_id, error))
+        return false;
 
       if (params.temperature.type == TypesTemperatureTrigger::BELOW ||
           params.temperature.type == TypesTemperatureTrigger::ABOVE) {
@@ -303,17 +351,19 @@ bool TriggerConfig::deserialize(const JsonObject &obj) {
     }
     case SourceTrigger::SWITCH: {
       if (!parse_enum(obj, "type", EnumUtils::string_to_switch_trigger_type, EnumUtils::switch_trigger_type_to_string,
-                      params.switch_trigger.type))
+                      params.switch_trigger.type, error))
         return false;
-      std::string object_id = obj["object_id"].as<std::string>();
-      params.switch_trigger.switch_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, params.switch_trigger.switch_id, error))
+        return false;
       break;
     }
     case SourceTrigger::CRON: {
       // Read where the document holds it: a copy of the text, or of each field, would be one more
       // block of its length. Nothing but a string reads as six fields.
-      if (!obj["cron"].is<const char *>())
+      if (obj["cron"].isNull())
         return false;
+      if (!obj["cron"].is<const char *>())
+        return refuse_text(error, "\"cron\" is not a string");
       const JsonString cron = obj["cron"].as<JsonString>();
       const std::string_view cron_str(cron.c_str(), cron.size());
 
@@ -361,7 +411,8 @@ bool TriggerConfig::deserialize(const JsonObject &obj) {
 
       if (!obj["cron_preset"].isNull()) {
         CronPreset preset;
-        if (!parse_enum(obj, "cron_preset", EnumUtils::string_to_cron_preset, EnumUtils::cron_preset_to_string, preset))
+        if (!parse_enum(obj, "cron_preset", EnumUtils::string_to_cron_preset, EnumUtils::cron_preset_to_string, preset,
+                        error))
           return false;
         cron_preset = preset;
       }
@@ -423,11 +474,11 @@ void ConditionConfig::serialize(JsonObject &obj) const {
   }
 }
 
-bool ConditionConfig::deserialize(const JsonObject &obj) {
+bool ConditionConfig::deserialize(const JsonObject &obj, std::string *error) {
   if (obj["type"].isNull())
     return false;
 
-  if (!parse_enum(obj, "type", EnumUtils::string_to_condition_type, EnumUtils::condition_type_to_string, type))
+  if (!parse_enum(obj, "type", EnumUtils::string_to_condition_type, EnumUtils::condition_type_to_string, type, error))
     return false;
 
   switch (type) {
@@ -439,7 +490,7 @@ bool ConditionConfig::deserialize(const JsonObject &obj) {
         sub_conditions.reserve(sub_array.size());
         for (const auto &sub_obj : sub_array) {
           ConditionConfig sub_condition;
-          if (!sub_condition.deserialize(sub_obj.as<JsonObject>()))
+          if (!sub_condition.deserialize(sub_obj.as<JsonObject>(), error))
             return false;
           sub_conditions.push_back(std::move(sub_condition));
         }
@@ -453,18 +504,18 @@ bool ConditionConfig::deserialize(const JsonObject &obj) {
     }
     case ConditionType::INPUT:
     case ConditionType::SWITCH: {
-      std::string object_id = obj["object_id"].as<std::string>();
-      sensor_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, sensor_id, error))
+        return false;
       if (!obj["state"].isNull() && !parse_enum(obj, "state", EnumUtils::string_to_input_condition_state,
-                                                EnumUtils::input_condition_state_to_string, state))
+                                                EnumUtils::input_condition_state_to_string, state, error))
         return false;
       break;
     }
     case ConditionType::TEMPERATURE: {
-      std::string object_id = obj["object_id"].as<std::string>();
-      sensor_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, sensor_id, error))
+        return false;
       if (!parse_enum(obj, "temperature_type", EnumUtils::string_to_temperature_condition_type,
-                      EnumUtils::temperature_condition_type_to_string, temperature_type))
+                      EnumUtils::temperature_condition_type_to_string, temperature_type, error))
         return false;
 
       if (temperature_type == TypesTemperatureCondition::BELOW ||
@@ -485,9 +536,6 @@ bool ConditionConfig::deserialize(const JsonObject &obj) {
   return true;
 }
 
-// as<std::string>() would read a number as its JSON text.
-static std::string text_of(JsonVariantConst value) { return value.is<const char *>() ? value.as<std::string>() : ""; }
-
 static void serialize_climate_step(JsonObject &obj, const ClimateStep &step) {
   if (step.type == TypeClimateAction::SET_PRESET) {
     obj["preset"] = step.preset;
@@ -498,9 +546,9 @@ static void serialize_climate_step(JsonObject &obj, const ClimateStep &step) {
 
 // What a step needs besides its type. A follow's step holds while the trigger's state lasts, so
 // it is a mode or a preset, not a target and not another follow.
-static bool deserialize_climate_step(const JsonObject &obj, ClimateStep &out, bool in_follow) {
+static bool deserialize_climate_step(const JsonObject &obj, ClimateStep &out, bool in_follow, std::string *error) {
   if (!parse_enum(obj, "type", EnumUtils::string_to_climate_action_type, EnumUtils::climate_action_type_to_string,
-                  out.type))
+                  out.type, error))
     return false;
   if (in_follow && out.type != TypeClimateAction::TURN_ON && out.type != TypeClimateAction::TURN_OFF &&
       out.type != TypeClimateAction::SET_PRESET) {
@@ -509,13 +557,17 @@ static bool deserialize_climate_step(const JsonObject &obj, ClimateStep &out, bo
     return false;
   }
   switch (out.type) {
-    case TypeClimateAction::SET_PRESET:
-      out.preset = text_of(obj["preset"]);
-      if (out.preset.empty()) {
+    case TypeClimateAction::SET_PRESET: {
+      std::string_view preset;
+      if (!read_text(obj["preset"], "preset", CLIMATE_ID_MAX_BYTES, preset, error))
+        return false;
+      if (preset.empty()) {
         ESP_LOGE(TAG, "Missing preset");
         return false;
       }
+      out.preset = std::string(preset);
       return true;
+    }
     case TypeClimateAction::SET_TARGET:
       return read_float(obj, "target", out.target);
     default:
@@ -523,13 +575,16 @@ static bool deserialize_climate_step(const JsonObject &obj, ClimateStep &out, bo
   }
 }
 
-static bool deserialize_climate(const JsonObject &obj, ClimateActionConfig &out) {
-  out.climate = text_of(obj["climate"]);
-  if (out.climate.empty()) {
+static bool deserialize_climate(const JsonObject &obj, ClimateActionConfig &out, std::string *error) {
+  std::string_view climate;
+  if (!read_text(obj["climate"], "climate", CLIMATE_ID_MAX_BYTES, climate, error))
+    return false;
+  if (climate.empty()) {
     ESP_LOGE(TAG, "Missing climate");
     return false;
   }
-  if (!deserialize_climate_step(obj, out.step, false))
+  out.climate = std::string(climate);
+  if (!deserialize_climate_step(obj, out.step, false, error))
     return false;
   if (out.step.type != TypeClimateAction::FOLLOW)
     return true;
@@ -540,7 +595,7 @@ static bool deserialize_climate(const JsonObject &obj, ClimateActionConfig &out)
       ESP_LOGE(TAG, "Missing %s", branch.first);
       return false;
     }
-    if (!deserialize_climate_step(value, *branch.second, true))
+    if (!deserialize_climate_step(value, *branch.second, true, error))
       return false;
   }
   return true;
@@ -582,21 +637,21 @@ void ActionConfig::serialize(JsonObject &obj) const {
   }
 }
 
-bool ActionConfig::deserialize(const JsonObject &obj) {
+bool ActionConfig::deserialize(const JsonObject &obj, std::string *error) {
   if (obj["source"].isNull())
     return false;
 
-  if (!parse_enum(obj, "source", EnumUtils::string_to_source_action, EnumUtils::source_action_to_string, source))
+  if (!parse_enum(obj, "source", EnumUtils::string_to_source_action, EnumUtils::source_action_to_string, source, error))
     return false;
   climate.reset();
 
   switch (source) {
     case SourceAction::SWITCH: {
       if (!parse_enum(obj, "type", EnumUtils::string_to_switch_action_type, EnumUtils::switch_action_type_to_string,
-                      params.switch_action.type))
+                      params.switch_action.type, error))
         return false;
-      std::string object_id = obj["object_id"].as<std::string>();
-      params.switch_action.switch_id = fnv1_hash(object_id);
+      if (!read_object_id(obj, params.switch_action.switch_id, error))
+        return false;
       params.switch_action.invert = obj["invert"].as<bool>();  // absent reads false
       break;
     }
@@ -616,7 +671,7 @@ bool ActionConfig::deserialize(const JsonObject &obj) {
     }
     case SourceAction::CLIMATE: {
       auto parsed = std::make_shared<ClimateActionConfig>();
-      if (!deserialize_climate(obj, *parsed))
+      if (!deserialize_climate(obj, *parsed, error))
         return false;
       climate = std::move(parsed);
       return true;
@@ -770,12 +825,12 @@ bool RuleCounts::within_limits(std::string *past_limit) const {
          within(this->conditions, MAX_CONDITIONS, "conditions", past_limit);
 }
 
-bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limit) {
+bool AutomationConfig::deserialize(const JsonObject &obj, std::string *error) {
   // Not as<std::string>() on anything else: it would write out a whole object or array as text.
   if (!obj["name"].is<const char *>()) {
     return false;
   }
-  if (!RuleCounts::of(obj).within_limits(past_limit))
+  if (!RuleCounts::of(obj).within_limits(error))
     return false;
 
   id = obj["id"] | 0u;  // Optional: old files won't have it, default to 0 (unassigned)
@@ -783,7 +838,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
   // Absent reads false in ArduinoJson; a rule is worth writing only if it should run.
   enabled = obj["enabled"].isNull() ? true : obj["enabled"].as<bool>();
   if (!obj["mode"].isNull() &&
-      !parse_enum(obj, "mode", EnumUtils::string_to_automation_mode, EnumUtils::automation_mode_to_string, mode))
+      !parse_enum(obj, "mode", EnumUtils::string_to_automation_mode, EnumUtils::automation_mode_to_string, mode, error))
     return false;
 
   // Support both old format (single "trigger") and new format ("triggers" array)
@@ -794,7 +849,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
     triggers.reserve(triggers_array.size());
     for (const auto &trigger_obj : triggers_array) {
       TriggerConfig trigger;
-      if (trigger.deserialize(trigger_obj.as<JsonObject>())) {
+      if (trigger.deserialize(trigger_obj.as<JsonObject>(), error)) {
         triggers.push_back(std::move(trigger));
       } else {
         ESP_LOGE(TAG, "Failed to load a trigger from the 'triggers' array");
@@ -804,7 +859,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
   } else if (!obj["trigger"].isNull()) {
     // Old format: single trigger - convert to array with one element
     TriggerConfig trigger;
-    if (!trigger.deserialize(obj["trigger"].as<JsonObject>())) {
+    if (!trigger.deserialize(obj["trigger"].as<JsonObject>(), error)) {
       ESP_LOGE(TAG, "Failed to load the 'trigger'");
       return false;
     }
@@ -818,7 +873,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
   // A condition may be absent, but one that is present must parse: a rule built without the
   // gate it was written with would run its actions unconditionally.
   if (!obj["condition"].isNull()) {
-    if (!condition.deserialize(obj["condition"].as<JsonObject>())) {
+    if (!condition.deserialize(obj["condition"].as<JsonObject>(), error)) {
       ESP_LOGE(TAG, "Failed to load the 'condition' (present but malformed)");
       return false;
     }
@@ -829,7 +884,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
     actions.reserve(actions_array.size());
     for (const auto &action_obj : actions_array) {
       ActionConfig action;
-      if (action.deserialize(action_obj.as<JsonObject>())) {
+      if (action.deserialize(action_obj.as<JsonObject>(), error)) {
         actions.push_back(action);
       } else {
         ESP_LOGE(TAG, "Failed to load an action");
@@ -844,7 +899,7 @@ bool AutomationConfig::deserialize(const JsonObject &obj, std::string *past_limi
     else_actions.reserve(else_actions_array.size());
     for (const auto &action_obj : else_actions_array) {
       ActionConfig action;
-      if (action.deserialize(action_obj.as<JsonObject>())) {
+      if (action.deserialize(action_obj.as<JsonObject>(), error)) {
         else_actions.push_back(action);
       } else {
         ESP_LOGE(TAG, "Failed to load an else_action");

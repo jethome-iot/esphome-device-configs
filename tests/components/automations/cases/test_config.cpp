@@ -587,4 +587,123 @@ TEST(RuleLimits, AClimateConfigAndItsCountFitTheirBytes) {
   EXPECT_LE(asked, CLIMATE_ACTION_BYTES);
 }
 
+// --- Strings (#466) ---
+
+// `json` with each "%s" replaced by `value`.
+static std::string with(std::string json, const std::string &value) {
+  for (size_t at = json.find("%s"); at != std::string::npos; at = json.find("%s", at + value.size()))
+    json.replace(at, 2, value);
+  return json;
+}
+
+// Each string key at its longest, with where it sits in a rule: a value one byte longer is refused
+// with the reason, and the longest word an enum has still reads.
+struct StringKey {
+  const char *rule;  // "%s" stands for the quoted value
+  const char *key;
+  size_t longest;
+  const char *at_longest;  // a value of that length the rule takes, "" for any of it
+};
+
+static const std::vector<StringKey> STRING_KEYS = {
+    {R"({"name":"S","mode":%s,"triggers":[{"source":"startup"}]})", "mode", 8, "parallel"},
+    {R"({"name":"S","triggers":[{"source":%s}]})", "source", 11, ""},
+    {R"({"name":"S","triggers":[{"source":"input","type":%s,"object_id":"in_1"}]})", "type", 12, "state_change"},
+    {R"({"name":"S","triggers":[{"source":"switch","type":%s,"object_id":"relay_1"}]})", "type", 12, "state_change"},
+    {R"({"name":"S","triggers":[{"source":"temperature","type":%s,"object_id":"temp","threshold":1}]})", "type", 5,
+     "below"},
+    {R"({"name":"S","triggers":[{"source":"cron","cron":"* * * * * *","cron_preset":%s}]})", "cron_preset", 15,
+     "every_n_minutes"},
+    {R"({"name":"S","triggers":[{"source":"input","type":"press","object_id":%s}]})", "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"switch","type":"turn_on","object_id":%s}]})", "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"temperature","type":"below","object_id":%s,"threshold":1}]})", "object_id",
+     120, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":%s}})", "type", 11, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"input","object_id":%s}})", "object_id", 120,
+     ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"switch","object_id":"relay_1","state":%s}})",
+     "state", 5, "false"},
+    {R"({"name":"S","triggers":[{"source":"startup"}],)"
+     R"("condition":{"type":"temperature","object_id":%s,"temperature_type":"below","threshold":1}})",
+     "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],)"
+     R"("condition":{"type":"temperature","object_id":"temp","temperature_type":%s,"threshold":1}})",
+     "temperature_type", 5, "above"},
+    // A member of a group in a group.
+    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[)"
+     R"({"type":"or","conditions":[{"type":"input","object_id":%s}]}]}})",
+     "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":%s}]})", "source", 7, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"switch","type":%s,"object_id":"relay_1"}]})",
+     "type", 8, "turn_off"},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"switch","type":"toggle","object_id":%s}]})",
+     "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"else_actions":[{"source":"switch","type":"toggle","object_id":%s}]})",
+     "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"climate","type":%s,"climate":"attic"}]})",
+     "type", 10, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"climate","type":"turn_on","climate":%s}]})",
+     "climate", 48, ""},
+    {R"({"name":"S","triggers":[{"source":"startup"}],)"
+     R"("actions":[{"source":"climate","type":"set_preset","climate":"attic","preset":%s}]})",
+     "preset", 48, ""},
+    // A follow's step.
+    {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"climate","type":"follow","climate":"attic",)"
+     R"("on":{"type":"set_preset","preset":%s},"off":{"type":"turn_off"}}]})",
+     "preset", 48, ""},
+    // The older format's one trigger.
+    {R"({"name":"S","trigger":{"source":"input","type":"press","object_id":%s}})", "object_id", 120, ""},
+};
+
+static std::string quoted(const std::string &text) { return "\"" + text + "\""; }
+
+// At its longest each key reads; one byte longer refuses the rule with the key and its longest.
+TEST(RuleStrings, EachKeyTakesUpToItsLongest) {
+  for (const StringKey &k : STRING_KEYS) {
+    const std::string at = *k.at_longest != '\0' ? k.at_longest : std::string(k.longest, 'a');
+    ASSERT_EQ(at.size(), k.longest) << k.rule;
+    std::string error;
+    AutomationConfig longest;
+    // A word the enum has reads, and so does any text of an id or a key; any other text of an enum
+    // word's length is a word it does not know, refused without a reason, as before.
+    const std::string_view key = k.key;
+    if (*k.at_longest != '\0' || key == "object_id" || key == "climate" || key == "preset")
+      EXPECT_TRUE(load_rule(with(k.rule, quoted(at)), longest, &error)) << k.rule << " " << error;
+    EXPECT_EQ(error, "") << k.rule;
+
+    AutomationConfig past;
+    EXPECT_FALSE(load_rule(with(k.rule, quoted(at + "a")), past, &error)) << k.rule;
+    EXPECT_EQ(error, "\"" + std::string(k.key) + "\" is longer than " + std::to_string(k.longest) + " bytes") << k.rule;
+  }
+  // Read off the hub's and upstream's limits.
+  static_assert(OBJECT_ID_MAX_BYTES == 120 && CLIMATE_ID_MAX_BYTES == 48);
+}
+
+// A value that is not a string is refused with the reason, rather than read as its JSON text.
+TEST(RuleStrings, AValueThatIsNotAStringIsRefused) {
+  for (const StringKey &k : STRING_KEYS) {
+    for (const char *other : {"5", "true", R"(["a"])", R"({"a":"b"})"}) {
+      AutomationConfig config;
+      std::string error;
+      EXPECT_FALSE(load_rule(with(k.rule, other), config, &error)) << k.rule << " " << other;
+      EXPECT_EQ(error, "\"" + std::string(k.key) + "\" is not a string") << k.rule << " " << other;
+    }
+  }
+  AutomationConfig cron;
+  std::string error;
+  EXPECT_FALSE(load_rule(R"({"name":"S","triggers":[{"source":"cron","cron":5}]})", cron, &error));
+  EXPECT_EQ(error, "\"cron\" is not a string");
+}
+
+// An object id is hashed where the document holds it, as it was hashed from its copy; an absent one
+// names no entity, as before.
+TEST(RuleStrings, AnObjectIdHashesAsItDid) {
+  AutomationConfig config;
+  ASSERT_TRUE(load_rule(R"({"name":"S","triggers":[{"source":"input","type":"press","object_id":"in_1"}],)"
+                        R"("actions":[{"source":"switch","type":"toggle"}]})",
+                        config, nullptr));
+  EXPECT_EQ(config.triggers[0].params.input.input_id, fnv1_hash(std::string("in_1")));
+  EXPECT_EQ(config.actions[0].params.switch_action.switch_id, fnv1_hash(std::string("")));
+}
+
 }  // namespace esphome::automations::testing

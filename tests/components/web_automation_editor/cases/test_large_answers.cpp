@@ -380,6 +380,32 @@ TEST_F(SaveFootprint, ACronTriggerIsReadWhereTheDocumentHoldsIt) {
   EXPECT_LT(peak_live, 2048u);
 }
 
+// A string longer than its key takes is refused where the document holds it, before a copy: one as
+// long as the body takes no block of its length (#466).
+TEST_F(SaveFootprint, AStringPastItsLongestIsRefusedWithoutACopy) {
+  const std::string text(15000, 'a');
+  const std::string startup = R"({"name":"Long","triggers":[{"source":"startup"}],)";
+  for (const std::string &rule : {
+           R"({"name":"Long","triggers":[{"source":"input","type":"press","object_id":")" + text + R"("}]})",
+           startup + R"("mode":")" + text + R"(","actions":[]})",
+           startup + R"("actions":[{"source":"climate","type":"turn_on","climate":")" + text + R"("}]})",
+           startup + R"("actions":[{"source":"climate","type":"set_preset","climate":"attic","preset":")" + text +
+               R"("}]})",
+       }) {
+    JsonDocument doc;
+    ASSERT_EQ(deserializeJson(doc, rule), DeserializationError::Ok);
+    automations::AutomationConfig config;
+    std::string error;
+    bool parsed = true;
+    this->probe([&]() { parsed = config.deserialize(doc.as<JsonObject>(), &error); });
+    EXPECT_FALSE(parsed) << rule.substr(0, 80);
+    EXPECT_NE(error, "") << rule.substr(0, 80);
+    std::printf("deserialize, a %zu-byte string refused (%s): largest block %zu, peak alive %zu\n", text.size(),
+                error.c_str(), largest_block.load(), peak_live);
+    EXPECT_LT(largest_block.load(), 1024u) << rule.substr(0, 80);
+  }
+}
+
 TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
   // Both branches at the limit.
   std::string steps = "[";

@@ -127,7 +127,11 @@ paths:
         before the rest of the body (`Name is longer than 48 characters`). A
         rule past the engine's limits, 64 triggers, 128 actions and 128 else
         actions, 64 conditions, is refused before it is built, with the limit it
-        passes (`More than 64 triggers`). Names collide by the file name they spell before it is cut to fit
+        passes (`More than 64 triggers`). A string longer than its key takes
+        (an object id past 120 bytes, a thermostat id or a preset key past 48,
+        an enum word past its enum's longest), or a value there that is not a
+        string, is refused before it is copied, with the reason
+        (`"object_id" is longer than 120 bytes`). Names collide by the file name they spell before it is cut to fit
         (`Porch light` and `porch-LIGHT` are one, and so are `Свет` and
         `СВЕТ`), and a name another rule owns,
         or one with a control character, is refused with the reason. So is a
