@@ -2551,7 +2551,7 @@ TEST_F(Storage, HeapBytesCountsEveryPartOfARule) {
   EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"actions":[
                            {"source":"climate","type":"set_preset","climate":"living-room","preset":"eco"}]})")
                 .heap_bytes(),
-            base + sizeof(ActionConfig) + sizeof(ClimateActionConfig));
+            base + sizeof(ActionConfig) + CLIMATE_ACTION_BYTES);
 }
 
 }  // namespace esphome::automations::testing

@@ -649,10 +649,10 @@ size_t step_heap(const ClimateStep &step) { return string_heap(step.preset); }
 size_t actions_heap(const std::vector<ActionConfig> &actions) {
   size_t bytes = actions.capacity() * sizeof(ActionConfig);
   for (const ActionConfig &action : actions) {
-    // make_shared's one block: the config and the count beside it.
+    // make_shared's one block: the config and the count beside it, as the parse counts it.
     if (action.climate != nullptr)
-      bytes += sizeof(ClimateActionConfig) + 2 * sizeof(void *) + string_heap(action.climate->climate) +
-               step_heap(action.climate->step) + step_heap(action.climate->on) + step_heap(action.climate->off);
+      bytes += CLIMATE_ACTION_BYTES + string_heap(action.climate->climate) + step_heap(action.climate->step) +
+               step_heap(action.climate->on) + step_heap(action.climate->off);
   }
   return bytes;
 }
