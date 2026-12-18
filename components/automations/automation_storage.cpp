@@ -620,6 +620,19 @@ bool AutomationStorage::name_fits(std::string_view name, std::string *error) {
   return chars <= NAME_MAX_LENGTH || name_refused(error, NAME_TOO_LONG);
 }
 
+std::string AutomationStorage::fit_name(const std::string &name) {
+  size_t chars = 0;
+  bool control;
+  case_fold::count_chars(name, &chars, &control);
+  // Whole characters, all of them before any byte that is not UTF-8.
+  if (chars > NAME_MAX_LENGTH)
+    return case_fold::cut_chars(name, NAME_MAX_LENGTH);
+  // Only a name that breaks within its first NAME_MAX_LENGTH characters is still too long here.
+  if (name.size() > 4 * NAME_MAX_LENGTH)
+    return name.substr(0, 4 * NAME_MAX_LENGTH);
+  return name;
+}
+
 bool AutomationStorage::run_on_loop(std::function<bool()> &&job) {
   // A failed component is not scheduled, so a deferred job would only wait out the timeout.
   // Its mutators refuse for that same reason, so nothing can move the list under a reader
@@ -1359,6 +1372,20 @@ std::vector<bool> AutomationStorage::resolve_duplicates_() {
       changed[i] = true;
     }
     seen.push_back(cfg->id);
+  }
+
+  // A name an older firmware saved past the limit is cut to what a save takes, so the rule saves,
+  // and switches on and off from the dashboard, as any other; its file is written to match. A cut
+  // that meets another rule's name is told apart below, as any two names alike are.
+  for (size_t i = 0; i < this->config_storage_.size(); i++) {
+    AutomationConfig *cfg = this->config_storage_.get_config(static_cast<uint8_t>(i));
+    if (cfg == nullptr || name_fits(cfg->name))
+      continue;
+    std::string cut = fit_name(cfg->name);
+    ESP_LOGW(TAG, "Automation '%s': name cut to %u characters, '%s'", cfg->name.c_str(),
+             static_cast<unsigned>(NAME_MAX_LENGTH), cut.c_str());
+    cfg->name = std::move(cut);
+    changed[i] = true;
   }
 
   for (size_t i = 0; i < this->config_storage_.size(); i++) {

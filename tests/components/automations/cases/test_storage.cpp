@@ -555,7 +555,9 @@ TEST_F(Storage, ADuplicateGivesUpTheEndOfItsNameForTheNumber) {
   write("f.json", startup_rule(latin1, 6));
   boot();
   ASSERT_EQ(engine->configs().size(), 6u);
-  for (const std::string &name : {full, repeat("ж", 46) + " 2", legacy, repeat("ф", 46) + " 2", latin1, latin1 + " 2"})
+  // The legacy name is cut to 48 at boot first, then told apart as the full one is.
+  for (const std::string &name :
+       {full, repeat("ж", 46) + " 2", repeat("ф", 48), repeat("ф", 46) + " 2", latin1, latin1 + " 2"})
     EXPECT_NE(config(name), nullptr) << name;
   // Nor is a name cut at the bad byte written to any file.
   for (const std::string &file : files())
@@ -615,31 +617,108 @@ TEST(Names, FitsCountsWhatItCanOfAnyName) {
   EXPECT_EQ(error, "Name is longer than 48 characters");
 }
 
-// A name an older firmware took past the limit still loads and runs; a save of the rule waits for
-// it to be shortened, and one with a shorter name goes through. Switching it on or off writes
-// the file without a save.
-TEST_F(Storage, ALongNameFromBeforeTheLimitLoadsAndWaitsForARename) {
+// A name an older firmware took past the limit is cut to it at boot, as a save counts it: the rule
+// loads and runs under the cut name, its file is written to match and moved to the name's own, the
+// cut is logged, and a save of it, switching it off, goes through as for any other (#440).
+TEST_F(Storage, ALongNameFromBeforeTheLimitIsCutAtBoot) {
   const std::string long_name(60, 'p');
+  const std::string cut(NAME_MAX_LENGTH, 'p');
   write(
       "old.json",
       R"({"id":1,"name":")" + long_name +
           R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})");
   boot();
-  ASSERT_TRUE(built(long_name));
+  EXPECT_EQ(names(), std::vector<std::string>{cut});
+  ASSERT_TRUE(built(cut));
   press(e.in1);
   EXPECT_TRUE(e.relay1.state);
+  EXPECT_EQ(files(), std::vector<std::string>{cut + ".json"});
+  EXPECT_NE(read(cut + ".json").find(R"("name":")" + cut + "\""), std::string::npos);
+  EXPECT_TRUE(
+      log().has(log().warnings, ("Automation '" + long_name + "': name cut to 48 characters, '" + cut + "'").c_str()));
 
+  AutomationConfig off = *config(cut);
+  off.enabled = false;
   std::string error;
-  AutomationConfig same = rule(PRESS_RELAY_1);
-  same.name = long_name;
-  EXPECT_FALSE(engine->update_automation(1, std::move(same), &error));
-  EXPECT_EQ(error, "Name is longer than 48 characters");
-  EXPECT_TRUE(engine->set_enable_automation(1, false));
+  EXPECT_TRUE(engine->update_automation(1, std::move(off), &error)) << error;
+  EXPECT_FALSE(config(cut)->enabled);
 
-  AutomationConfig shorter = rule(PRESS_RELAY_1);
-  shorter.name = "Pump";
-  EXPECT_TRUE(engine->update_automation(1, std::move(shorter), &error)) << error;
-  EXPECT_EQ(names(), std::vector<std::string>{"Pump"});
+  // Cut once: the next boot finds the name within the limit.
+  const size_t logged = log().count(log().warnings, "name cut to");
+  reboot();
+  EXPECT_EQ(names(), std::vector<std::string>{cut});
+  EXPECT_EQ(log().count(log().warnings, "name cut to"), logged);
+}
+
+// A rule already in the file its cut name maps to stays there, and the file is written all the same:
+// the next boot finds the cut name in it, and cuts nothing.
+TEST_F(Storage, ACutNameIsWrittenToTheFileItAlreadyHas) {
+  const std::string cut(NAME_MAX_LENGTH, 'q');
+  write(cut + ".json", startup_rule(std::string(60, 'q'), 1));
+  boot();
+  EXPECT_EQ(files(), std::vector<std::string>{cut + ".json"});
+  EXPECT_NE(read(cut + ".json").find(R"("name":")" + cut + "\""), std::string::npos);
+  const size_t logged = log().count(log().warnings, "name cut to");
+  reboot();
+  EXPECT_EQ(names(), std::vector<std::string>{cut});
+  EXPECT_EQ(log().count(log().warnings, "name cut to"), logged);
+}
+
+// Counted in characters, as a save counts: 60 Cyrillic letters keep 48, the file named after the
+// cut as for any name past the 48 bytes a file name holds.
+TEST_F(Storage, ALongNameIsCutInCharacters) {
+  write("old.json", startup_rule(repeat("ж", 60), 3));
+  boot();
+  EXPECT_EQ(names(), std::vector<std::string>{repeat("ж", 48)});
+  EXPECT_EQ(files(), std::vector<std::string>{repeat("ж", 23) + "-3.json"});
+}
+
+// A cut that meets another rule's name is told apart as any two names alike are at boot: one of
+// them takes a number, its name giving up its end for it.
+TEST_F(Storage, ACutNameThatMeetsAnotherIsToldApart) {
+  write("a.json", startup_rule(std::string(48, 'x') + "yyy", 1));
+  write("b.json", startup_rule(std::string(48, 'x'), 2));
+  boot();
+  std::vector<std::string> got = names();
+  std::sort(got.begin(), got.end());
+  EXPECT_EQ(got, (std::vector<std::string>{std::string(46, 'x') + " 2", std::string(48, 'x')}));
+  EXPECT_TRUE(log().has(log().warnings, "Two automations named"));
+  for (const std::string &name : got)
+    EXPECT_TRUE(AutomationStorage::name_fits(name)) << name;
+}
+
+// A rule naming an entity that is not there is never rewritten: its name is cut where it runs, and
+// its file keeps the long one until the entity is back (#440).
+TEST_F(Storage, AnOrphanWithALongNameKeepsItsFile) {
+  std::string orphan = ORPHAN;
+  orphan.replace(orphan.find("Orphan"), 6, std::string(60, 'o'));
+  write("orphan.json", orphan);
+  boot();
+  EXPECT_EQ(names(), std::vector<std::string>{std::string(48, 'o')});
+  EXPECT_EQ(read("orphan.json"), orphan);
+}
+
+// What a save takes, the cut takes: whole characters to 48, before any byte that is not UTF-8, and
+// a name that is not UTF-8 within its first 48 characters at 192 bytes. A name that fits stays.
+TEST(Names, FitNameCutsToWhatASaveTakes) {
+  struct Case {
+    std::string name;
+    std::string fitted;
+  };
+  const std::vector<Case> cases = {
+      {std::string(60, 'a'), std::string(48, 'a')},
+      {repeat("ж", 49), repeat("ж", 48)},
+      {repeat("\U0001F600", 49), repeat("\U0001F600", 48)},
+      {std::string(60, 'b') + "\xff", std::string(48, 'b')},
+      {"\xff" + std::string(200, 'c'), "\xff" + std::string(191, 'c')},
+      {std::string(48, 'd'), std::string(48, 'd')},
+      {"Caf\xE9 hall", "Caf\xE9 hall"},
+      {"Bell\a", "Bell\a"},
+  };
+  for (const Case &c : cases) {
+    EXPECT_EQ(AutomationStorage::fit_name(c.name), c.fitted) << c.name.substr(0, 20);
+    EXPECT_TRUE(AutomationStorage::name_fits(AutomationStorage::fit_name(c.name))) << c.name.substr(0, 20);
+  }
 }
 
 // Latin, Greek and Cyrillic alike, and the file is named in the folded case.

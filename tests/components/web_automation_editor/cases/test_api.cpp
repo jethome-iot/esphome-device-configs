@@ -314,29 +314,16 @@ TEST_F(Editor, ANameIsAtMost48Characters) {
   EXPECT_EQ(this->files().size(), 1u);
 }
 
-// A rule an older firmware saved with a longer name still loads and is exported; a save of it is
-// refused until the name is shortened.
-TEST_F(Editor, ALongNameFromBeforeTheLimitWaitsForARename) {
-  mkdir(this->rules().c_str(), 0755);
-  const std::string long_name(60, 'p');
+// A rule an older firmware saved with a longer name is cut to the limit at boot (#440); an export
+// taken before still carries the long name, and an import of it is refused until it is shortened.
+TEST_F(Editor, AnImportOfANameFromBeforeTheLimitIsRefused) {
   std::string old = PORCH_LIGHT;
-  old.replace(old.find("Porch light"), 11, long_name);
-  old.replace(1, 0, "\"id\":7,");
-  {
-    std::ofstream file(this->rules() + "/old.json");
-    file << old;
-  }
-  this->engine->load_file(this->rules() + "/old.json");
-  Reply exported = this->get("export");
-  ASSERT_EQ(exported.json["automations"].size(), 1u);
-  EXPECT_EQ(exported.json["automations"][0]["name"].as<std::string>(), long_name);
-
+  old.replace(old.find("Porch light"), 11, std::string(60, 'p'));
   Reply saved = this->post("save", old);
   EXPECT_EQ(saved.code, 400);
   EXPECT_EQ(saved.error(), "Name is longer than 48 characters");
-  std::string renamed = PORCH_LIGHT;
-  renamed.replace(1, 0, "\"id\":7,");
-  EXPECT_EQ(this->post("save", renamed).code, 200);
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->post("save", PORCH_LIGHT).code, 200);
 }
 
 // A save the heap cannot take leaves the room the rest of the device needs: refused before the

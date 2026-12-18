@@ -285,7 +285,8 @@ class SaveFootprint : public LargeAnswers {
 };
 
 // The bench's set: 28 rules named by 1 000 bytes, as files an older firmware took before the name
-// limit, which the device still loads. Built whole, the list's document held every row at once,
+// limit, loaded as load_file() reads them, before the boot's cut to the limit (#440): rows that
+// large. Built whole, the list's document held every row at once,
 // which left a device too little heap to take in packets (#402's bench). Read a few rules at a
 // time, neither answer holds much more than a batch.
 TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
