@@ -587,6 +587,31 @@ TEST(RuleLimits, AClimateConfigAndItsCountFitTheirBytes) {
   EXPECT_LE(asked, CLIMATE_ACTION_BYTES);
 }
 
+// A config counts as the document it was read from, each list and what its elements hold (#463).
+TEST(RuleLimits, AConfigCountsAsItsDocument) {
+  for (const std::string &json : {
+           many(3, 5, 2, group("and", "[" + group("or", list(LEAF, 4)) + "," + std::string(LEAF) + "]")),
+           std::string(R"({"name":"Mixed","triggers":[{"source":"cron","cron":"0 * * * * *"},{"source":"startup"},)"
+                       R"({"source":"cron","cron":"* * * * * *"}],"actions":[{"source":"climate","type":"turn_on",)"
+                       R"("climate":"attic"},{"source":"delay","delay_ms":1}],"else_actions":[{"source":"climate",)"
+                       R"("type":"turn_off","climate":"attic"}]})"),
+           std::string(R"({"name":"Bare","triggers":[{"source":"startup"}]})"),
+       }) {
+    JsonDocument doc;
+    ASSERT_EQ(deserializeJson(doc, json), DeserializationError::Ok);
+    AutomationConfig config;
+    ASSERT_TRUE(config.deserialize(doc.as<JsonObject>())) << json.substr(0, 60);
+    const RuleCounts read = RuleCounts::of(doc.as<JsonObjectConst>());
+    const RuleCounts built = RuleCounts::of(config);
+    EXPECT_EQ(built.triggers, read.triggers) << json.substr(0, 60);
+    EXPECT_EQ(built.actions, read.actions) << json.substr(0, 60);
+    EXPECT_EQ(built.else_actions, read.else_actions) << json.substr(0, 60);
+    EXPECT_EQ(built.conditions, read.conditions) << json.substr(0, 60);
+    EXPECT_EQ(built.cron_triggers, read.cron_triggers) << json.substr(0, 60);
+    EXPECT_EQ(built.climate_actions, read.climate_actions) << json.substr(0, 60);
+  }
+}
+
 // --- Strings (#466) ---
 
 // `json` with each "%s" replaced by `value`.

@@ -776,6 +776,13 @@ void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
     count_conditions(member.as<JsonObjectConst>(), counts);
 }
 
+// The same of a condition built: itself and every member of its groups, as the document counts them.
+void count_conditions(const ConditionConfig &condition, RuleCounts &counts) {
+  counts.conditions++;
+  for (const ConditionConfig &member : condition.sub_conditions)
+    count_conditions(member, counts);
+}
+
 bool within(size_t count, size_t limit, const char *what, std::string *past_limit) {
   if (count <= limit)
     return true;
@@ -815,6 +822,22 @@ RuleCounts RuleCounts::of(JsonObjectConst obj) {
       counts.climate_actions += is(action, "climate");
   if (!obj["condition"].isNull())
     count_conditions(obj["condition"].as<JsonObjectConst>(), counts);
+  return counts;
+}
+
+RuleCounts RuleCounts::of(const AutomationConfig &config) {
+  RuleCounts counts;
+  counts.triggers = config.triggers.size();
+  for (const TriggerConfig &trigger : config.triggers)
+    counts.cron_triggers += trigger.source == SourceTrigger::CRON;
+  counts.actions = config.actions.size();
+  counts.else_actions = config.else_actions.size();
+  for (const auto *branch : {&config.actions, &config.else_actions})
+    for (const ActionConfig &action : *branch)
+      counts.climate_actions += action.source == SourceAction::CLIMATE;
+  // A condition with no type is none, as serialize() leaves it out of the file.
+  if (config.condition.is_valid())
+    count_conditions(config.condition, counts);
   return counts;
 }
 

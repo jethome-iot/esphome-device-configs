@@ -718,6 +718,12 @@ RunResult AutomationStorage::run_automation(uint32_t id) {
 }
 
 uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::string *error) {
+  // A config built in a lambda meets no parser: past the limits, the next boot would leave its file
+  // on flash and the rule would stop.
+  if (!RuleCounts::of(config).within_limits(error)) {
+    ESP_LOGE(TAG, "Refusing to add '%s': it is past the rule limits", config.name.c_str());
+    return 0;
+  }
   // The files past the limits keep their places at the next boot: more would leave rules out.
   if (this->config_storage_.size() + this->past_limits().size() >= MAX_AUTOMATIONS) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
@@ -806,6 +812,10 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     return false;
   }
   auto index = static_cast<size_t>(found);
+  if (!RuleCounts::of(new_config).within_limits(error)) {
+    ESP_LOGE(TAG, "Refusing to update automation id=%u: it is past the rule limits", static_cast<unsigned>(id));
+    return false;
+  }
   if (!this->has_room_to_save(new_config, &this->config_storage_.get_all_configs()[index])) {
     ESP_LOGE(TAG, "Refusing to update automation id=%u: not enough free memory", static_cast<unsigned>(id));
     if (error != nullptr)

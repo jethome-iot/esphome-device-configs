@@ -312,7 +312,9 @@ they run on the loop task and block the caller. From inside a rule's own action 
 callback, say) they refuse and return false.
 
 - `add_automation(config, &error)`: the assigned id, `0` on failure; `error`, when given, says
-  why the rule cannot be built, when that is why, that memory is short (`NO_MEMORY_TO_SAVE`), or
+  why the rule cannot be built, when that is why, the limit it passes, `More than 64 triggers` (see
+  A rule: a config built here meets the limits a document does, or the next boot would leave its
+  file on flash), that memory is short (`NO_MEMORY_TO_SAVE`), or
   that files wait on flash (`files_wait_reason()`), or that its file could not be written
   (`NOT_WRITTEN`): the partition refused it, or the memory could not hold its document. The file is
   written before the rule is put in place, the folder made again if it is gone, so a refused add

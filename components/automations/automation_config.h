@@ -166,6 +166,8 @@ static constexpr size_t CRON_VALUES_MAX = 61 + 60 + 24 + 31 + 12 + 7;
 /// shared count, a pointer and two counters in libstdc++; four words leave it room.
 static constexpr size_t CLIMATE_ACTION_BYTES = sizeof(ClimateActionConfig) + 4 * sizeof(void *);
 
+struct AutomationConfig;
+
 /// The lists a rule's document asks for, and what their elements hold, counted on it before any is
 /// built.
 struct RuleCounts {
@@ -177,6 +179,9 @@ struct RuleCounts {
   size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig and its count
 
   static RuleCounts of(JsonObjectConst obj);
+  /// The same of a config already built, as a lambda builds one for the engine's API: it counts the
+  /// lists it holds.
+  static RuleCounts of(const AutomationConfig &config);
   /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
   /// which limit it passes.
   bool within_limits(std::string *past_limit = nullptr) const;

@@ -2377,6 +2377,68 @@ static std::string limits_rule(const std::string &name, size_t triggers, size_t 
   return json + "}";
 }
 
+// A config built in a lambda meets the limits a document does: past one, an add and an update are
+// refused with the reason, nothing written and the rule left as it was; at them it is stored (#463).
+TEST_F(Storage, TheApiRefusesARulePastTheLimits) {
+  boot();
+  const AutomationConfig small =
+      this->rule(R"({"name":"Many","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[)"
+                 R"({"type":"input","object_id":"in_1"}]},"actions":[{"source":"delay","delay_ms":1}],)"
+                 R"("else_actions":[{"source":"delay","delay_ms":1}]})");
+  const ConditionConfig leaf = small.condition.sub_conditions.front();
+  // A group of two groups, `first` and `second` members in them: 1 + (1 + first) + (1 + second).
+  auto groups = [&leaf](size_t first, size_t second) {
+    ConditionConfig top = ConditionConfig();
+    top.type = ConditionType::AND;
+    for (size_t members : {first, second}) {
+      ConditionConfig group;
+      group.type = ConditionType::OR;
+      group.sub_conditions.assign(members, leaf);
+      top.sub_conditions.push_back(group);
+    }
+    return top;
+  };
+  struct Case {
+    std::function<void(AutomationConfig &)> grow;
+    const char *reason;
+  };
+  const std::vector<Case> cases = {
+      {[](AutomationConfig &c) { c.triggers.assign(MAX_TRIGGERS + 1, c.triggers.front()); }, "More than 64 triggers"},
+      {[](AutomationConfig &c) { c.actions.assign(MAX_ACTIONS + 1, c.actions.front()); }, "More than 128 actions"},
+      {[](AutomationConfig &c) { c.else_actions.assign(MAX_ACTIONS + 1, c.else_actions.front()); },
+       "More than 128 else actions"},
+      {[&groups](AutomationConfig &c) { c.condition = groups(32, 30); }, "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    AutomationConfig past = small;
+    c.grow(past);
+    std::string error;
+    EXPECT_EQ(this->engine->add_automation(std::move(past), &error), 0u) << c.reason;
+    EXPECT_EQ(error, c.reason);
+  }
+  EXPECT_TRUE(this->files().empty());
+
+  AutomationConfig at_limits = small;
+  at_limits.triggers.assign(MAX_TRIGGERS, small.triggers.front());
+  at_limits.actions.assign(MAX_ACTIONS, small.actions.front());
+  at_limits.else_actions.assign(MAX_ACTIONS, small.else_actions.front());
+  at_limits.condition = groups(32, 29);
+  std::string error;
+  const uint32_t id = this->engine->add_automation(std::move(at_limits), &error);
+  ASSERT_GT(id, 0u) << error;
+  const std::string written = this->read("many.json");
+
+  for (const Case &c : cases) {
+    AutomationConfig past = small;
+    c.grow(past);
+    error.clear();
+    EXPECT_FALSE(this->engine->update_automation(id, std::move(past), &error)) << c.reason;
+    EXPECT_EQ(error, c.reason);
+  }
+  EXPECT_EQ(this->config("Many")->triggers.size(), MAX_TRIGGERS);
+  EXPECT_EQ(this->read("many.json"), written);
+}
+
 // A rule at every limit loads on a heap with room for what it keeps: what its file's text and parse
 // take goes before the services start.
 TEST_F(Storage, ARuleAtTheLimitsLoads) {
