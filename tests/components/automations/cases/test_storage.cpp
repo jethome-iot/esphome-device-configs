@@ -2378,7 +2378,8 @@ static std::string limits_rule(const std::string &name, size_t triggers, size_t 
 }
 
 // A config built in a lambda meets the limits a document does: past one, an add and an update are
-// refused with the reason, nothing written and the rule left as it was; at them it is stored (#463).
+// refused with the reason before anything else is weighed, nothing written and the rule left as it
+// was; at them it is stored (#463).
 TEST_F(Storage, TheApiRefusesARulePastTheLimits) {
   boot();
   const AutomationConfig small =
@@ -2409,34 +2410,50 @@ TEST_F(Storage, TheApiRefusesARulePastTheLimits) {
        "More than 128 else actions"},
       {[&groups](AutomationConfig &c) { c.condition = groups(32, 30); }, "More than 64 conditions"},
   };
+  // No room to save and a name too long either: the limit is the reason given.
+  const std::string long_name(NAME_MAX_LENGTH + 1, 'x');
+  this->engine->heap = []() { return HeapRoom{0, 0}; };
   for (const Case &c : cases) {
     AutomationConfig past = small;
     c.grow(past);
+    past.name = long_name;
     std::string error;
     EXPECT_EQ(this->engine->add_automation(std::move(past), &error), 0u) << c.reason;
     EXPECT_EQ(error, c.reason);
   }
   EXPECT_TRUE(this->files().empty());
+  this->engine->heap = nullptr;
 
   AutomationConfig at_limits = small;
   at_limits.triggers.assign(MAX_TRIGGERS, small.triggers.front());
   at_limits.actions.assign(MAX_ACTIONS, small.actions.front());
   at_limits.else_actions.assign(MAX_ACTIONS, small.else_actions.front());
   at_limits.condition = groups(32, 29);
+  AutomationConfig reshaped = at_limits;
+  reshaped.condition = groups(29, 32);
   std::string error;
   const uint32_t id = this->engine->add_automation(std::move(at_limits), &error);
   ASSERT_GT(id, 0u) << error;
   const std::string written = this->read("many.json");
 
+  this->engine->heap = []() { return HeapRoom{0, 0}; };
   for (const Case &c : cases) {
     AutomationConfig past = small;
     c.grow(past);
+    past.name = long_name;
     error.clear();
     EXPECT_FALSE(this->engine->update_automation(id, std::move(past), &error)) << c.reason;
     EXPECT_EQ(error, c.reason);
   }
   EXPECT_EQ(this->config("Many")->triggers.size(), MAX_TRIGGERS);
   EXPECT_EQ(this->read("many.json"), written);
+
+  // At every limit an update is taken, the file written again.
+  this->engine->heap = nullptr;
+  error.clear();
+  EXPECT_TRUE(this->engine->update_automation(id, std::move(reshaped), &error)) << error;
+  EXPECT_NE(this->read("many.json"), written);
+  EXPECT_EQ(this->config("Many")->condition.sub_conditions.front().sub_conditions.size(), 29u);
 }
 
 // A rule at every limit loads on a heap with room for what it keeps: what its file's text and parse
