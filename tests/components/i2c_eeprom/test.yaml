@@ -2,10 +2,12 @@
 # tests/run.py. Nothing declared here is set up: the tests drive the component
 # over a fake bus themselves. The i2c: block only lets the component validate on
 # the host; the device is never opened.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: i2c-eeprom-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

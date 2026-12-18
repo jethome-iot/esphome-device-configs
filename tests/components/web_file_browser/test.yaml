@@ -3,10 +3,12 @@
 # ever set up: the storage and the browser exist only to get the sources compiled and the
 # USE_* defines set. The cases build their own and drive them over the harness's
 # web_server_base stand-in, exactly as a request off the socket would reach them.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: web-file-browser-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

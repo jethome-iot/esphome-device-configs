@@ -3,10 +3,12 @@
 # sections exist to get the sources compiled and the USE_* defines set. The cases boot their own
 # scans over the harness's one_wire_host bus, whose devices they set, and boot them again to see
 # what the table kept.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: dallas-scan-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

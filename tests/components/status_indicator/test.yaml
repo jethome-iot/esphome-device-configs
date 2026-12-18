@@ -3,10 +3,12 @@
 # ever set up: the instance and the automations exist to get the sources and the codegen of
 # every action and kind of signal compiled. The cases build their own instances over a pin that
 # records its writes.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: status-indicator-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

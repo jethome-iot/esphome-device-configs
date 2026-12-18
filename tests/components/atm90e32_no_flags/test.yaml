@@ -1,10 +1,12 @@
 # Google Test binary for components/atm90e32 on a firmware without its binary_sensor platform, as
 # upstream's configs are: the copy's status-flag code is compiled out, and the rest still builds
 # and runs. Nothing declared here is set up; the cases build the component themselves.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: atm90e32-no-flags-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

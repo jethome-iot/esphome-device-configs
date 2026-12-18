@@ -2,10 +2,12 @@
 # The harness main.cpp replaces the generated one, so nothing declared here is ever set up: the
 # sections exist to get modbus_server and modbus_tcp compiled. The cases build the relay board's
 # server themselves and put requests to it the way a client's bytes reach it off the socket.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: modbus-tcp-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

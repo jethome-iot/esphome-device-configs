@@ -21,6 +21,7 @@ tests/
     environment.cpp         # constructs App, which that setup would have done
     fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
                             # lists it in its includes
+    googletest.yaml         # the googletest version every suite builds against, as a package
     components/
       chunk_writer_host     # test-only key that pulls chunk_writer into a host build
       dir_storage           # test-only storage backend: a directory on the host
@@ -102,8 +103,9 @@ tests/
 
 ## Adding a suite for a new component
 
-1. `tests/components/<name>/test.yaml`: copy `automations/test.yaml`, keep the `esphome:` block
-   (name it `<name>-test`, keep `includes`, `libraries` and the sanitizer flags), replace the
+1. `tests/components/<name>/test.yaml`: copy `automations/test.yaml`, keep the `googletest`
+   package (`tests/harness/googletest.yaml` pins the version for every suite) and the `esphome:`
+   block (name it `<name>-test`, keep `includes` and the sanitizer flags), replace the
    `external_components` and component sections with the component under test and whatever it
    needs, and declare at least the entities the cases will register.
 2. `tests/components/<name>/cases/`: the tests, in `esphome::<name>::testing`, as upstream's.

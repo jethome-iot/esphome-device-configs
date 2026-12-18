@@ -11,8 +11,15 @@ HERE = Path(__file__).resolve().parent
 COMPONENTS = HERE / "components"
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """Reads a test.yaml for its name; ESPHome's tags (`!include`) load as nothing."""
+
+
+_ConfigLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
+
+
 def binary_for(config: Path) -> Path:
-    name = yaml.safe_load(config.read_text())["esphome"]["name"]
+    name = yaml.load(config.read_text(), Loader=_ConfigLoader)["esphome"]["name"]
     return config.parent / ".esphome" / "build" / name / ".pioenvs" / name / "program"
 
 
