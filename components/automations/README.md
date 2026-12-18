@@ -315,11 +315,12 @@ Why a rule is not built, in a sentence the editor shows, is its config's `build_
 they run on the loop task and block the caller. From inside a rule's own action (a switch
 callback, say) they refuse and return false.
 
-Build condition groups no deeper than 4. A deeper chain is refused, but destroying a chain takes a
-stack frame per group, and so does copying the one a config passed by reference holds, before its
-depth is checked: from a lambda of the device's YAML, on the loop task, a long enough chain
-overflows its stack, moved into the call or not. Only such a lambda can build one; the editor and
-the rule files cannot.
+Build condition groups no deeper than 4. `add_automation()` and `update_automation()` refuse a
+deeper chain, but copying a chain, destroying it, `has_room_to_save()` and `serialize()` take a
+stack frame per group, and a config passed by reference is copied before the depth is checked: a
+long enough chain overflows the stack of the task that walks it, moved into the call or not, the
+loop task's for a lambda of the device's YAML. Only such a lambda can build one; the editor and the
+rule files cannot.
 
 - `add_automation(config, &error)`: the assigned id, `0` on failure; `error`, when given, says
   why the rule cannot be built, when that is why, the limit it passes, `More than 64 triggers` (see
