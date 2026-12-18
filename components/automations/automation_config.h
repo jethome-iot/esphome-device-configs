@@ -1,6 +1,5 @@
 #pragma once
 #include <ArduinoJson.h>
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -14,11 +13,12 @@
 namespace esphome::automations {
 
 /// The longest string each key of a rule takes, in bytes: a longer one, or a value that is not a
-/// string, is refused with the reason before anything copies it. An object id has a byte for each
-/// byte of its entity's name, or of the device's friendly name for an entity without one, and
-/// upstream caps both; a thermostat's id and a preset's key are slugs of at most climate_hub's
-/// ID_MAX_LENGTH. An enum word takes no more than its enum's longest word.
-static constexpr size_t OBJECT_ID_MAX_BYTES = std::max(ESPHOME_ENTITY_NAME_MAX_LEN, ESPHOME_FRIENDLY_NAME_MAX_LEN);
+/// string, is refused with the reason before anything copies it. An object id is what upstream
+/// writes into its OBJECT_ID_MAX_LEN buffer, a byte for each byte of the entity's name or, for an
+/// entity without one, of the device's friendly name with its MAC suffix (120 bytes and " aabbcc");
+/// a thermostat's id and a preset's key are slugs of at most climate_hub's ID_MAX_LENGTH. An enum
+/// word takes no more than its enum's longest word.
+static constexpr size_t OBJECT_ID_MAX_BYTES = OBJECT_ID_MAX_LEN - 1;
 static constexpr size_t CLIMATE_ID_MAX_BYTES = 48;
 
 struct TriggerConfig {

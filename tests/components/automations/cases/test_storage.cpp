@@ -2352,7 +2352,7 @@ TEST_F(Storage, AStringPastItsLongestIsRefusedAtBoot) {
   EXPECT_TRUE(this->built("Input press"));
   EXPECT_TRUE(this->engine->not_loaded().empty());
   EXPECT_EQ(this->read("a_long.json"), text);
-  EXPECT_TRUE(log().has(log().errors, "a_long.json: \"object_id\" is longer than 120 bytes"));
+  EXPECT_TRUE(log().has(log().errors, "a_long.json: \"object_id\" is longer than 127 bytes"));
 }
 
 // --- The rule limits (#450) ---

@@ -75,10 +75,10 @@ built: a save with the limit it passes, `More than 64 triggers`, `More than 128 
 than 128 else actions` or `More than 64 conditions`, and at boot its file stays on flash (see
 Memory).
 
-Each string a rule carries is at most as long as its key can be: an object id 120 bytes, upstream's
-cap on an entity's name, a thermostat id and a preset key 48, as the hub has them, and an enum word
+Each string a rule carries is at most as long as its key can be: an object id 127 bytes, as upstream
+writes it, a thermostat id and a preset key 48, as the hub has them, and an enum word
 its enum's longest (`state_change`, 12). A longer one, or a value there that is not a string, is
-refused with the reason before anything copies it: `"object_id" is longer than 120 bytes`, `"mode"
+refused with the reason before anything copies it: `"object_id" is longer than 127 bytes`, `"mode"
 is not a string`. A save answers it `400`; at boot the file is refused as one with a word the
 engine does not know (see Storage).
 

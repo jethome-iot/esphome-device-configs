@@ -490,8 +490,8 @@ TEST_F(Editor, AStringPastItsLongestIs400WithTheReason) {
   };
   const std::string startup = R"({"name":"Long","triggers":[{"source":"startup"}],)";
   const std::vector<Case> cases = {
-      {startup + R"("actions":[{"source":"switch","type":"toggle","object_id":")" + std::string(121, 'a') + R"("}]})",
-       "\"object_id\" is longer than 120 bytes"},
+      {startup + R"("actions":[{"source":"switch","type":"toggle","object_id":")" + std::string(128, 'a') + R"("}]})",
+       "\"object_id\" is longer than 127 bytes"},
       {startup + R"("actions":[{"source":"climate","type":"turn_on","climate":")" + std::string(49, 'a') + R"("}]})",
        "\"climate\" is longer than 48 bytes"},
       {startup + R"("mode":"parallels","actions":[]})", "\"mode\" is longer than 8 bytes"},

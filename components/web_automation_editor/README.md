@@ -90,9 +90,9 @@ at most 48 characters, counted as characters, not bytes; a longer one is `400` w
 `Name is longer than 48 characters`, checked on the parsed body before anything else. A rule past
 the engine's limits, 64 triggers, 128 actions and 128 else actions, 64 conditions, is `400` with the
 one it passes, `More than 64 triggers`, counted on the parsed body before the rule is built. A string
-longer than its key takes, an object id past 120 bytes, a thermostat id or a preset key past 48, an
+longer than its key takes, an object id past 127 bytes, a thermostat id or a preset key past 48, an
 enum word past its enum's longest, or a value there that is not a string, is `400` with the reason,
-`"object_id" is longer than 120 bytes`, before anything copies it. A rule an
+`"object_id" is longer than 127 bytes`, before anything copies it. A rule an
 older firmware saved with a longer name still loads and is in the export; a save of it, or an
 import of that export, is refused until the name is shortened. A reason quotes a name whole, and a
 thermostat id or a preset key up to its first 64 bytes, ending it with `…` when it was longer. A

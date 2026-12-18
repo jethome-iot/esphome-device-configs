@@ -614,32 +614,32 @@ static const std::vector<StringKey> STRING_KEYS = {
      "below"},
     {R"({"name":"S","triggers":[{"source":"cron","cron":"* * * * * *","cron_preset":%s}]})", "cron_preset", 15,
      "every_n_minutes"},
-    {R"({"name":"S","triggers":[{"source":"input","type":"press","object_id":%s}]})", "object_id", 120, ""},
-    {R"({"name":"S","triggers":[{"source":"switch","type":"turn_on","object_id":%s}]})", "object_id", 120, ""},
+    {R"({"name":"S","triggers":[{"source":"input","type":"press","object_id":%s}]})", "object_id", 127, ""},
+    {R"({"name":"S","triggers":[{"source":"switch","type":"turn_on","object_id":%s}]})", "object_id", 127, ""},
     {R"({"name":"S","triggers":[{"source":"temperature","type":"below","object_id":%s,"threshold":1}]})", "object_id",
-     120, ""},
+     127, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":%s}})", "type", 11, ""},
-    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"input","object_id":%s}})", "object_id", 120,
+    {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"input","object_id":%s}})", "object_id", 127,
      ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"switch","object_id":"relay_1","state":%s}})",
      "state", 5, "false"},
     {R"({"name":"S","triggers":[{"source":"startup"}],)"
      R"("condition":{"type":"temperature","object_id":%s,"temperature_type":"below","threshold":1}})",
-     "object_id", 120, ""},
+     "object_id", 127, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],)"
      R"("condition":{"type":"temperature","object_id":"temp","temperature_type":%s,"threshold":1}})",
      "temperature_type", 5, "above"},
     // A member of a group in a group.
     {R"({"name":"S","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[)"
      R"({"type":"or","conditions":[{"type":"input","object_id":%s}]}]}})",
-     "object_id", 120, ""},
+     "object_id", 127, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":%s}]})", "source", 7, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"switch","type":%s,"object_id":"relay_1"}]})",
      "type", 8, "turn_off"},
     {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"switch","type":"toggle","object_id":%s}]})",
-     "object_id", 120, ""},
+     "object_id", 127, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"else_actions":[{"source":"switch","type":"toggle","object_id":%s}]})",
-     "object_id", 120, ""},
+     "object_id", 127, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"climate","type":%s,"climate":"attic"}]})",
      "type", 10, ""},
     {R"({"name":"S","triggers":[{"source":"startup"}],"actions":[{"source":"climate","type":"turn_on","climate":%s}]})",
@@ -652,7 +652,7 @@ static const std::vector<StringKey> STRING_KEYS = {
      R"("on":{"type":"set_preset","preset":%s},"off":{"type":"turn_off"}}]})",
      "preset", 48, ""},
     // The older format's one trigger.
-    {R"({"name":"S","trigger":{"source":"input","type":"press","object_id":%s}})", "object_id", 120, ""},
+    {R"({"name":"S","trigger":{"source":"input","type":"press","object_id":%s}})", "object_id", 127, ""},
 };
 
 static std::string quoted(const std::string &text) { return "\"" + text + "\""; }
@@ -676,7 +676,7 @@ TEST(RuleStrings, EachKeyTakesUpToItsLongest) {
     EXPECT_EQ(error, "\"" + std::string(k.key) + "\" is longer than " + std::to_string(k.longest) + " bytes") << k.rule;
   }
   // Read off the hub's and upstream's limits.
-  static_assert(OBJECT_ID_MAX_BYTES == 120 && CLIMATE_ID_MAX_BYTES == 48);
+  static_assert(OBJECT_ID_MAX_BYTES == 127 && CLIMATE_ID_MAX_BYTES == 48);
 }
 
 // A value that is not a string is refused with the reason, rather than read as its JSON text.
