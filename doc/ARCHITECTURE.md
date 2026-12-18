@@ -603,8 +603,9 @@ so are its listener and the one that turns away a client past the limit.
     bytes at QoS 0, which every subscription here uses, on topics of 247 bytes at most. A QoS 1
     packet carries two bytes more, and a wildcard filter bounds no topic, so an `on_message`
     trigger added in YAML with either can still see a message near the cap as two events. Each
-    queued event keeps room for the largest piece it has carried (`Event::populate()` assigns,
-    `release()` only clears), up to about 31 × 2.3 KiB after a burst of 2 KiB messages. Before
+    queued event keeps room for the largest piece it has carried, up to about 31 × 2.3 KiB after
+    a burst of 2 KiB messages; the copy in `components/mqtt` keeps it in PSRAM where there is
+    some, and drops a message it finds no room for instead of aborting (#378, #456). Before
     2026.11 the client buffered a message whole, and 48 KiB aborted the device.
   - final_validate refuses a `transport` other than `tcp` and every option upstream's
     `_derive_tls()` turns TLS on for: the certificates, `verify_ssl`, `skip_cert_cn_check: true`

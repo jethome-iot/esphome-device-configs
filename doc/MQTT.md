@@ -65,7 +65,10 @@ The temperature probes (`Temp N`) publish like any other sensor. There is no log
 `esphome/discover`. The client connects with a clean session, so the broker keeps no
 subscriptions of this device between connections. A message over 2 KiB on a topic the device
 subscribes to is dropped unread; only the device's log says so
-([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)).
+([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)). So is a message that
+arrives while the device has no memory left to take it: the log counts it as a dropped inbound
+event, and the device carries on
+([#456](https://github.com/jethome-iot/esphome-device-configs/issues/456)).
 
 ## Kept off MQTT
 
