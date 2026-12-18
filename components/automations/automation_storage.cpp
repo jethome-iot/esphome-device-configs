@@ -836,8 +836,8 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     return false;
   }
 
-  // A name kept as it is passes, whatever an older firmware let it be, unless it is past the length
-  // limit: a long name is held a few times over through a save, so the rule waits to be renamed.
+  // A name kept as it is passes, whatever an older firmware let it be, within the length limit the
+  // boot cuts it to: a long name would be held a few times over through a save.
   const bool renamed = new_config.name != this->config_storage_.get_all_configs()[index].name;
   if (renamed ? !check_name(new_config.name, error) : !name_fits(new_config.name, error)) {
     ESP_LOGE(TAG, "Refusing to update automation id=%u: its name is too long, not UTF-8 or carries a control character",
