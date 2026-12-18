@@ -15,15 +15,15 @@
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
 #include "mqtt_subscription_fingerprint.h"
+#include "mqtt_inbound.h"  // JetHome (#378, #456)
 
 namespace esphome::mqtt {
 
 struct Event {
   esp_mqtt_event_id_t event_id{};
-  std::vector<char> data;
+  InboundText<> text;  // JetHome: the topic and the data, in PSRAM where there is some (#378, #456)
   int total_data_len{0};
   int current_data_offset{0};
-  std::string topic;
   int msg_id{0};
   bool retain{false};
   int qos{0};
@@ -33,25 +33,31 @@ struct Event {
 
   // Populate from esp_mqtt_event_t
   // Copies pointer-based data to owned storage for safe cross-thread transfer
-  void populate(const esp_mqtt_event_t &event) {
+  // JetHome: false when a message's topic and data found no room; the event is then one the loop
+  // passes over (#456)
+  bool populate(const esp_mqtt_event_t &event) {
     this->event_id = event.event_id;
-    this->data.assign(event.data, event.data + event.data_len);
+    // JetHome: one copy that answers no room instead of aborting (#456)
+    const bool copied = this->text.assign(event.topic, event.topic_len > 0 ? event.topic_len : 0, event.data,
+                                          event.data_len > 0 ? event.data_len : 0);
     this->total_data_len = event.total_data_len;
     this->current_data_offset = event.current_data_offset;
-    this->topic.assign(event.topic, event.topic_len);
     this->msg_id = event.msg_id;
     this->retain = event.retain;
     this->qos = event.qos;
     this->dup = event.dup;
     this->session_present = event.session_present;
     this->error_handle = *event.error_handle;
+    // JetHome: a message the loop cannot read; other events carry no text it needs (#456)
+    if (!copied && event.event_id == MQTT_EVENT_DATA) {
+      this->event_id = MQTT_EVENT_ANY;
+      return false;
+    }
+    return true;
   }
 
   // Release owned resources for pool reuse (keeps allocated capacity for efficiency)
-  void release() {
-    this->data.clear();
-    this->topic.clear();
-  }
+  void release() { this->text.clear(); }  // JetHome (#456)
 };
 
 enum MqttQueueTypeT : uint8_t {

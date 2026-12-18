@@ -92,3 +92,19 @@ the whole patch against the installed ESPHome, and its `--check` fails on an unm
   - A failed `esp_mqtt_client_init()` destroys a transport it was given on some paths and not on
     others; `reset_transport_settle()` frees it on the others.
   - The TLS and WebSocket transports are upstream's.
+- **An inbound event's copy answers no room instead of aborting** (#456, #378). Upstream's `Event`
+  copies the topic into a `std::string` and the data into a `std::vector`, in the ESP-IDF MQTT
+  task; built without exceptions, a copy that finds no room aborts the device. The copy now goes in
+  `InboundText` (`mqtt_inbound.h`): one block through `RAMAllocator`, PSRAM first and internal RAM
+  when there is none, which answers `nullptr` when neither has room.
+  - `Event::populate()` returns false for a message it could not copy and makes the event one the
+    loop passes over (`MQTT_EVENT_ANY`). `queue_inbound()` still queues it, so the pool's free
+    list keeps a single producer, and counts it in the drops `loop()` logs. A message that comes
+    as two events and loses one is then joined by offset alone, as one whose event the full pool
+    drops is (#367).
+  - The block is kept for the next event, as upstream keeps the vector's capacity, so a burst of
+    retained messages leaves its copies in the pool's events: in PSRAM, not in internal RAM. An
+    event with no topic and a byte or two of data, such as a SUBACK, fits inline and allocates
+    nothing.
+  - `tests/components/mqtt` builds `mqtt_inbound.h` on the host; the rest of the change is
+    ESP-IDF's.

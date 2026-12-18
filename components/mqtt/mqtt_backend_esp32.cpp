@@ -188,8 +188,10 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
     case MQTT_EVENT_SUBSCRIBED:
       ESP_LOGV(TAG, "MQTT_EVENT_SUBSCRIBED, msg_id=%d", event.msg_id);
       // One topic per SUBSCRIBE, so data[0] is its return code
-      this->on_subscribe_.call((int) event.msg_id,
-                               event.data.empty() ? SUBACK_FAILURE : static_cast<uint8_t>(event.data[0]));
+      this->on_subscribe_.call(
+          (int) event.msg_id,
+          // JetHome: the copy in event.text (#456)
+          event.text.data_len() == 0 ? SUBACK_FAILURE : static_cast<uint8_t>(event.text.data()[0]));
       break;
     case MQTT_EVENT_UNSUBSCRIBED:
       ESP_LOGV(TAG, "MQTT_EVENT_UNSUBSCRIBED, msg_id=%d", event.msg_id);
@@ -200,15 +202,16 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
       this->on_publish_.call((int) event.msg_id);
       break;
     case MQTT_EVENT_DATA: {
-      if (!event.topic.empty()) {
+      if (event.text.topic_len() != 0) {  // JetHome: the copy in event.text (#456)
         // When a single message arrives as multiple chunks, the topic will be empty
         // on any but the first message, leading to event.topic being an empty string.
         // To ensure handlers get the correct topic, cache the last seen topic to
         // simulate always receiving the topic from underlying library
-        this->cached_topic_ = event.topic;
+        this->cached_topic_.assign(event.text.topic(), event.text.topic_len());  // JetHome (#456)
       }
       ESP_LOGV(TAG, "MQTT_EVENT_DATA %s", this->cached_topic_.c_str());
-      this->on_message_.call(this->cached_topic_.c_str(), event.data.data(), event.data.size(),
+      // JetHome: the copy in event.text (#456)
+      this->on_message_.call(this->cached_topic_.c_str(), event.text.data(), event.text.data_len(),
                              event.current_data_offset, event.total_data_len);
     } break;
     case MQTT_EVENT_ERROR:
@@ -267,16 +270,10 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
   }
   if (listened) {
     // queue event to decouple processing from ESP-IDF MQTT task to main loop
-    auto *event = instance->mqtt_event_pool_.allocate();
-    if (event != nullptr) {
-      event->populate(*mqtt_event);
-      // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
-      // allocate() returned non-null, the queue cannot be full.
-      instance->mqtt_event_queue_.push(event);
-    } else {
-      // Pool exhausted, drop event (counted via queue's dropped counter)
-      instance->mqtt_event_queue_.increment_dropped_count();
-    }
+    // JetHome: a message with no room for its copy is queued for the loop to pass over and counted
+    // as dropped, as an empty pool's is (#456)
+    queue_inbound<Event>(instance->mqtt_event_pool_, instance->mqtt_event_queue_,
+                         [mqtt_event](Event &event) { return event.populate(*mqtt_event); });
   } else {
     ESP_LOGV(TAG, "Ack event_id=%" PRId32 ", msg_id=%d", event_id, mqtt_event->msg_id);
   }
