@@ -29,6 +29,9 @@ esp32:
       # header and a topic of up to 251 bytes, so it reaches the client as one event (#367).
       CONFIG_MQTT_USE_CUSTOM_CONFIG: y
       CONFIG_MQTT_BUFFER_SIZE: "2304"
+      # TLS buffers sized to each record and freed after it, instead of 16 KiB and 4 KiB held for
+      # the session: the update check's TLS meets the slots' retained messages at boot (#378).
+      CONFIG_MBEDTLS_DYNAMIC_BUFFER: y
 
 mqtt_config:
   id: mqtt_settings

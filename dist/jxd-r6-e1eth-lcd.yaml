@@ -13,6 +13,7 @@ esp32:
       CONFIG_LWIP_SNTP_MAX_SERVERS: '3'
       CONFIG_MQTT_USE_CUSTOM_CONFIG: y
       CONFIG_MQTT_BUFFER_SIZE: '2304'
+      CONFIG_MBEDTLS_DYNAMIC_BUFFER: y
     advanced:
       loop_task_stack_size: 12288
 psram:
