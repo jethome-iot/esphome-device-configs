@@ -181,7 +181,7 @@ struct RuleCounts {
   size_t conditions{0};       // every group and member, as MAX_CONDITIONS counts them
   size_t cron_triggers{0};    // each holds its fields' values
   size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig and its count
-  size_t group_depth{0};      // the deepest group, the top one 1; counted no further than one past MAX_GROUP_DEPTH
+  size_t group_depth{0};      // the deepest group, the top one 1; built, one past MAX_GROUP_DEPTH at most
 
   static RuleCounts of(JsonObjectConst obj);
   /// The same of a config already built, as a lambda builds one for the engine's API: it counts the

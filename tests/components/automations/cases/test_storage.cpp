@@ -2636,6 +2636,9 @@ TEST_F(Storage, TheApiRefusesGroupsDeeperThanAFileReadsBack) {
   EXPECT_FALSE(this->engine->update_automation(id, nested(MAX_GROUP_DEPTH + 1), &error));
   EXPECT_EQ(error, "Conditions nested more than 4 groups deep");
   EXPECT_EQ(this->read("deep.json"), written);
+  EXPECT_TRUE(this->built("Deep"));
+  ASSERT_NE(this->config("Deep"), nullptr);
+  EXPECT_EQ(RuleCounts::of(*this->config("Deep")).group_depth, MAX_GROUP_DEPTH);
 
   reboot();
   EXPECT_EQ(this->names(), std::vector<std::string>{"Deep"});

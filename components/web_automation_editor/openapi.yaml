@@ -127,7 +127,9 @@ paths:
         before the rest of the body (`Name is longer than 48 characters`). A
         rule past the engine's limits, 64 triggers, 128 actions and 128 else
         actions, 64 conditions, is refused before it is built, with the limit it
-        passes (`More than 64 triggers`). A string longer than its key takes
+        passes (`More than 64 triggers`). Condition groups nested more than 4
+        deep are refused as the body is parsed (`JSON parse error: TooDeep`). A
+        string longer than its key takes
         (an object id past 127 bytes, a thermostat id or a preset key past 48,
         an enum word past its enum's longest), or a value there that is not a
         string, is refused before it is copied, with the reason
@@ -705,8 +707,8 @@ components:
         conditions:
           type: array
           description: >-
-            For `and`, `or`, `xor`, and nested: 64 conditions in a rule's
-            condition at most, every group and member counted.
+            For `and`, `or`, `xor`, and nested up to 4 groups deep: 64 conditions
+            in a rule's condition at most, every group and member counted.
           items:
             $ref: "#/components/schemas/Condition"
 

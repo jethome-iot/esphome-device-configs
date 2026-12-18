@@ -22,11 +22,11 @@ from a lambda, or by writing into the folder by hand. The file format and the C+
   pass, is ignored.
 - **Condition** (optional): input is on/off, switch is on/off, a sensor above / below / in
   range (`above` and `below` are strict, a range includes both ends), and `and` / `or` / `xor`
-  groups of those, nested. When false, the `else` actions run. A switch condition reads any
-  switch a rule may name, the one the rule drives included: with "only while relay 1 is off",
-  the rule turns relay 2 on only while relay 1 is off. Without a condition change trigger it is
-  read once, when the rule starts, and Run now skips it; with one the rule follows it. Either way
-  Home Assistant, the panel, Modbus and other rules can still turn relay 2 on.
+  groups of those, nested up to 4 groups deep. When false, the `else` actions run. A switch
+  condition reads any switch a rule may name, the one the rule drives included: with "only while
+  relay 1 is off", the rule turns relay 2 on only while relay 1 is off. Without a condition change
+  trigger it is read once, when the rule starts, and Run now skips it; with one the rule follows it.
+  Either way Home Assistant, the panel, Modbus and other rules can still turn relay 2 on.
 - **Actions**: switch turn on / off / toggle / follow (copies the state the trigger
   carried, optionally inverted), delay. A switch action on a relay a running thermostat drives
   does nothing; the log names the rule and the thermostat, and the rest of the rule runs
@@ -117,6 +117,8 @@ than the device keeps. The editor refuses a larger rule with the limit it passes
 triggers`. A rule an older firmware saved past them stays on flash at boot and does not run: the
 editor lists its file with the rules left for lack of memory, but it holds back no other rule, and
 no add until the rules and such files make 255. Delete it, or cut it down to the limits, over the file API.
+Condition groups nest at most 4 deep, as deep as a rule's file reads back: the editor refuses a
+deeper body as it parses it, `JSON parse error: TooDeep`.
 
 A thermostat is named by its id, which a rename leaves as it is, and a preset by its key. A
 rule naming a thermostat or a preset that is not there cannot be saved. One that loses it —
