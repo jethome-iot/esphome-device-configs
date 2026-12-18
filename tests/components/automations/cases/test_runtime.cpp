@@ -9,6 +9,34 @@ class Runtime : public ::testing::Test {
   Entities &e = entities();
 };
 
+// The build's lists, read through the class that holds them.
+struct BuiltLists : RuntimeAutomation {
+  static const std::vector<CompiledAction> &then_of(const RuntimeAutomation &rule) {
+    return rule.*(&BuiltLists::then_);
+  }
+  static const std::vector<CompiledAction> &else_of(const RuntimeAutomation &rule) {
+    return rule.*(&BuiltLists::else_);
+  }
+};
+
+// Each list of the build is one block of its size, as the config's is: the one a vector grows into
+// could be twice that, past what the parser's limits were set for.
+TEST_F(Runtime, TheBuildTakesEachListInABlockOfItsSize) {
+  auto rule = build_rule(engine, R"({"name":"Lists",
+      "triggers":[{"source":"startup"},{"source":"startup"},{"source":"startup"}],
+      "condition":{"type":"and","conditions":[{"type":"input","object_id":"in_1"},
+        {"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_1"}]},
+      "actions":[{"source":"delay","delay_ms":1},{"source":"delay","delay_ms":1},{"source":"delay","delay_ms":1},
+        {"source":"delay","delay_ms":1},{"source":"delay","delay_ms":1}],
+      "else_actions":[{"source":"delay","delay_ms":1},{"source":"delay","delay_ms":1},{"source":"delay","delay_ms":1}]})");
+  ASSERT_NE(rule, nullptr);
+  EXPECT_EQ(rule->get_triggers().capacity(), 3u);
+  ASSERT_NE(rule->get_condition(), nullptr);
+  EXPECT_EQ(rule->get_condition()->subs.capacity(), 3u);
+  EXPECT_EQ(BuiltLists::then_of(*rule).capacity(), 5u);
+  EXPECT_EQ(BuiltLists::else_of(*rule).capacity(), 3u);
+}
+
 TEST_F(Runtime, BuildRefusesWhatItCannotResolve) {
   EXPECT_EQ(build_rule(engine, R"({"name":"No triggers","triggers":[]})"), nullptr);
   EXPECT_EQ(

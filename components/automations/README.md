@@ -68,10 +68,17 @@ of it. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
+A rule holds at most 64 triggers, 128 actions in `actions` and 128 in `else_actions`, and 64
+conditions, every group and every member counted. These keep each list a rule builds to a block the
+memory the engine keeps can give (see Memory). A rule past one is refused whole, before any of it is
+built: a save with the limit it passes, `More than 64 triggers`, `More than 128 actions`, `More
+than 128 else actions` or `More than 64 conditions`, and at boot its file stays on flash (see
+Memory).
+
 | Key                 | Values                                                                      |
 | ------------------- | --------------------------------------------------------------------------- |
 | `triggers[].source` | `input` (`press`, `release`, `click`, `state_change`), `switch` (`turn_on`, `turn_off`, `state_change`), `temperature` — any numeric sensor, despite the key (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`, in the sensor's unit), `cron`, `startup`, `condition` |
-| `condition.type`    | `input` and `switch` with `state` (`"true"` when absent), `temperature` with `temperature_type` — any numeric sensor, as for the trigger (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`), and `and` / `or` / `xor` over a `conditions` list, nested freely |
+| `condition.type`    | `input` and `switch` with `state` (`"true"` when absent), `temperature` with `temperature_type` — any numeric sensor, as for the trigger (`below` / `above` with `threshold`, `range` with `min_threshold` and `max_threshold`), and `and` / `or` / `xor` over a `conditions` list, nested, 64 conditions in all |
 | `actions[].source`  | `switch` (`turn_on`, `turn_off`, `toggle`, `follow` with `invert`), `delay` with `delay_ms`, `climate` with `climate` (`turn_on`, `turn_off`, `set_preset` with `preset`, `set_target` with `target`, `follow` with `on` and `off`) |
 | `mode`              | `single` ignores a trigger while the rule runs, `restart` starts over, `parallel` runs up to 8 copies |
 | `enabled`           | `true` when absent; a disabled rule is loaded and listed but never fires |
@@ -216,6 +223,12 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   The log names each file, `dump_config` counts them, and the editor's `list` and `export` name
   them under `not_loaded`. A file that is empty or over 16 KiB is refused whole without being read,
   and holds back no other.
+- **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
+  its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
+  and `not_loaded` names it with the others. No memory loads it, so it holds back no other file
+  and no add; it keeps its place among the 255 rules, and an add is refused once the rules and such
+  files make 255. Delete it, or move it out of the folder, as below, or cut it down to the limits
+  over the file API; it loads at the next boot.
 - **While files wait on flash** an add or a rename is refused, since the rule would take a place
   before some of them at the next boot, or its own after them: `N saved rules were not loaded for
   lack of memory; delete them, or make room and restart, before adding or renaming a rule`, or
@@ -231,6 +244,13 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   curl -X POST $A 'http://<device>/files/delete' -d 'path=/automations/030.json'
   curl -X POST $A 'http://<device>/files/rename' -d 'old_path=/automations/030.json&new_path=/030.json'
   ```
+- **Any save**, an update that does not grow the rule included, is refused when no block of the
+  memory holds the lists the rule takes together, in the config the editor builds from its body or
+  in the rule built from that, or its name: `Not enough free memory on the device to save this
+  rule`. The editor asks for the config's block before it builds any of it, and for free memory
+  for all the config takes, its cron triggers' fields and its climate actions with the lists, on
+  any save as well. At the limits the config's lists
+  take 14.5 KiB and the rule's 13.5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
   its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
@@ -291,20 +311,26 @@ callback, say) they refuse and return false.
   written before the rule is put in place, the folder made again if it is gone, so a refused add
   leaves nothing behind
 - `update_automation(id, config, &error, persisted = nullptr)`, the same, the room weighed only when
-  the rule grows, and files waiting on flash refuse it only when it moves the rule to another file;
-  a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
+  the rule grows and the block for its lists on any update, and files waiting on flash refuse it
+  only when it moves the rule to another file; a refused update leaves the rule as it was, running and on flash. `persisted` is false when a
   rename left the old file whole, neither removed nor blanked: the rule comes back under its old
   name at the next boot
 - `remove_automation(id, persisted = nullptr)`: the rule goes from memory either way; `persisted`
   says whether its file is gone, or blanked so the loader refuses it. When it is neither, the rule
   comes back at the next boot
 - `has_room_to_save(config, replaced = nullptr)`: whether a save of it keeps the room above,
-  counting what the rule it replaces frees; true for an update that does not grow it
+  counting what the rule it replaces frees, and finds a block that holds the lists its build takes
+  together; an update that does not grow it needs only the block
+- `has_block_to_parse(RuleCounts::of(obj))`: whether a block holds the lists
+  `AutomationConfig::deserialize(obj)` takes together and the memory has room for all it takes,
+  asked before it builds any; `RuleCounts::within_limits()`
+  says whether the document is within the limits
 - `left_on_flash()`: the files the boot left on flash for lack of memory, less those deleted or
-  moved out of the folder since; `files_wait_reason()`: why an add or a rename is refused while any
-  waits, `""` when none does. Both on the loop task
+  moved out of the folder since; `past_limits()`: those it left because their rule is past the
+  limits, the same way; `not_loaded()`: both, in name order; `files_wait_reason()`: why an add or a
+  rename is refused while any file waits for memory, `""` when none does. All on the loop task
 - `set_enable_automation(id, enable, persisted = nullptr)`: `persisted` says whether it reached flash
-- `reset_all()`: remove every rule and its file, those left on flash too
+- `reset_all()`: remove every rule and its file, those left on flash too, past the limits or not
 - `run_automation(id)`: play the rule's actions now, skipping its triggers and its condition,
   enabled or not; the mode applies as for a trigger, and a `follow` has no state to copy unless
   a trigger arrives while the run plays. A rule with a `condition` trigger plays the branch its

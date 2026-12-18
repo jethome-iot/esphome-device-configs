@@ -122,6 +122,8 @@ bool compile_condition(const ConditionConfig &config, CompiledCondition &out, st
       // Fail closed: a group missing one member would silently change its meaning.
       if (config.sub_conditions.empty())
         return fail(error, "a group without members");
+      // One block of the size counted, as the config's: the parser's limits bound them both.
+      out.subs.reserve(config.sub_conditions.size());
       for (const auto &sub_config : config.sub_conditions) {
         CompiledCondition sub;
         if (!sub_config.is_valid())
@@ -275,6 +277,7 @@ bool compile_action(const ActionConfig &config, CompiledAction &out, std::string
 
 static bool compile_actions(const std::vector<ActionConfig> &configs, std::vector<CompiledAction> &out,
                             const char *label, std::string *error) {
+  out.reserve(configs.size());
   for (size_t i = 0; i < configs.size(); i++) {
     CompiledAction action;
     std::string why;
@@ -310,6 +313,7 @@ std::unique_ptr<RuntimeAutomation> RuntimeAutomation::build(AutomationStorage *e
     return nullptr;
   }
   std::unique_ptr<RuntimeAutomation> automation(new RuntimeAutomation(engine, config));
+  automation->triggers_.reserve(config.triggers.size());
   for (size_t i = 0; i < config.triggers.size(); i++) {
     CompiledTrigger trigger;
     std::string why;

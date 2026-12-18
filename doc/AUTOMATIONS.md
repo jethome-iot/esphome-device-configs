@@ -102,12 +102,20 @@ and a virtual input set up in that slot starts them again.
 
 The rules share the device's internal memory with the network, the web server and the API. A
 save that would leave too little of it is refused, `Not enough free memory on the device to save
-this rule`; a save in the editor that switches a rule off or cuts it down is never refused for
-that, only when its file cannot be written, the memory unable to hold the file's document included,
-and the switch on the display is put back then. At boot, the rules that do
+this rule`; a save in the editor that switches a rule off or cuts it down is refused for that only
+when the memory has no single piece left that holds the rule's lists together, or too little free
+to read the rule at all, and otherwise when its file cannot be written, the memory unable to hold the file's document included. The switch on
+the display is put back when its file cannot be written. At boot, the rules that do
 not fit stay on flash, not loaded, and do not run: the editor lists their files, and no rule can be
 added or renamed until they are dealt with, by deleting other rules and restarting, or by deleting
 or moving their files over the file API, which takes no restart. The device boots either way.
+
+A rule holds at most 64 triggers, 128 actions and 128 more for when its condition is false, and 64
+conditions, every group and member counted, so that no list of it needs a larger piece of memory
+than the device keeps. The editor refuses a larger rule with the limit it passes, `More than 64
+triggers`. A rule an older firmware saved past them stays on flash at boot and does not run: the
+editor lists its file with the rules left for lack of memory, but it holds back no other rule, and
+no add until the rules and such files make 255. Delete it, or cut it down to the limits, over the file API.
 
 A thermostat is named by its id, which a rename leaves as it is, and a preset by its key. A
 rule naming a thermostat or a preset that is not there cannot be saved. One that loses it —

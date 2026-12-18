@@ -1,4 +1,5 @@
 #include "common.h"
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -334,6 +335,256 @@ TEST(AutomationConfig, RefusesWhatItCannotKeep) {
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"},{"source":"inupt"}]})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"}],"condition":{"type":"and"}})", c));
   EXPECT_FALSE(load(R"({"name":"X","triggers":[{"source":"startup"}],"actions":[{"source":"relay"}]})", c));
+}
+
+// --- Limits ---
+
+static const char *const STARTUP = R"({"source":"startup"})";
+static const char *const DELAY = R"({"source":"delay","delay_ms":1000})";
+static const char *const LEAF = R"({"type":"input","object_id":"in_1"})";
+
+static std::string list(const char *item, size_t count) {
+  std::string out = "[";
+  for (size_t i = 0; i < count; i++)
+    out += std::string(i > 0 ? "," : "") + item;
+  return out + "]";
+}
+
+static std::string group(const char *type, const std::string &members) {
+  return R"({"type":")" + std::string(type) + R"(","conditions":)" + members + "}";
+}
+
+// A rule with these lists, each left out when empty.
+static std::string many(size_t triggers, size_t actions, size_t else_actions, const std::string &condition = "") {
+  std::string json = R"({"name":"Many","triggers":)" + list(STARTUP, triggers);
+  if (!condition.empty())
+    json += R"(,"condition":)" + condition;
+  json += R"(,"actions":)" + list(DELAY, actions);
+  if (else_actions > 0)
+    json += R"(,"else_actions":)" + list(DELAY, else_actions);
+  return json + "}";
+}
+
+static bool load_rule(const std::string &json, AutomationConfig &out, std::string *past_limit) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) != DeserializationError::Ok) {
+    ADD_FAILURE() << "test JSON does not parse: " << json.substr(0, 80);
+    return false;
+  }
+  return out.deserialize(doc.as<JsonObject>(), past_limit);
+}
+
+// At its limit each list loads, in a block of its own size: the one a vector grows into could be
+// twice that.
+TEST(RuleLimits, EachListLoadsUpToItsLimit) {
+  AutomationConfig c;
+  std::string past_limit;
+  ASSERT_TRUE(load_rule(many(MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, group("and", list(LEAF, MAX_CONDITIONS - 1))), c,
+                        &past_limit));
+  EXPECT_EQ(past_limit, "");
+  EXPECT_EQ(c.triggers.size(), MAX_TRIGGERS);
+  EXPECT_EQ(c.triggers.capacity(), MAX_TRIGGERS);
+  EXPECT_EQ(c.actions.size(), MAX_ACTIONS);
+  EXPECT_EQ(c.actions.capacity(), MAX_ACTIONS);
+  EXPECT_EQ(c.else_actions.size(), MAX_ACTIONS);
+  EXPECT_EQ(c.else_actions.capacity(), MAX_ACTIONS);
+  EXPECT_EQ(c.condition.sub_conditions.size(), MAX_CONDITIONS - 1);
+  EXPECT_EQ(c.condition.sub_conditions.capacity(), MAX_CONDITIONS - 1);
+}
+
+// Below the limits too: a vector grown to five holds eight.
+TEST(RuleLimits, EachListIsABlockOfItsSize) {
+  AutomationConfig c;
+  ASSERT_TRUE(load_rule(many(3, 5, 3, group("and", list(LEAF, 3))), c, nullptr));
+  EXPECT_EQ(c.triggers.capacity(), 3u);
+  EXPECT_EQ(c.actions.capacity(), 5u);
+  EXPECT_EQ(c.else_actions.capacity(), 3u);
+  EXPECT_EQ(c.condition.sub_conditions.capacity(), 3u);
+}
+
+// One past a limit refuses the rule with the limit it passes, before any of it is built, so a rule
+// past them asks the heap for nothing.
+TEST(RuleLimits, OnePastALimitRefusesTheRuleBeforeItIsBuilt) {
+  struct Case {
+    std::string json;
+    const char *reason;
+  };
+  const std::vector<Case> cases = {
+      {many(MAX_TRIGGERS + 1, 1, 0), "More than 64 triggers"},
+      {many(1, MAX_ACTIONS + 1, 0), "More than 128 actions"},
+      {many(1, 1, MAX_ACTIONS + 1), "More than 128 else actions"},
+      {many(1, 1, 0, group("or", list(LEAF, MAX_CONDITIONS))), "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    AutomationConfig config;
+    std::string past_limit;
+    EXPECT_FALSE(load_rule(c.json, config, &past_limit)) << c.reason;
+    EXPECT_EQ(past_limit, c.reason);
+    EXPECT_EQ(config.name, "") << c.reason;
+    EXPECT_EQ(config.triggers.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.actions.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.else_actions.capacity(), 0u) << c.reason;
+    EXPECT_EQ(config.condition.sub_conditions.capacity(), 0u) << c.reason;
+    // Without a place for the reason it is refused all the same.
+    AutomationConfig quiet;
+    EXPECT_FALSE(load_rule(c.json, quiet, nullptr)) << c.reason;
+  }
+  // The limits were written for the numbers in these reasons.
+  static_assert(MAX_TRIGGERS == 64 && MAX_ACTIONS == 128 && MAX_CONDITIONS == 64);
+}
+
+// Every condition of the tree counts, the groups too, at any depth; a refusal for any other reason
+// gives none.
+TEST(RuleLimits, EveryConditionOfTheTreeCounts) {
+  // 1 + (1 + 32) + (1 + 29) = 64.
+  const std::string at_limit =
+      group("and", "[" + group("or", list(LEAF, 32)) + "," + group("xor", list(LEAF, 29)) + "]");
+  const std::string past = group("and", "[" + group("or", list(LEAF, 32)) + "," + group("xor", list(LEAF, 30)) + "]");
+  AutomationConfig loaded;
+  std::string past_limit;
+  EXPECT_TRUE(load_rule(many(1, 1, 0, at_limit), loaded, &past_limit)) << past_limit;
+  AutomationConfig refused;
+  EXPECT_FALSE(load_rule(many(1, 1, 0, past), refused, &past_limit));
+  EXPECT_EQ(past_limit, "More than 64 conditions");
+
+  // A member list on a condition that is not a group builds nothing, so it counts for nothing.
+  const std::string stray = R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 100) + "}";
+  AutomationConfig leaf;
+  past_limit.clear();
+  EXPECT_TRUE(load_rule(many(1, 1, 0, stray), leaf, &past_limit)) << past_limit;
+  EXPECT_TRUE(leaf.condition.sub_conditions.empty());
+
+  AutomationConfig typo;
+  past_limit.clear();
+  EXPECT_FALSE(load_rule(R"({"name":"Typo","triggers":[{"source":"inupt"}]})", typo, &past_limit));
+  EXPECT_EQ(past_limit, "");
+}
+
+// The members of every group in the tree, each in one group's list.
+static size_t member_capacity(const ConditionConfig &condition) {
+  size_t members = condition.sub_conditions.capacity();
+  for (const ConditionConfig &sub : condition.sub_conditions)
+    members += member_capacity(sub);
+  return members;
+}
+
+// What a built config holds that parse_bytes() counts: its lists, its cron fields, its climate
+// configs.
+static size_t built_bytes(const AutomationConfig &c) {
+  size_t bytes = c.triggers.capacity() * sizeof(TriggerConfig) +
+                 (c.actions.capacity() + c.else_actions.capacity()) * sizeof(ActionConfig) +
+                 member_capacity(c.condition) * sizeof(ConditionConfig);
+  for (const TriggerConfig &t : c.triggers)
+    bytes += t.cron_seconds.capacity() + t.cron_minutes.capacity() + t.cron_hours.capacity() +
+             t.cron_days_of_month.capacity() + t.cron_months.capacity() + t.cron_days_of_week.capacity();
+  for (const std::vector<ActionConfig> *branch : {&c.actions, &c.else_actions})
+    for (const ActionConfig &a : *branch)
+      bytes += a.climate != nullptr ? CLIMATE_ACTION_BYTES : 0;
+  return bytes;
+}
+
+// The counts on the document are what deserialize() builds, so the block for its lists and the room
+// for all of it are known before it asks for any: what it then takes is exactly that with every cron
+// field whole, and less with fewer values.
+TEST(RuleLimits, TheCountsGiveTheBytesTheConfigTakes) {
+  // 1 + (1 + 2) + (1 + 7) = 12 conditions, 11 of them members of a group.
+  const std::string tree = group("and", "[" + group("or", list(LEAF, 2)) + "," + group("xor", list(LEAF, 7)) + "]");
+  const char *const every_second = R"({"source":"cron","cron":"* * * * * *"})";
+  const char *const noon = R"({"source":"cron","cron":"0 0 12 * * *"})";
+  const char *const climate = R"({"source":"climate","type":"turn_on","climate":"living-room"})";
+  struct Case {
+    std::string json;
+    size_t triggers, actions, else_actions, conditions, cron_triggers, climate_actions, bytes;
+    bool whole;  // every cron field holds its whole range
+  };
+  const std::vector<Case> cases = {
+      {many(9, 5, 3, tree), 9, 5, 3, 12, 0, 0,
+       9 * sizeof(TriggerConfig) + 8 * sizeof(ActionConfig) + 11 * sizeof(ConditionConfig), true},
+      {many(1, 2, 70), 1, 2, 70, 0, 0, 0, sizeof(TriggerConfig) + 72 * sizeof(ActionConfig), true},
+      // A member list on a condition that is not a group builds nothing.
+      {many(1, 1, 0, R"({"type":"input","object_id":"in_1","conditions":)" + list(LEAF, 5) + "}"), 1, 1, 0, 1, 0, 0,
+       sizeof(TriggerConfig) + sizeof(ActionConfig), true},
+      {R"({"name":"Old","trigger":{"source":"startup"},"actions":[{"source":"delay","delay_ms":1000}]})", 1, 1, 0, 0, 0,
+       0, sizeof(TriggerConfig) + sizeof(ActionConfig), true},
+      {R"({"name":"Old cron","trigger":)" + std::string(every_second) + R"(,"actions":[)" + climate + "]}", 1, 1, 0, 0,
+       1, 1, sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig) + CLIMATE_ACTION_BYTES, true},
+      // Two cron triggers and a startup one; a climate action in each branch and a delay.
+      {R"({"name":"Cron","triggers":[)" + std::string(every_second) + "," + every_second + "," + STARTUP +
+           R"(],"actions":[)" + climate + "," + DELAY + R"(],"else_actions":[)" + climate + "]}",
+       3, 2, 1, 0, 2, 2,
+       3 * sizeof(TriggerConfig) + 2 * CRON_VALUES_MAX + 3 * sizeof(ActionConfig) + 2 * CLIMATE_ACTION_BYTES, true},
+      // Fewer values than the whole ranges: counted at their most all the same.
+      {R"({"name":"Noon","triggers":[)" + std::string(noon) + R"(],"actions":[)" + DELAY + "]}", 1, 1, 0, 0, 1, 0,
+       sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), false},
+      // `triggers` wins over the older `trigger`, as deserialize() reads them.
+      {R"({"name":"Both","trigger":)" + std::string(every_second) + R"(,"triggers":[)" + STARTUP + "," + every_second +
+           "," + STARTUP + R"(],"actions":[)" + DELAY + "]}",
+       3, 1, 0, 0, 1, 0, 3 * sizeof(TriggerConfig) + CRON_VALUES_MAX + sizeof(ActionConfig), true},
+  };
+  for (const Case &c : cases) {
+    JsonDocument doc;
+    ASSERT_EQ(deserializeJson(doc, c.json), DeserializationError::Ok);
+    const RuleCounts counts = RuleCounts::of(doc.as<JsonObjectConst>());
+    EXPECT_EQ(counts.triggers, c.triggers) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.actions, c.actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.else_actions, c.else_actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.conditions, c.conditions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.cron_triggers, c.cron_triggers) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.climate_actions, c.climate_actions) << c.json.substr(0, 60);
+    EXPECT_EQ(counts.parse_bytes(), c.bytes) << c.json.substr(0, 60);
+    // The lists alone, which the block holds; the cron fields and the climate configs apart.
+    EXPECT_EQ(counts.lists_bytes(),
+              c.bytes - c.cron_triggers * CRON_VALUES_MAX - c.climate_actions * CLIMATE_ACTION_BYTES)
+        << c.json.substr(0, 60);
+    AutomationConfig built;
+    ASSERT_TRUE(built.deserialize(doc.as<JsonObject>())) << c.json.substr(0, 60);
+    if (c.whole)
+      EXPECT_EQ(built_bytes(built), counts.parse_bytes()) << c.json.substr(0, 60);
+    else
+      EXPECT_LT(built_bytes(built), counts.parse_bytes()) << c.json.substr(0, 60);
+  }
+  // The six fields at their whole ranges.
+  static_assert(CRON_VALUES_MAX == 195);
+
+  // A source that is not a string is no cron trigger and no climate action, in the count as in
+  // deserialize(), which refuses it.
+  JsonDocument odd;
+  ASSERT_EQ(deserializeJson(odd, R"({"name":"Odd","triggers":[{"source":["cron"],"cron":"* * * * * *"}],)"
+                                 R"("actions":[{"source":{"climate":1},"climate":"living-room","type":"turn_on"}]})"),
+            DeserializationError::Ok);
+  const RuleCounts odd_counts = RuleCounts::of(odd.as<JsonObjectConst>());
+  EXPECT_EQ(odd_counts.cron_triggers, 0u);
+  EXPECT_EQ(odd_counts.climate_actions, 0u);
+  AutomationConfig refused;
+  EXPECT_FALSE(refused.deserialize(odd.as<JsonObject>()));
+}
+
+// Counts what an allocation asks for; stored in the block it serves, so it asks for no less than
+// make_shared's own allocator, which is empty.
+template<class T> struct CountingAllocator {
+  using value_type = T;
+  size_t *asked;
+  explicit CountingAllocator(size_t *asked) : asked(asked) {}
+  template<class U> CountingAllocator(const CountingAllocator<U> &other) : asked(other.asked) {}
+  T *allocate(size_t n) {
+    *this->asked += n * sizeof(T);
+    return std::allocator<T>().allocate(n);
+  }
+  void deallocate(T *p, size_t n) { std::allocator<T>().deallocate(p, n); }
+  template<class U> bool operator==(const CountingAllocator<U> &other) const { return this->asked == other.asked; }
+  template<class U> bool operator!=(const CountingAllocator<U> &other) const { return this->asked != other.asked; }
+};
+
+// A climate action's config shares its block with its count: the block asked for is within
+// CLIMATE_ACTION_BYTES, the count's words with it.
+TEST(RuleLimits, AClimateConfigAndItsCountFitTheirBytes) {
+  size_t asked = 0;
+  {
+    auto shared = std::allocate_shared<ClimateActionConfig>(CountingAllocator<ClimateActionConfig>(&asked));
+    ASSERT_NE(shared, nullptr);
+  }
+  EXPECT_GT(asked, sizeof(ClimateActionConfig));
+  EXPECT_LE(asked, CLIMATE_ACTION_BYTES);
 }
 
 }  // namespace esphome::automations::testing

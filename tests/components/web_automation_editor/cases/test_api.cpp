@@ -380,6 +380,141 @@ TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {
   EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, before.body);
 }
 
+// A rule with these many triggers, actions, else actions and members of an `and`.
+static std::string many(size_t triggers, size_t actions, size_t else_actions, size_t members) {
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += std::string(i > 0 ? "," : "") + item;
+    return out + "]";
+  };
+  return R"({"name":"Many","triggers":)" + list(R"({"source":"startup"})", triggers) +
+         R"(,"condition":{"type":"and","conditions":)" + list(R"({"type":"input","object_id":"in_1"})", members) +
+         R"(},"actions":)" + list(R"({"source":"delay","delay_ms":1000})", actions) + R"(,"else_actions":)" +
+         list(R"({"source":"delay","delay_ms":1000})", else_actions) + "}";
+}
+
+// A rule past the engine's limits is refused with the limit it passes, and nothing is written; one
+// at every limit is saved.
+TEST_F(Editor, ARulePastTheLimitsIs400WithTheLimit) {
+  using automations::MAX_ACTIONS;
+  using automations::MAX_CONDITIONS;
+  using automations::MAX_TRIGGERS;
+  struct Case {
+    std::string body;
+    const char *error;
+  };
+  const std::vector<Case> cases = {
+      {many(MAX_TRIGGERS + 1, 1, 1, 1), "More than 64 triggers"},
+      {many(1, MAX_ACTIONS + 1, 1, 1), "More than 128 actions"},
+      {many(1, 1, MAX_ACTIONS + 1, 1), "More than 128 else actions"},
+      {many(1, 1, 1, MAX_CONDITIONS), "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    Reply refused = this->post("save", c.body);
+    EXPECT_EQ(refused.code, 400) << c.error;
+    EXPECT_EQ(refused.error(), c.error);
+  }
+  EXPECT_TRUE(this->files().empty());
+  Reply saved = this->post("save", many(MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, MAX_CONDITIONS - 1));
+  EXPECT_EQ(saved.code, 200) << saved.body;
+  EXPECT_EQ(this->files(), std::vector<std::string>{"many.json"});
+}
+
+// A body within the limits builds its lists only where one block holds them all: asked on the
+// counts before the config is built, so a heap without one answers 507 rather than abort. A body
+// past the limits is refused with the limit whatever the heap.
+TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  std::string body = many(automations::MAX_TRIGGERS, 1, 1, 1);
+  const size_t last = body.rfind(R"({"source":"startup"})");
+  body.replace(last, 20, R"({"source":"inupt"})");
+  // 64 triggers, an action in each branch, an `and` of one member.
+  const size_t block = automations::MAX_TRIGGERS * sizeof(automations::TriggerConfig) +
+                       2 * sizeof(automations::ActionConfig) + sizeof(automations::ConditionConfig);
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block - 1}; };
+  Reply reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block}; };
+  reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "Failed to parse automation config");
+
+  this->engine->heap = []() { return automations::HeapRoom{SIZE_MAX, 0}; };
+  reply = this->post("save", many(automations::MAX_TRIGGERS + 1, 1, 1, 1));
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "More than 64 triggers");
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
+// The cron triggers' fields and the climate configs are small allocations of their own: they need
+// free memory, not room in the lists' block.
+TEST_F(Editor, ASaveNeedsFreeMemoryForWhatItsListsHold) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  const std::string every_second = R"({"source":"cron","cron":"* * * * * *"})";
+  const std::string body =
+      R"({"name":"Cron","triggers":[)" + every_second + "," + every_second +
+      R"(,{"source":"inupt"}],"actions":[{"source":"climate","type":"turn_on","climate":"living-room"}]})";
+  const size_t lists = 3 * sizeof(automations::TriggerConfig) + sizeof(automations::ActionConfig);
+  const size_t all = lists + 2 * automations::CRON_VALUES_MAX + automations::CLIMATE_ACTION_BYTES;
+
+  struct Case {
+    automations::HeapRoom heap;
+    int code;
+  };
+  const std::vector<Case> cases = {
+      {{all, lists - 1}, 507},     // no block for the lists
+      {{all - 1, SIZE_MAX}, 507},  // too little free for all of it
+      {{all, lists}, 400},         // the block for the lists alone, and the room for the rest
+  };
+  for (const Case &c : cases) {
+    this->engine->heap = [heap = c.heap]() { return heap; };
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, c.code) << c.heap.free << " " << c.heap.largest_block << " " << reply.body;
+    EXPECT_EQ(reply.error(), c.code == 507 ? automations::NO_MEMORY_TO_SAVE : "Failed to parse automation config");
+  }
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
+// The files the boot left because their rule is past the limits are listed with those it left for
+// lack of memory, in name order, and hold no add back.
+TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {
+  ASSERT_GT(this->create(PORCH_LIGHT), 0u);
+  for (const char *name : {"a_past.json", "c_past.json"}) {
+    std::ofstream file(this->rules() + "/" + name);
+    file << PORCH_LIGHT;
+    this->engine->leave_past_the_limits(name);
+  }
+  for (const char *route : {"list", "export"}) {
+    Reply reply = this->get(route);
+    ASSERT_EQ(reply.code, 200) << route;
+    ASSERT_EQ(reply.json["not_loaded"].size(), 2u) << reply.body;
+    EXPECT_EQ(reply.json["not_loaded"][0].as<std::string>(), "a_past.json");
+    EXPECT_EQ(reply.json["not_loaded"][1].as<std::string>(), "c_past.json");
+  }
+  Reply saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 200) << saved.body;
+
+  {
+    std::ofstream file(this->rules() + "/b_waits.json");
+    file << PORCH_LIGHT;
+  }
+  this->engine->leave_on_flash("b_waits.json");
+  Reply listed = this->get("list");
+  ASSERT_EQ(listed.json["not_loaded"].size(), 3u) << listed.body;
+  EXPECT_EQ(listed.json["not_loaded"][1].as<std::string>(), "b_waits.json");
+  saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before adding or "
+            "renaming a rule");
+}
+
 // The files the boot left on flash are named in the list and the export, so a client shows them
 // without the log; while any waits an add or a rename is refused, as the engine refuses it, and
 // nothing is written. The file API drops them without the editor: the names follow the folder.

@@ -1224,17 +1224,29 @@ TEST_F(Storage, AnAddIsMeasuredWithTheIdItIsWrittenWith) {
     config.serialize(obj);
     return measureJson(doc);
   };
-  // Delays until the file with id 0 is short of the ceiling by less than one, then a name that
-  // takes it to the byte.
-  std::string json = R"({"name":"w","triggers":[{"source":"startup"}],"actions":[)";
-  std::string actions;
-  for (;;) {
-    const std::string more = actions + (actions.empty() ? "" : ",") + R"({"source":"delay","delay_ms":1})";
-    if (measure(rule((json + more + "]}").c_str())) > 16384)
-      break;
-    actions = more;
-  }
-  AutomationConfig wide = rule((json + actions + "]}").c_str());
+  // Within the limits: a branch of long actions, the other grown by them, then startup triggers
+  // until the file with id 0 is short of the ceiling by less than one, then a name that takes it to
+  // the byte.
+  auto make = [](size_t triggers, size_t else_actions) {
+    auto list = [](const char *item, size_t count) {
+      std::string out = "[";
+      for (size_t i = 0; i < count; i++)
+        out += (i ? "," : "") + std::string(item);
+      return out + "]";
+    };
+    const char *const follow = R"({"source":"switch","type":"follow","object_id":"relay_1","invert":true})";
+    return R"({"name":"w","triggers":)" + list(R"({"source":"startup"})", triggers) + R"(,"actions":)" +
+           list(follow, MAX_ACTIONS) + R"(,"else_actions":)" + list(follow, else_actions) + "}";
+  };
+  size_t triggers = 1;
+  size_t else_actions = 0;
+  while (else_actions < MAX_ACTIONS && measure(rule(make(triggers, else_actions + 1).c_str())) <= 16384)
+    else_actions++;
+  while (triggers < MAX_TRIGGERS && measure(rule(make(triggers + 1, else_actions).c_str())) <= 16384)
+    triggers++;
+  ASSERT_LT(else_actions, MAX_ACTIONS);
+  ASSERT_LT(triggers, MAX_TRIGGERS);
+  AutomationConfig wide = rule(make(triggers, else_actions).c_str());
   wide.name = std::string(1 + 16384 - measure(wide), 'w');
   ASSERT_EQ(measure(wide), 16384u);
   std::string error;
@@ -1246,11 +1258,19 @@ TEST_F(Storage, AnAddIsMeasuredWithTheIdItIsWrittenWith) {
 
 TEST_F(Storage, RefusesARuleThatWouldNotFitItsFile) {
   boot();
-  // Each action is about 60 bytes on disk; 400 of them pass the 16 KiB the loader takes.
-  std::string json = R"({"name":"Huge","triggers":[{"source":"startup"}],"actions":[)";
-  for (int i = 0; i < 400; i++)
-    json += (i ? "," : "") + std::string(R"({"source":"switch","type":"toggle","object_id":"relay_1"})");
-  json += "]}";
+  // Each action is about 60 bytes on disk, each trigger about 50: a rule at the limits passes the
+  // 16 KiB the loader takes.
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += (i ? "," : "") + std::string(item);
+    return out + "]";
+  };
+  const char *const toggle = R"({"source":"switch","type":"toggle","object_id":"relay_1"})";
+  const std::string json =
+      R"({"name":"Huge","triggers":)" + list(R"({"source":"input","type":"press","object_id":"in_1"})", MAX_TRIGGERS) +
+      R"(,"actions":)" + list(toggle, MAX_ACTIONS) + R"(,"else_actions":)" + list(toggle, MAX_ACTIONS) + "}";
+  ASSERT_GT(json.size(), 16384u);
   EXPECT_EQ(engine->add_automation(rule(json.c_str())), 0u);
   EXPECT_TRUE(log().has(log().errors, "does not fit a 16384 byte file"));
   EXPECT_TRUE(files().empty());
@@ -2056,9 +2076,13 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   ASSERT_GT(more.heap_bytes(), this->config("Input press")->heap_bytes());
   EXPECT_TRUE(this->engine->update_automation(id, std::move(more), &error)) << error;
 
-  // A name no block can hold is refused whatever the total: the longest string a save holds.
+  // A name no block can hold is refused whatever the total: the longest string a save holds. Of
+  // four-byte characters, so it is longer than the rule's lists.
   free = SIZE_MAX;
-  const std::string long_name(NAME_MAX_LENGTH - 8, 'n');
+  std::string long_name;
+  for (size_t i = 0; i < NAME_MAX_LENGTH; i++)
+    long_name += "\xF0\x9F\x98\x80";
+  ASSERT_GT(long_name.size(), sizeof(CompiledTrigger));
   auto named = [this, &long_name]() {
     AutomationConfig config = this->rule(PRESS_RELAY_1);
     config.name = long_name;
@@ -2316,19 +2340,171 @@ TEST_F(Storage, AFileRefusedByItsSizeIsNoRuleLeftOnFlash) {
   EXPECT_EQ(this->read("c_backup.json"), big);
 }
 
-// A rule as large as a save takes loads on a heap with room for what it keeps: what its file's
-// text and parse take goes before the services start.
-TEST_F(Storage, ARuleAsLargeAsASaveTakesLoads) {
-  std::string rule = R"({"id":1,"name":"Many steps","triggers":[{"source":"startup"}],"actions":[)";
-  while (rule.size() < RULE_FILE_BYTES - 1000)
-    rule += R"({"source":"delay","delay_ms":1000},)";
-  rule += R"({"source":"delay","delay_ms":1000}]})";
+// --- The rule limits (#450) ---
+
+// A rule with these many triggers, actions, else actions and members of an `and`, each list left
+// out when empty.
+static std::string limits_rule(const std::string &name, size_t triggers, size_t actions, size_t else_actions,
+                               size_t members = 0) {
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += std::string(i > 0 ? "," : "") + item;
+    return out + "]";
+  };
+  std::string json = R"({"name":")" + name + R"(","triggers":)" + list(R"({"source":"startup"})", triggers);
+  if (members > 0)
+    json +=
+        R"(,"condition":{"type":"and","conditions":)" + list(R"({"type":"input","object_id":"in_1"})", members) + "}";
+  json += R"(,"actions":)" + list(R"({"source":"delay","delay_ms":1000})", actions);
+  if (else_actions > 0)
+    json += R"(,"else_actions":)" + list(R"({"source":"delay","delay_ms":1000})", else_actions);
+  return json + "}";
+}
+
+// A rule at every limit loads on a heap with room for what it keeps: what its file's text and parse
+// take goes before the services start.
+TEST_F(Storage, ARuleAtTheLimitsLoads) {
+  const std::string rule = limits_rule("At the limits", MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, MAX_CONDITIONS - 1);
   ASSERT_LE(rule.size(), RULE_FILE_BYTES);
-  this->write("many_steps.json", rule);
+  this->write("at_the_limits.json", rule);
   this->engine->heap = []() { return HeapRoom{BENCH_BOOT_FREE, BENCH_BOOT_BLOCK}; };
   boot();
-  EXPECT_TRUE(this->built("Many steps"));
-  EXPECT_TRUE(this->engine->left_on_flash().empty());
+  EXPECT_TRUE(this->built("At the limits"));
+  EXPECT_TRUE(this->engine->not_loaded().empty());
+}
+
+// A rule past the limits, one an older firmware saved, stays on flash as it is: the log names the
+// limit, dump_config counts it apart from those left for lack of memory, and the list of files not
+// loaded names it with them. No heap loads it, so it holds back none of the files after it.
+TEST_F(Storage, TheBootLeavesARulePastTheLimitsOnFlashAndCountsIt) {
+  const std::string triggers = limits_rule("Triggers", MAX_TRIGGERS + 1, 1, 0);
+  // What a save took before the limits: 430 steps in one 16 KiB file.
+  const std::string steps = limits_rule("Steps", 1, 430, 0);
+  ASSERT_LE(steps.size(), RULE_FILE_BYTES);
+  static const char *const LATER =
+      R"({"id":4,"name":"Later","triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  this->write("a_triggers.json", triggers);
+  this->write("b_press.json", PRESS_RELAY_1);
+  this->write("c_steps.json", steps);
+  this->write("d_later.json", LATER);
+  // Room for the first three files: before each, and after the one that loads. The fourth is left
+  // for lack of memory.
+  int checks = 0;
+  this->engine->heap = [&checks]() {
+    return ++checks <= 4 ? HeapRoom{SIZE_MAX, SIZE_MAX} : HeapRoom{LOAD_HEAP_FLOOR_BYTES - 1, SIZE_MAX};
+  };
+  boot();
+  EXPECT_TRUE(this->built("Input press"));
+  EXPECT_EQ(this->engine->past_limits(), (std::vector<std::string>{"a_triggers.json", "c_steps.json"}));
+  EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"d_later.json"});
+  EXPECT_EQ(this->engine->not_loaded(), (std::vector<std::string>{"a_triggers.json", "c_steps.json", "d_later.json"}));
+  EXPECT_EQ(this->read("a_triggers.json"), triggers);
+  EXPECT_EQ(this->read("c_steps.json"), steps);
+  EXPECT_TRUE(log().has(log().warnings, "a_triggers.json left on flash: More than 64 triggers"));
+  EXPECT_TRUE(log().has(log().warnings, "c_steps.json left on flash: More than 128 actions"));
+  // Only the file left for lack of memory holds an add back.
+  EXPECT_EQ(this->engine->files_wait_reason(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before adding or "
+            "renaming a rule");
+  this->engine->heap = nullptr;
+  this->engine->dump_config();
+  EXPECT_TRUE(log().has(log().lines, "Left on flash for lack of memory: 1"));
+  EXPECT_TRUE(log().has(log().lines, "Left on flash past the rule limits: 2"));
+
+  // They are rules too: a reset removes them with the rest.
+  this->engine->reset_all();
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_TRUE(this->engine->not_loaded().empty());
+}
+
+// A file past the limits holds back no add and no rename, and no move of a rule to its own file:
+// the next boot leaves it on flash wherever the others go. Dropped over the file API, it is no
+// longer counted.
+TEST_F(Storage, ARulePastTheLimitsHoldsNothingBack) {
+  this->write("a_steps.json", limits_rule("Steps", 1, 0, MAX_ACTIONS + 1));
+  this->write("b_press.json", PRESS_RELAY_1);
+  boot();
+  EXPECT_EQ(this->engine->past_limits(), std::vector<std::string>{"a_steps.json"});
+  EXPECT_TRUE(this->engine->files_wait_reason().empty());
+  EXPECT_EQ(this->files(), (std::vector<std::string>{"a_steps.json", "input_press.json"}));
+  std::string error;
+  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error), 0u)
+      << error;
+  AutomationConfig renamed = this->rule(PRESS_RELAY_1);
+  renamed.name = "Renamed";
+  EXPECT_TRUE(this->engine->update_automation(this->id_of("Input press"), std::move(renamed), &error)) << error;
+
+  ASSERT_EQ(remove((this->rules() + "/a_steps.json").c_str()), 0);
+  EXPECT_TRUE(this->engine->past_limits().empty());
+  EXPECT_TRUE(this->engine->not_loaded().empty());
+}
+
+// They keep their places among the 255 the boot takes: an add that would make more is refused, as
+// the next boot would leave a rule out for them.
+TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
+  static constexpr unsigned RULE_LIMIT = 255;
+  const std::string past = limits_rule("Past", MAX_TRIGGERS + 1, 0, 0);
+  for (unsigned i = 0; i <= RULE_LIMIT; i++) {
+    char name[16];
+    snprintf(name, sizeof(name), "r%03u.json", i);
+    this->write(name, past);
+  }
+  boot();
+  EXPECT_EQ(this->engine->past_limits().size(), RULE_LIMIT);
+  EXPECT_TRUE(log().has(log().errors, "ignoring 'r255.json'"));
+  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
+  EXPECT_TRUE(log().has(log().errors, "already at the 255 automation limit"));
+  ASSERT_EQ(remove((this->rules() + "/r000.json").c_str()), 0);
+  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
+}
+
+// A save needs a block that holds the lists its build takes together, each reserved at its size:
+// one that holds only the longest leaves the next to a heap that may have no room left for it, and
+// new would abort however much is free. An update that does not grow the rule needs it too, as it is
+// built beside the rule it replaces.
+TEST_F(Storage, ASaveNeedsABlockForItsLists) {
+  boot();
+  size_t largest = SIZE_MAX;
+  this->engine->heap = [&largest]() { return HeapRoom{SIZE_MAX, largest}; };
+  struct Case {
+    std::string json;
+    size_t block;
+  };
+  const std::vector<Case> cases = {
+      {limits_rule("Triggers", 10, 0, 0), 10 * sizeof(CompiledTrigger)},
+      // Both branches and the trigger.
+      {limits_rule("Branches", 1, 3, 12), sizeof(CompiledTrigger) + 15 * sizeof(CompiledAction)},
+      // A group inside a group: the members of both.
+      {R"({"name":"Groups","triggers":[{"source":"startup"}],"condition":{"type":"and","conditions":[)"
+       R"({"type":"input","object_id":"in_1"},{"type":"or","conditions":[)" +
+           std::string(R"({"type":"input","object_id":"in_1"},)") + R"({"type":"input","object_id":"in_1"},)" +
+           R"({"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_1"},)" +
+           R"({"type":"input","object_id":"in_1"},{"type":"input","object_id":"in_1"}]}]}})",
+       sizeof(CompiledTrigger) + 8 * sizeof(CompiledCondition)},
+  };
+  for (const Case &c : cases) {
+    const AutomationConfig config = this->rule(c.json.c_str());
+    ASSERT_GT(c.block, config.name.size() + 1);
+    ASSERT_GT(c.block, sizeof(CompiledTrigger));
+    largest = c.block - 1;
+    std::string error;
+    EXPECT_EQ(this->engine->add_automation(AutomationConfig(config), &error), 0u) << config.name;
+    EXPECT_EQ(error, NO_MEMORY_TO_SAVE) << config.name;
+    largest = c.block;
+    EXPECT_GT(this->engine->add_automation(AutomationConfig(config), &error), 0u) << error;
+  }
+  EXPECT_EQ(this->files(), (std::vector<std::string>{"branches.json", "groups.json", "triggers.json"}));
+
+  AutomationConfig off = this->rule(limits_rule("Triggers", 10, 0, 0).c_str());
+  off.enabled = false;
+  largest = 10 * sizeof(CompiledTrigger) - 1;
+  std::string error;
+  EXPECT_FALSE(this->engine->update_automation(this->id_of("Triggers"), AutomationConfig(off), &error));
+  EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(this->config("Triggers")->enabled);
+  largest = 10 * sizeof(CompiledTrigger);
+  EXPECT_TRUE(this->engine->update_automation(this->id_of("Triggers"), std::move(off), &error)) << error;
 }
 
 // The rules are built after every file is read: the floor is kept above what the ones loaded so far
@@ -2375,7 +2551,7 @@ TEST_F(Storage, HeapBytesCountsEveryPartOfARule) {
   EXPECT_GE(this->rule(R"({"name":"Base","triggers":[{"source":"startup"}],"actions":[
                            {"source":"climate","type":"set_preset","climate":"living-room","preset":"eco"}]})")
                 .heap_bytes(),
-            base + sizeof(ActionConfig) + sizeof(ClimateActionConfig));
+            base + sizeof(ActionConfig) + CLIMATE_ACTION_BYTES);
 }
 
 }  // namespace esphome::automations::testing

@@ -138,6 +138,50 @@ struct ActionConfig {
   bool deserialize(const JsonObject &obj);
 };
 
+// What one rule may hold. Each list is one block of the heap, in the config and again in its build;
+// at these counts a rule's blocks fit, beside its file's text, the block the boot keeps
+// (automation_storage.cpp checks it for the ESP32).
+static constexpr size_t MAX_TRIGGERS = 64;
+static constexpr size_t MAX_ACTIONS = 128;    // in `actions`, and again in `else_actions`
+static constexpr size_t MAX_CONDITIONS = 64;  // in the condition, every group and member counted
+
+/// The values a cron trigger's six fields hold at most, a vector each: seconds 0-60, minutes,
+/// hours, days of the month, months, days of the week.
+static constexpr size_t CRON_VALUES_MAX = 61 + 60 + 24 + 31 + 12 + 7;
+
+/// What make_shared takes for a climate action's config: the config and, in the same block, its
+/// shared count, a pointer and two counters in libstdc++; four words leave it room.
+static constexpr size_t CLIMATE_ACTION_BYTES = sizeof(ClimateActionConfig) + 4 * sizeof(void *);
+
+/// The lists a rule's document asks for, and what their elements hold, counted on it before any is
+/// built.
+struct RuleCounts {
+  size_t triggers{0};
+  size_t actions{0};
+  size_t else_actions{0};
+  size_t conditions{0};       // every group and member, as MAX_CONDITIONS counts them
+  size_t cron_triggers{0};    // each holds its fields' values
+  size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig and its count
+
+  static RuleCounts of(JsonObjectConst obj);
+  /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
+  /// which limit it passes.
+  bool within_limits(std::string *past_limit = nullptr) const;
+  /// What the lists AutomationConfig::deserialize() builds take together, each reserved at its
+  /// count: a block that holds them all holds each as it comes, short only of the few bytes the
+  /// allocator adds to each. Every condition but the top one is a member of one group's list.
+  size_t lists_bytes() const {
+    return this->triggers * sizeof(TriggerConfig) + (this->actions + this->else_actions) * sizeof(ActionConfig) +
+           (this->conditions > 0 ? this->conditions - 1 : 0) * sizeof(ConditionConfig);
+  }
+  /// All deserialize() takes, strings aside: the lists, a cron trigger's fields at their most and a
+  /// climate action's config with its count. These last are small allocations of their own, which any piece of
+  /// free memory takes, so they count toward what is free and not toward the block.
+  size_t parse_bytes() const {
+    return this->lists_bytes() + this->cron_triggers * CRON_VALUES_MAX + this->climate_actions * CLIMATE_ACTION_BYTES;
+  }
+};
+
 struct AutomationConfig {
   uint32_t id{0};  // Unique ID, assigned by AutomationStorage (0 = not yet assigned)
   std::string name;
@@ -154,7 +198,9 @@ struct AutomationConfig {
   optional<uint64_t> last_run_ms;
 
   void serialize(JsonObject &obj) const;
-  bool deserialize(const JsonObject &obj);
+  /// Refuses a rule past MAX_TRIGGERS, MAX_ACTIONS or MAX_CONDITIONS before building any of it;
+  /// `past_limit`, when given, then says which, and stays empty for any other refusal.
+  bool deserialize(const JsonObject &obj, std::string *past_limit = nullptr);
   /// About what the config holds on the heap: itself, its strings and its vectors.
   size_t heap_bytes() const;
   /// What the config holds of its own: the same less its file name and its build error, which the
