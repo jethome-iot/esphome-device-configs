@@ -611,6 +611,11 @@ so are its listener and the one that turns away a client past the limit.
     `_derive_tls()` turns TLS on for: the certificates, `verify_ssl`, `skip_cert_cn_check: true`
     and `tls: true`. The device's settings, port 1883 by default, are for plain MQTT. An option
     upstream adds to that list has to be added to `TLS_KEYS` or `TLS_FLAGS`.
+  - The package turns on `CONFIG_MBEDTLS_DYNAMIC_BUFFER`: mbedTLS sizes each record's buffer to
+    it and frees it after use, instead of holding 16 KiB and 4 KiB for a session. The firmware
+    update check's session meets a burst of retained messages at boot, with the rules' share
+    already taken (#378). It sits in the MQTT package because the memory it saves is what the
+    client needs; PM380, which has no MQTT, keeps its TLS buffers as they were.
 - `tests/harness/components/mqtt` stands in for upstream's `mqtt` on the host: its schema and
   codegen are upstream's own module, its C++ copies the client's setters, topic matching,
   discovery info and resend pass. A signature drift shows in the ESP32 builds; a
