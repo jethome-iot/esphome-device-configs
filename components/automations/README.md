@@ -315,6 +315,11 @@ Why a rule is not built, in a sentence the editor shows, is its config's `build_
 they run on the loop task and block the caller. From inside a rule's own action (a switch
 callback, say) they refuse and return false.
 
+Build condition groups no deeper than 4. A deeper chain is refused, but a config passed by
+reference is copied before its depth is checked, and copying and destroying a chain take a stack
+frame per group: from a lambda of the device's YAML, on the loop task, a long enough chain
+overflows its stack. Only such a lambda can build one; the editor and the rule files cannot.
+
 - `add_automation(config, &error)`: the assigned id, `0` on failure; `error`, when given, says
   why the rule cannot be built, when that is why, the limit it passes, `More than 64 triggers` (see
   A rule: a config built here meets the limits a document does, or the next boot would leave its
