@@ -358,6 +358,28 @@ TEST_F(SaveFootprint, ABodyIsTakenInOneBlockOfItsSize) {
   EXPECT_EQ(answer["error"].as<std::string>(), "Name is longer than 48 characters");
 }
 
+// A cron trigger is read where the parsed document holds its text: no copy of the text or of its
+// fields, so a field as long as the body takes no block of its length.
+TEST_F(SaveFootprint, ACronTriggerIsReadWhereTheDocumentHoldsIt) {
+  std::string seconds = "0";
+  while (seconds.size() < 15000)
+    seconds += ",0";
+  JsonDocument doc;
+  ASSERT_EQ(deserializeJson(doc, R"({"name":"Cron","triggers":[{"source":"cron","cron":")" + seconds +
+                                     R"( * * * * *"}],"actions":[{"source":"delay","delay_ms":1000}]})"),
+            DeserializationError::Ok);
+  automations::AutomationConfig config;
+  bool parsed = false;
+  this->probe([&]() { parsed = config.deserialize(doc.as<JsonObject>()); });
+  ASSERT_TRUE(parsed);
+  ASSERT_EQ(config.triggers.size(), 1u);
+  EXPECT_EQ(config.triggers[0].cron_seconds.size(), 1u);
+  std::printf("deserialize, a %zu-byte cron field: largest block %zu, peak alive %zu\n", seconds.size(),
+              largest_block.load(), peak_live);
+  EXPECT_LT(largest_block.load(), 1024u);
+  EXPECT_LT(peak_live, 2048u);
+}
+
 TEST_F(SaveFootprint, ManyActionsAreHeldAFewTimesAtMost) {
   // Both branches at the limit.
   std::string steps = "[";
