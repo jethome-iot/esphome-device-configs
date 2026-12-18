@@ -587,6 +587,57 @@ TEST(RuleLimits, AClimateConfigAndItsCountFitTheirBytes) {
   EXPECT_LE(asked, CLIMATE_ACTION_BYTES);
 }
 
+// A config counts as the document serialize() writes of it, each list and what its elements hold
+// (#463).
+TEST(RuleLimits, AConfigCountsAsItsDocument) {
+  std::vector<AutomationConfig> configs;
+  for (const std::string &json : {
+           many(3, 5, 2, group("and", "[" + group("or", list(LEAF, 4)) + "," + std::string(LEAF) + "]")),
+           std::string(R"({"name":"Mixed","triggers":[{"source":"cron","cron":"0 * * * * *"},{"source":"startup"},)"
+                       R"({"source":"cron","cron":"* * * * * *"}],"actions":[{"source":"climate","type":"turn_on",)"
+                       R"("climate":"attic"},{"source":"delay","delay_ms":1}],"else_actions":[{"source":"climate",)"
+                       R"("type":"turn_off","climate":"attic"}]})"),
+           std::string(R"({"name":"Bare","triggers":[{"source":"startup"}]})"),
+       }) {
+    JsonDocument doc;
+    ASSERT_EQ(deserializeJson(doc, json), DeserializationError::Ok);
+    configs.emplace_back();
+    ASSERT_TRUE(configs.back().deserialize(doc.as<JsonObject>())) << json.substr(0, 60);
+  }
+  // Members a lambda leaves on a condition that is no group, or on a root with no type, are not
+  // written, so they are not counted either.
+  const ConditionConfig leaf = configs.front().condition.sub_conditions.back();
+  ConditionConfig stray = leaf;
+  stray.sub_conditions.assign(MAX_CONDITIONS + 1, leaf);
+  AutomationConfig odd = configs.back();
+  odd.condition = stray;
+  configs.push_back(odd);
+  odd.condition.type = ConditionType::AND;
+  odd.condition.sub_conditions = {stray, leaf};
+  configs.push_back(odd);
+  odd.condition.type = ConditionType::NONE;
+  configs.push_back(odd);
+
+  for (const AutomationConfig &config : configs) {
+    JsonDocument doc;
+    JsonObject obj = doc.to<JsonObject>();
+    config.serialize(obj);
+    const RuleCounts read = RuleCounts::of(doc.as<JsonObjectConst>());
+    const RuleCounts built = RuleCounts::of(config);
+    const std::string label = config.name + " " + std::to_string(read.conditions);
+    EXPECT_EQ(built.triggers, read.triggers) << label;
+    EXPECT_EQ(built.actions, read.actions) << label;
+    EXPECT_EQ(built.else_actions, read.else_actions) << label;
+    EXPECT_EQ(built.conditions, read.conditions) << label;
+    EXPECT_EQ(built.cron_triggers, read.cron_triggers) << label;
+    EXPECT_EQ(built.climate_actions, read.climate_actions) << label;
+  }
+  // The three built last hold one condition, three, and none.
+  EXPECT_EQ(RuleCounts::of(configs[3]).conditions, 1u);
+  EXPECT_EQ(RuleCounts::of(configs[4]).conditions, 3u);
+  EXPECT_EQ(RuleCounts::of(configs[5]).conditions, 0u);
+}
+
 // --- Strings (#466) ---
 
 // `json` with each "%s" replaced by `value`.
