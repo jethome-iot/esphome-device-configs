@@ -6,6 +6,7 @@ from esphome.components import logger, network, socket
 from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
     add_idf_component,
+    add_idf_sdkconfig_option,  # JetHome (#378)
     allow_insecure_tls,
     idf_version,
     include_builtin_idf_component,
@@ -671,6 +672,8 @@ async def to_code(config):
             include_builtin_idf_component("mqtt")
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
         request_tls()
+        # JetHome: lwIP leaves SO_LINGER out unless asked; the TCP transport closes with it (#378)
+        add_idf_sdkconfig_option("CONFIG_LWIP_SO_LINGER", True)
 
     cg.add_define("USE_MQTT")
     cg.add_define("MQTT_MAX_PAYLOAD_SIZE", config[CONF_MAX_PAYLOAD_SIZE])

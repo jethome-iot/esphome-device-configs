@@ -12,6 +12,7 @@
 #ifdef USE_MQTT_CERT_BUNDLE
 #include "esp_crt_bundle.h"
 #endif
+#include "mqtt_reset_transport.h"  // JetHome (#378)
 
 namespace esphome::mqtt {
 
@@ -68,6 +69,8 @@ bool MQTTBackendESP32::initialize_() {
       mqtt_cfg_.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
 #else
       mqtt_cfg_.broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
+      // JetHome: a socket that closes with a reset (#378); esp-mqtt uses it in place of its own
+      mqtt_cfg_.network.transport = reset_transport_create();
 #endif
       break;
   }
@@ -75,6 +78,7 @@ bool MQTTBackendESP32::initialize_() {
   mqtt_cfg_.broker.address.path = this->ws_path_;
 
   auto *mqtt_client = esp_mqtt_client_init(&mqtt_cfg_);
+  reset_transport_settle(mqtt_client != nullptr);  // JetHome: frees one a failed init left behind
   if (mqtt_client) {
     handler_.reset(mqtt_client);
     is_initalized_ = true;
