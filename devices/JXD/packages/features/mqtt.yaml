@@ -2,7 +2,8 @@
 # Details: doc/MQTT.md
 external_components:
   - source: ${components}
-    components: [mqtt_config, switch_hold]
+    # mqtt: the copy in components/mqtt, which shadows upstream's (its README)
+    components: [mqtt, mqtt_config, switch_hold]
 
 mqtt:
   id: mqtt_client
