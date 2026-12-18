@@ -776,9 +776,13 @@ void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
     count_conditions(member.as<JsonObjectConst>(), counts);
 }
 
-// The same of a condition built: itself and every member of its groups, as the document counts them.
+// The same of a condition built: itself and, in a group, its members. serialize() writes the members
+// of a group only, so those another type still holds are not in its file.
 void count_conditions(const ConditionConfig &condition, RuleCounts &counts) {
   counts.conditions++;
+  if (condition.type != ConditionType::AND && condition.type != ConditionType::OR &&
+      condition.type != ConditionType::XOR)
+    return;
   for (const ConditionConfig &member : condition.sub_conditions)
     count_conditions(member, counts);
 }
