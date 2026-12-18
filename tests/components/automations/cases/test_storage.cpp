@@ -729,6 +729,35 @@ TEST_F(Storage, ANameThatIsNotUtf8IsCutAndToldApartWithinItsBytes) {
   EXPECT_EQ(log().count(log().warnings, "Two automations named"), renames);
 }
 
+// A cut whose file cannot be written leaves the rule running under the cut name and its file as it
+// was, with the long name: the next boot cuts it again, and writes it once it can.
+TEST_F(Storage, ACutThatCannotBeWrittenRunsAndIsCutAgain) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const std::string long_name(60, 'w');
+  const std::string cut(NAME_MAX_LENGTH, 'w');
+  const std::string old =
+      R"({"id":1,"name":")" + long_name +
+      R"(","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  write("old.json", old);
+  chmod(rules().c_str(), 0500);
+  boot();
+  chmod(rules().c_str(), 0755);
+  EXPECT_EQ(names(), std::vector<std::string>{cut});
+  ASSERT_TRUE(built(cut));
+  press(e.in1);
+  EXPECT_TRUE(e.relay1.state);
+  EXPECT_EQ(files(), std::vector<std::string>{"old.json"});
+  EXPECT_EQ(read("old.json"), old);
+  EXPECT_TRUE(log().has(log().warnings, "Could not write"));
+
+  const size_t cuts = log().count(log().warnings, "name cut to");
+  reboot();
+  EXPECT_EQ(names(), std::vector<std::string>{cut});
+  EXPECT_EQ(log().count(log().warnings, "name cut to"), cuts + 1);
+  EXPECT_EQ(files(), std::vector<std::string>{cut + ".json"});
+}
+
 // A rule naming an entity that is not there is never rewritten: its name is cut where it runs, and
 // its file keeps the long one until the entity is back (#440).
 TEST_F(Storage, AnOrphanWithALongNameKeepsItsFile) {
