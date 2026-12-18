@@ -687,6 +687,48 @@ TEST_F(Storage, ACutNameThatMeetsAnotherIsToldApart) {
     EXPECT_TRUE(AutomationStorage::name_fits(name)) << name;
 }
 
+// A name that is not UTF-8 within its first 48 characters is cut at 192 bytes, and a duplicate of
+// it gives up bytes for its number within them too, as one already at 192 bytes does: a boot that
+// finds the names this one leaves cuts nothing and renames nothing.
+TEST_F(Storage, ANameThatIsNotUtf8IsCutAndToldApartWithinItsBytes) {
+  const std::string cut = "\xff" + std::string(191, 'c');
+  const std::string full = "\xfe" + std::string(191, 'e');
+  // 48 characters in 190 bytes, then two bad ones: the bytes given up for the number take the bad
+  // ones with them, and what is left is counted in characters as any name is.
+  const std::string clean_cut = repeat("\U0001F600", 46) + "€€" + "\xff\xff";
+  write("a.json", startup_rule("\xff" + std::string(200, 'c'), 1));
+  write("b.json", startup_rule("\xff" + std::string(200, 'c'), 2));
+  write("c.json", startup_rule(full, 3));
+  write("d.json", startup_rule(full, 4));
+  write("e.json", startup_rule(clean_cut, 5));
+  write("f.json", startup_rule(clean_cut, 6));
+  boot();
+  std::vector<std::string> got = names();
+  std::sort(got.begin(), got.end());
+  std::vector<std::string> want = {cut,       cut.substr(0, 190) + " 2",      full, full.substr(0, 190) + " 2",
+                                   clean_cut, repeat("\U0001F600", 46) + " 2"};
+  std::sort(want.begin(), want.end());
+  EXPECT_EQ(got, want);
+  for (const std::string &name : got)
+    EXPECT_TRUE(AutomationStorage::name_fits(name)) << name.size();
+  EXPECT_EQ(log().count(log().warnings, "name cut to"), 2u);
+
+  // Their files hold them from here on; written here under names of their own, as a filesystem
+  // that refuses a file name past UTF-8 would not take the ones they map to.
+  for (const std::string &file : files(true))
+    std::remove((rules() + "/" + file).c_str());
+  for (size_t i = 0; i < want.size(); i++)
+    write("r" + std::to_string(i) + ".json", startup_rule(want[i], static_cast<uint32_t>(i + 1)));
+  const size_t cuts = log().count(log().warnings, "name cut to");
+  const size_t renames = log().count(log().warnings, "Two automations named");
+  reboot();
+  got = names();
+  std::sort(got.begin(), got.end());
+  EXPECT_EQ(got, want);
+  EXPECT_EQ(log().count(log().warnings, "name cut to"), cuts);
+  EXPECT_EQ(log().count(log().warnings, "Two automations named"), renames);
+}
+
 // A rule naming an entity that is not there is never rewritten: its name is cut where it runs, and
 // its file keeps the long one until the entity is back (#440).
 TEST_F(Storage, AnOrphanWithALongNameKeepsItsFile) {

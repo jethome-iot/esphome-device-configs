@@ -209,8 +209,8 @@ name, and its file is written to match, moved to the new name's file where that 
 naming a missing entity keeps its file as it is (see Missing entities and thermostats) and is cut
 again at each boot. A cut name another rule has is told apart with a number as above. A name that
 is not UTF-8, which only a file written by hand or by an older firmware holds, is otherwise not cut:
-it keeps every byte and takes the number after them. The editor then saves the rule only once it is
-renamed if the number takes the name past 192 bytes.
+it keeps every byte and takes the number after them, giving up bytes at its end only where the
+number would take it past 192 bytes.
 
 A file that is empty, larger than 16 KiB, not valid JSON, that spells any of the words above in a
 way the engine does not know, or that carries a string longer than its key takes is refused whole and left exactly as it is: the log names the

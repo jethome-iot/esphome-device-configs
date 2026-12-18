@@ -1395,14 +1395,19 @@ std::vector<bool> AutomationStorage::resolve_duplicates_() {
     std::string original = cfg->name;
     // A name the number would take past the limit gives up its end for it, as a schedule's does:
     // otherwise the renamed rule could not be saved again as it is. Any other keeps every byte,
-    // one that is not UTF-8 too, which a cut would end at its first bad byte.
-    size_t chars;
-    bool control;
-    const bool utf8 = case_fold::count_chars(original, &chars, &control);
+    // one that is not UTF-8 too, which a cut would end at its first bad byte. Such a name gives up
+    // bytes only past the byte limit, or the next boot cuts it again and it meets the same name.
     for (uint32_t suffix = 2; suffix <= MAX_AUTOMATIONS + 2; suffix++) {
       std::string tail = " " + std::to_string(suffix);
-      const bool cut = utf8 && chars + tail.size() > NAME_MAX_LENGTH;
-      std::string candidate = (cut ? case_fold::cut_chars(original, NAME_MAX_LENGTH - tail.size()) : original) + tail;
+      std::string base = original;
+      size_t chars;
+      bool control;
+      if (!case_fold::count_chars(base, &chars, &control) && base.size() + tail.size() > 4 * NAME_MAX_LENGTH)
+        base.resize(4 * NAME_MAX_LENGTH - tail.size());
+      // The bytes cut can take the bad one with them, leaving a name the number is counted after.
+      if (case_fold::count_chars(base, &chars, &control) && chars + tail.size() > NAME_MAX_LENGTH)
+        base = case_fold::cut_chars(base, NAME_MAX_LENGTH - tail.size());
+      std::string candidate = base + tail;
       if (!this->is_name_taken(candidate, cfg->id)) {
         cfg->name = candidate;
         break;
