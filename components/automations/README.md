@@ -62,9 +62,9 @@ overflows ESPHome's default 8192 B (#345). Below 12288 B the build warns.
 
 A name is any text in any script, without control characters, of at most 48 characters
 (characters, not bytes: 48 Cyrillic letters fit), as for thermostats and schedules. A rule an
-older firmware saved with a longer name still loads, runs, is exported and is enabled or disabled
-(`set_enable_automation`); a save of it is refused until the name is shortened, and so is an import
-of it. Entities are named by their
+older firmware saved with a longer name has it cut to 48 characters at boot (see Storage), and then
+saves as any other; an import of an export taken before that is refused until the name is
+shortened. Entities are named by their
 object id. Any trigger fires the rule; the condition, when there is one, picks `actions` or
 `else_actions`.
 
@@ -201,12 +201,16 @@ that cut.
 The folder is meant to be writable by hand, so what it holds is repaired at boot: a rule in a
 file named after something else is moved to its own file, unless files wait on flash for lack of
 memory (see Memory), a missing or repeated `id` is
-restamped, and a second rule claiming a taken name becomes `<name> 2`, the name cut short where the
-number would take it past 48 characters. A name that is not UTF-8, which only a file written by hand
-or by an older firmware holds, is not cut: it keeps every byte and takes the number after them. The
-editor then saves the rule only once it is renamed if the name is past what `name_fits` takes: more
-than 48 characters before its first byte that is not UTF-8, or, with the number, more than 192
-bytes.
+restamped, a name past what a save takes is cut to it, and a second rule claiming a taken name
+becomes `<name> 2`, the name cut short where the number would take it past 48 characters. The cut
+keeps whole characters, 48 of them, all before any byte that is not UTF-8; a name that is not UTF-8
+within its first 48 characters is cut at 192 bytes instead. The log names the rule and its new
+name, and its file is written to match, moved to the new name's file where that differs; a rule
+naming a missing entity keeps its file as it is (see Missing entities and thermostats) and is cut
+again at each boot. A cut name another rule has is told apart with a number as above. A name that
+is not UTF-8, which only a file written by hand or by an older firmware holds, is otherwise not cut:
+it keeps every byte and takes the number after them, giving up bytes at its end only where the
+number would take it past 192 bytes.
 
 A file that is empty, larger than 16 KiB, not valid JSON, that spells any of the words above in a
 way the engine does not know, or that carries a string longer than its key takes is refused whole and left exactly as it is: the log names the

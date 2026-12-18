@@ -34,7 +34,7 @@ enum class RunResult : uint8_t {
 };
 
 /// The longest name a save takes, in characters, as for thermostats and schedules. A longer name
-/// a rule had before the limit still loads; a save of that rule is refused until it is shortened.
+/// a rule had before the limit is cut to it at boot.
 static constexpr size_t NAME_MAX_LENGTH = 48;
 
 // The rules live in internal RAM: malloc and new never reach PSRAM in this firmware. These keep the
@@ -129,6 +129,9 @@ class AutomationStorage : public Component {
   static bool check_name(std::string_view name, std::string *error = nullptr);
   /// Whether `name` is at most NAME_MAX_LENGTH characters; `error` says it is not.
   static bool name_fits(std::string_view name, std::string *error = nullptr);
+  /// `name` cut to what name_fits() takes: whole characters up to NAME_MAX_LENGTH, and a name that
+  /// is not UTF-8, past its bytes' limit, at that many bytes. As it is when it fits.
+  static std::string fit_name(const std::string &name);
   /// The names of the rules whose trigger or condition names the binary sensor `key` (its object
   /// id's fnv1 hash), built or not: one that found no such input still names it. Loop task, as
   /// configs().

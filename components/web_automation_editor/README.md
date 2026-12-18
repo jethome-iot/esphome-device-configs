@@ -93,8 +93,8 @@ one it passes, `More than 64 triggers`, counted on the parsed body before the ru
 longer than its key takes, an object id past 127 bytes, a thermostat id or a preset key past 48, an
 enum word past its enum's longest, or a value there that is not a string, is `400` with the reason,
 `"object_id" is longer than 127 bytes`, before anything copies it. A rule an
-older firmware saved with a longer name still loads and is in the export; a save of it, or an
-import of that export, is refused until the name is shortened. A reason quotes a name whole, and a
+older firmware saved with a longer name has it cut to 48 characters at boot; an import of an export
+taken before that is refused until the name is shortened. A reason quotes a name whole, and a
 thermostat id or a preset key up to its first 64 bytes, ending it with `…` when it was longer. A
 save that would leave the device too little memory is `507` with `Not enough free memory on the
 device to save this rule`, and so is one whose lists no block of the memory holds together, or

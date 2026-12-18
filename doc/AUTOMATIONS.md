@@ -82,8 +82,9 @@ Rules are `/littlefs/automations/<name>.json` on the LittleFS partition from
 `features/storage.yaml`, one file per rule, named after the rule. Two rules cannot share a
 name, whatever the spacing and the case of Latin, Greek and Cyrillic letters: `Свет на кухне`
 and `СВЕТ НА КУХНЕ` are one. A name is at most 48 characters, as a thermostat's or a schedule's;
-a rule saved by an older firmware with a longer one keeps running and the display still switches
-it on and off, but the editor saves it only once its name is shortened. A rule added or edited is
+a rule saved by an older firmware with a longer one has it cut to 48 characters when the device
+starts, with a line in the log, and then saves and switches on and off as any other; when a cut name
+is another rule's, one of the two takes a number. A rule added or edited is
 written to its file before it changes on the device, as a thermostat or a schedule is: a save the
 partition refuses, full or failing, or one whose file the memory cannot hold, is refused with `The
 automation's file could not be written` and changes nothing. Switching a rule on or off on the
