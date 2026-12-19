@@ -1,0 +1,169 @@
+diff --git a/esphome/platformio/library.py b/esphome/platformio/library.py
+index 054d11dc2..c9064718c 100644
+--- a/esphome/platformio/library.py
++++ b/esphome/platformio/library.py
+@@ -645,8 +645,8 @@ def _make_registry_client() -> Any:
+     elsewhere, not by the PlatformIO registry.
+     """
+     from platformio.package.manager._registry import PackageManagerRegistryMixin
+-    from platformio.registry.client import RegistryClient
+ 
++    from esphome.platformio.registry import new_registry_client
+     from esphome.platformio.runner import ensure_http_cache_dir
+ 
+     ensure_http_cache_dir()
+@@ -654,7 +654,7 @@ def _make_registry_client() -> Any:
+     class _Registry(PackageManagerRegistryMixin):
+         def __init__(self) -> None:
+             self.pkg_type = "library"
+-            self._registry_client = RegistryClient()
++            self._registry_client = new_registry_client()
+             # The probe sleeps ~500 ms per lookup (see runner.patch_registry_private_packages);
+             # instance-level so the ESPHome process never patches PlatformIO's class
+             self._registry_client.allowed_private_packages = lambda: False
+diff --git a/esphome/platformio/prefetch.py b/esphome/platformio/prefetch.py
+index a86b5a63b..18a83f25c 100644
+--- a/esphome/platformio/prefetch.py
++++ b/esphome/platformio/prefetch.py
+@@ -989,10 +989,14 @@ def main(argv: list[str]) -> int:
+     """Subprocess entry point: ``prefetch <build_dir> <env_name>``."""
+     from esphome.core import CORE
+     from esphome.log import setup_log
+-    from esphome.platformio.runner import patch_registry_private_packages
++    from esphome.platformio.runner import (
++        patch_registry_endpoints,
++        patch_registry_private_packages,
++    )
+ 
+     signal.signal(signal.SIGTERM, _sigterm)
+     patch_registry_private_packages()
++    patch_registry_endpoints()
+     raw_level = os.environ.get("ESPHOME_PREFETCH_LOG_LEVEL")
+     try:
+         level = int(raw_level) if raw_level is not None else logging.INFO
+diff --git a/esphome/platformio/registry.py b/esphome/platformio/registry.py
+index 326a587fc..5bede835b 100644
+--- a/esphome/platformio/registry.py
++++ b/esphome/platformio/registry.py
+@@ -10,7 +10,8 @@ import logging
+ import os
+ from pathlib import Path
+ import platform
+-from typing import NamedTuple
++from typing import Any, NamedTuple
++from urllib.parse import urlsplit
+ 
+ from esphome.core import EsphomeError
+ from esphome.framework_helpers import (
+@@ -29,9 +30,55 @@ from esphome.net_retry import fetch_with_retry, http_request
+ 
+ _LOGGER = logging.getLogger(__name__)
+ 
+-_REGISTRY_URL = (
+-    "https://api.registry.platformio.org/v3/packages/platformio/tool/{package}"
+-)
++_REGISTRY_API = "https://api.registry.platformio.org"
++_REGISTRY_URL = "{origin}/v3/packages/platformio/tool/{package}"
++
++# A PlatformIO registry mirror: its API answers in place of the registry's and
++# rewrites the download URLs in its JSON to itself, so downloads follow
++ENV_REGISTRY_URL = "ESPHOME_PLATFORMIO_REGISTRY_URL"
++
++
++def registry_api_origin() -> str | None:
++    """The mirror's origin from ``ESPHOME_PLATFORMIO_REGISTRY_URL``, or None.
++
++    Only a bare ``scheme://host[:port]``: PlatformIO joins its absolute API
++    paths onto the base, which would silently drop a path prefix.
++    """
++    if not (value := os.environ.get(ENV_REGISTRY_URL, "").strip()):
++        return None
++    parts = urlsplit(value)
++    try:
++        port_ok = parts.port is None or parts.port > 0
++    except ValueError:
++        port_ok = False
++    if (
++        parts.scheme not in ("http", "https")
++        or not parts.hostname
++        or not port_ok
++        or parts.username is not None
++        or parts.path not in ("", "/")
++        or parts.query
++        or parts.fragment
++    ):
++        raise EsphomeError(
++            f"{ENV_REGISTRY_URL} must be a bare origin such as "
++            f"https://registry.example.com:8443, not {value!r}"
++        )
++    return f"{parts.scheme}://{parts.netloc}"
++
++
++def new_registry_client() -> Any:
++    """PlatformIO's ``RegistryClient``, on the mirror when one is set."""
++    from platformio.http import HTTPClient
++    from platformio.registry.client import RegistryClient
++
++    if (origin := registry_api_origin()) is None:
++        return RegistryClient()
++    client = RegistryClient.__new__(RegistryClient)
++    # No fallback to the registry's own API hosts: a mirror that is down
++    # fails the build instead of quietly spending the registry's rate limit
++    HTTPClient.__init__(client, [origin])
++    return client
+ 
+ 
+ class Download(NamedTuple):
+@@ -80,7 +127,9 @@ def registry_download(package: str, version: str) -> Download:
+     so the prefetch and the install resolve each package once (failures
+     are not cached; the install retries them).
+     """
+-    url = _REGISTRY_URL.format(package=package)
++    url = _REGISTRY_URL.format(
++        origin=registry_api_origin() or _REGISTRY_API, package=package
++    )
+ 
+     def _fetch() -> str:
+         resp = http_request("GET", url, timeout=30)
+diff --git a/esphome/platformio/runner.py b/esphome/platformio/runner.py
+index cde79af0b..1c8a00fb7 100644
+--- a/esphome/platformio/runner.py
++++ b/esphome/platformio/runner.py
+@@ -127,6 +127,29 @@ def patch_registry_private_packages() -> None:
+     RegistryClient.allowed_private_packages = staticmethod(lambda: False)  # type: ignore[method-assign]
+ 
+ 
++def patch_registry_endpoints() -> None:
++    """Send PlatformIO's registry traffic to ``ESPHOME_PLATFORMIO_REGISTRY_URL``.
++
++    The API goes to the mirror, and downloads follow the URLs it rewrote.
++    PlatformIO also retries a download lookup on the registry's own download
++    hosts when the first one fails to connect; that list is emptied so a
++    mirror that is down never sends a build to the registry behind it.
++    """
++    from esphome.platformio.registry import registry_api_origin
++
++    if (origin := registry_api_origin()) is None:
++        return
++    from platformio.http import HTTPClient
++    from platformio.registry import mirror
++    from platformio.registry.client import RegistryClient
++
++    def _init(self: Any) -> None:
++        HTTPClient.__init__(self, [origin])
++
++    RegistryClient.__init__ = _init  # type: ignore[method-assign]
++    mirror.__registry_mirror_hosts__ = []
++
++
+ _IGNORE_LIB_WARNINGS = "(?:Hash|Update)"
+ # Regex patterns matched against each line of PlatformIO output. Lines that
+ # match are dropped by RedirectText before they reach the parent process.
+@@ -175,6 +198,7 @@ def main() -> int:
+     patch_structhash()
+     patch_file_downloader()
+     patch_registry_private_packages()
++    patch_registry_endpoints()
+ 
+     # Wrap stdout/stderr with RedirectText before PlatformIO runs:
+     #

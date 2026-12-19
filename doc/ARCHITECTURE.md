@@ -609,5 +609,15 @@ so are its listener and the one that turns away a client past the limit.
   discovery info and resend pass. A signature drift shows in the ESP32 builds; a
   behaviour drift only by re-reading upstream's `mqtt_client.cpp`, `mqtt_topic_match.h` and
   `mqtt_component.cpp`.
+- The `Unit tests` job runs the suites on an ESPHome patched from
+  `tests/harness/esphome-patches/` (#481): `registry-url.patch` lets
+  `ESPHOME_PLATFORMIO_REGISTRY_URL` send the PlatformIO registry's API to the mirror on cr. It
+  is written against `esphome/platformio/registry.py`, `library.py`, `runner.py` and
+  `prefetch.py` of the pinned version, and against two PlatformIO 6.2.0 internals:
+  `RegistryClient` takes its API hosts in `HTTPClient.__init__`, and
+  `registry.mirror.__registry_mirror_hosts__` lists the download hosts a lookup falls back to.
+  The job refuses any other ESPHome, and a bump carries the patch over (DEVELOPMENT.md,
+  Bumping ESPHome). The firmware builds need none of it: ESPHome builds ESP-IDF itself, without
+  the PlatformIO registry.
 
 Re-check each of these on every ESPHome bump.
