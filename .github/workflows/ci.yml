@@ -204,8 +204,7 @@ jobs:
         run: pip install -r requirements.txt
 
       # Fails unless the installed ESPHome is the version the patches were
-      # written against: a bump carries them over first. A runner whose
-      # Python kept an earlier run's patched copy passes as already patched.
+      # written against: a bump carries them over first.
       - name: Patch ESPHome
         run: python tests/patch_esphome.py apply
 
