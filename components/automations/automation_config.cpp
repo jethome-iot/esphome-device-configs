@@ -766,25 +766,31 @@ void AutomationConfig::serialize(JsonObject &obj) const {
 namespace {
 
 // The conditions a condition holds as deserialize builds them: itself and, in a group, its members.
-void count_conditions(JsonObjectConst condition, RuleCounts &counts) {
+// `level` is the group depth the condition would have as a group, the top one 1.
+void count_conditions(JsonObjectConst condition, RuleCounts &counts, size_t level) {
   counts.conditions++;
   // Read in place: a copy of the text would be a block as long as the value.
   const std::string_view type = condition["type"] | "";
   if (type != "and" && type != "or" && type != "xor")
     return;
+  counts.group_depth = std::max(counts.group_depth, level);
   for (JsonVariantConst member : condition["conditions"].as<JsonArrayConst>())
-    count_conditions(member.as<JsonObjectConst>(), counts);
+    count_conditions(member.as<JsonObjectConst>(), counts, level + 1);
 }
 
 // The same of a condition built: itself and, in a group, its members. serialize() writes the members
-// of a group only, so those another type still holds are not in its file.
-void count_conditions(const ConditionConfig &condition, RuleCounts &counts) {
+// of a group only, so those another type still holds are not in its file. Past MAX_GROUP_DEPTH it
+// goes no deeper: a chain of groups however long is counted on a stack of that depth, and refused.
+void count_conditions(const ConditionConfig &condition, RuleCounts &counts, size_t level) {
   counts.conditions++;
   if (condition.type != ConditionType::AND && condition.type != ConditionType::OR &&
       condition.type != ConditionType::XOR)
     return;
+  counts.group_depth = std::max(counts.group_depth, level);
+  if (level > MAX_GROUP_DEPTH)
+    return;
   for (const ConditionConfig &member : condition.sub_conditions)
-    count_conditions(member, counts);
+    count_conditions(member, counts, level + 1);
 }
 
 bool within(size_t count, size_t limit, const char *what, std::string *past_limit) {
@@ -825,7 +831,7 @@ RuleCounts RuleCounts::of(JsonObjectConst obj) {
     for (JsonVariantConst action : branch)
       counts.climate_actions += is(action, "climate");
   if (!obj["condition"].isNull())
-    count_conditions(obj["condition"].as<JsonObjectConst>(), counts);
+    count_conditions(obj["condition"].as<JsonObjectConst>(), counts, 1);
   return counts;
 }
 
@@ -841,7 +847,7 @@ RuleCounts RuleCounts::of(const AutomationConfig &config) {
       counts.climate_actions += action.source == SourceAction::CLIMATE;
   // A condition with no type is none, as serialize() leaves it out of the file.
   if (config.condition.is_valid())
-    count_conditions(config.condition, counts);
+    count_conditions(config.condition, counts, 1);
   return counts;
 }
 
@@ -850,6 +856,16 @@ bool RuleCounts::within_limits(std::string *past_limit) const {
          within(this->actions, MAX_ACTIONS, "actions", past_limit) &&
          within(this->else_actions, MAX_ACTIONS, "else actions", past_limit) &&
          within(this->conditions, MAX_CONDITIONS, "conditions", past_limit);
+}
+
+bool RuleCounts::reads_back(std::string *why) const {
+  if (this->group_depth <= MAX_GROUP_DEPTH)
+    return true;
+  ESP_LOGE(TAG, "Conditions nested %u groups deep, more than a file reads back",
+           static_cast<unsigned>(this->group_depth));
+  if (why != nullptr)
+    *why = "Conditions nested more than " + std::to_string(MAX_GROUP_DEPTH) + " groups deep";
+  return false;
 }
 
 bool AutomationConfig::deserialize(const JsonObject &obj, std::string *error) {

@@ -631,11 +631,91 @@ TEST(RuleLimits, AConfigCountsAsItsDocument) {
     EXPECT_EQ(built.conditions, read.conditions) << label;
     EXPECT_EQ(built.cron_triggers, read.cron_triggers) << label;
     EXPECT_EQ(built.climate_actions, read.climate_actions) << label;
+    EXPECT_EQ(built.group_depth, read.group_depth) << label;
   }
   // The three built last hold one condition, three, and none.
   EXPECT_EQ(RuleCounts::of(configs[3]).conditions, 1u);
   EXPECT_EQ(RuleCounts::of(configs[4]).conditions, 3u);
   EXPECT_EQ(RuleCounts::of(configs[5]).conditions, 0u);
+}
+
+// --- Group depth (#472) ---
+
+// `depth` groups, each the only member of the one above, the innermost holding `inner`.
+static ConditionConfig chain(size_t depth, const ConditionConfig &inner) {
+  ConditionConfig condition = inner;
+  for (size_t i = 0; i < depth; i++) {
+    ConditionConfig group;
+    group.type = ConditionType::AND;
+    group.sub_conditions.push_back(std::move(condition));
+    condition = std::move(group);
+  }
+  return condition;
+}
+
+// The config's file, written and read back as the boot reads it.
+static DeserializationError read_back(const AutomationConfig &config) {
+  JsonDocument written;
+  JsonObject obj = written.to<JsonObject>();
+  config.serialize(obj);
+  std::string text;
+  serializeJson(written, text);
+  JsonDocument read;
+  return deserializeJson(read, text);
+}
+
+// A file reads condition groups back MAX_GROUP_DEPTH deep, as ArduinoJson's nesting limit has it;
+// one deeper, empty or not, does not parse, and its count says so with a reason of its own. A
+// condition that is no group adds no depth, whatever members a lambda left on it.
+TEST(RuleDepth, AFileReadsGroupsBackToTheirDepth) {
+  static_assert(MAX_GROUP_DEPTH == 4);
+  AutomationConfig base;
+  ASSERT_TRUE(load_rule(R"({"name":"Deep","triggers":[{"source":"startup"}],"condition":)" + std::string(LEAF) + "}",
+                        base, nullptr));
+  const ConditionConfig leaf = base.condition;
+  ConditionConfig empty;
+  empty.type = ConditionType::OR;
+  ConditionConfig stray = leaf;
+  stray.sub_conditions.push_back(chain(3, leaf));
+  struct Case {
+    ConditionConfig condition;
+    size_t depth;
+  };
+  const std::vector<Case> cases = {
+      {chain(MAX_GROUP_DEPTH, leaf), MAX_GROUP_DEPTH},
+      {chain(MAX_GROUP_DEPTH, stray), MAX_GROUP_DEPTH},
+      {chain(MAX_GROUP_DEPTH + 1, leaf), MAX_GROUP_DEPTH + 1},
+      {chain(MAX_GROUP_DEPTH, empty), MAX_GROUP_DEPTH + 1},
+  };
+  for (const Case &c : cases) {
+    AutomationConfig config = base;
+    config.condition = c.condition;
+    const RuleCounts counts = RuleCounts::of(config);
+    EXPECT_EQ(counts.group_depth, c.depth);
+    std::string why;
+    if (c.depth <= MAX_GROUP_DEPTH) {
+      EXPECT_EQ(read_back(config), DeserializationError::Ok) << c.depth;
+      EXPECT_TRUE(counts.reads_back(&why));
+      EXPECT_EQ(why, "");
+    } else {
+      EXPECT_EQ(read_back(config), DeserializationError::TooDeep) << c.depth;
+      EXPECT_FALSE(counts.reads_back(&why));
+      EXPECT_EQ(why, "Conditions nested more than 4 groups deep");
+    }
+  }
+}
+
+// The count of a built config goes one group past the depth and no further, so a chain of any
+// length is counted on a stack of that depth.
+TEST(RuleDepth, TheCountStopsPastTheDepth) {
+  AutomationConfig config;
+  ASSERT_TRUE(load_rule(R"({"name":"Deep","triggers":[{"source":"startup"}],"condition":)" + std::string(LEAF) + "}",
+                        config, nullptr));
+  config.condition = chain(20, config.condition);
+  const RuleCounts counts = RuleCounts::of(config);
+  EXPECT_EQ(counts.group_depth, MAX_GROUP_DEPTH + 1);
+  EXPECT_EQ(counts.conditions, MAX_GROUP_DEPTH + 1);
+  EXPECT_FALSE(counts.reads_back());
 }
 
 // --- Strings (#466) ---
