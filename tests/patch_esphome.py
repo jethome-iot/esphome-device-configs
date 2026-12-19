@@ -157,25 +157,30 @@ def apply() -> None:
             )
         current = {path: read(root / path) for path in files}
         states = {path: state(text, files[path]) for path, text in current.items()}
-        if set(states.values()) == {"after"}:
-            print(f"{name}: already applied")
-            continue
-        if set(states.values()) != {"before"}:
+        if "unknown" in states.values():
             raise PatchError(
                 f"{name}: the installed files are neither the ones it was written against "
                 f"nor its result: {states}"
             )
-        results = {path: patched(current[path], hunks[path]) for path in files}
+        # Per file, so a run cut off between two replaces is finished by the next one
+        todo = [path for path, st in states.items() if st == "before"]
+        if not todo:
+            print(f"{name}: already applied")
+            continue
+        results = {path: patched(current[path], hunks[path]) for path in todo}
         for path, text in results.items():
             if sha256(text) != files[path]["after"]:
                 raise PatchError(
                     f"{name}: {path} does not come out as the manifest says"
                 )
-        # Written only once every file has come out right
+        # Every file comes out right and is on disk before the first one is replaced
+        staged = []
         for path, text in results.items():
             target = root / path
             tmp = target.with_name(target.name + ".patching")
             tmp.write_bytes(text.encode())
+            staged.append((tmp, target))
+        for tmp, target in staged:
             os.replace(tmp, target)
         print(f"{name}: applied to ESPHome {installed} in {root}")
 

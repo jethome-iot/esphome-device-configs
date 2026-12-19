@@ -23,10 +23,12 @@ python tests/patch_esphome.py apply
 ESPHOME_PLATFORMIO_REGISTRY_URL=https://cr.int.jethome.com:8444 python tests/run.py
 ```
 
-The patched ESPHome behaves as before while the variable is unset. With it set, nothing goes to
-the registry, so a mirror that is down fails the build. After switching between the registry
-and the mirror, every suite fetches its libraries once more: ESPHome names a library's
-directory after the URL it came from.
+The patched ESPHome behaves as before while the variable is unset. With it set, the lookups go
+to the mirror alone, so a mirror that is down fails the build. After switching between the
+registry and the mirror, every suite fetches its libraries once more: ESPHome names a library's
+directory after the URL it came from. PlatformIO keeps each lookup's answer for an hour, whichever
+of the two gave it, and its download URLs with it: for an hour after a switch the downloads go
+where the previous answers point, unless you delete `~/.platformio/.cache/http` first (#483).
 
 ## Layout
 

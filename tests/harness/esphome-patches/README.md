@@ -22,6 +22,9 @@ answers to itself, so the downloads follow it. With the variable set:
 - PlatformIO's download lookups retry nowhere but the host their URL names;
 - a value with a path, a query or credentials stops the build with an error naming the variable.
 
+PlatformIO's hour-long cache of registry answers does not tell the mirror's from the
+registry's: after a switch it serves the previous source's answers until they expire (#483).
+
 Unset, ESPHome behaves as it does unpatched. The job sets it to the internal mirror on cr:
 see [TESTING.md](../../../doc/TESTING.md#through-the-registry-mirror).
 
