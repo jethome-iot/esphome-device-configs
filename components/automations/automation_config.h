@@ -157,6 +157,10 @@ struct ActionConfig {
 static constexpr size_t MAX_TRIGGERS = 64;
 static constexpr size_t MAX_ACTIONS = 128;    // in `actions`, and again in `else_actions`
 static constexpr size_t MAX_CONDITIONS = 64;  // in the condition, every group and member counted
+/// How deep a file reads condition groups back: the top group is two levels into the document (the
+/// rule, its condition) and each group one more for its list and one for a member, and the parse
+/// takes ARDUINOJSON_DEFAULT_NESTING_LIMIT levels. Only a config built in code can go deeper.
+static constexpr size_t MAX_GROUP_DEPTH = (ARDUINOJSON_DEFAULT_NESTING_LIMIT - 1) / 2;
 
 /// The values a cron trigger's six fields hold at most, a vector each: seconds 0-60, minutes,
 /// hours, days of the month, months, days of the week.
@@ -177,6 +181,7 @@ struct RuleCounts {
   size_t conditions{0};       // every group and member, as MAX_CONDITIONS counts them
   size_t cron_triggers{0};    // each holds its fields' values
   size_t climate_actions{0};  // in either branch, each holds a ClimateActionConfig and its count
+  size_t group_depth{0};      // the deepest group, the top one 1; built, one past MAX_GROUP_DEPTH at most
 
   static RuleCounts of(JsonObjectConst obj);
   /// The same of a config already built, as a lambda builds one for the engine's API: it counts the
@@ -185,6 +190,9 @@ struct RuleCounts {
   /// Within MAX_TRIGGERS, MAX_ACTIONS and MAX_CONDITIONS; `past_limit`, when given, otherwise says
   /// which limit it passes.
   bool within_limits(std::string *past_limit = nullptr) const;
+  /// Whether its file reads back: no group deeper than MAX_GROUP_DEPTH. `why`, when given,
+  /// otherwise says so.
+  bool reads_back(std::string *why = nullptr) const;
   /// What the lists AutomationConfig::deserialize() builds take together, each reserved at its
   /// count: a block that holds them all holds each as it comes, short only of the few bytes the
   /// allocator adds to each. Every condition but the top one is a member of one group's list.

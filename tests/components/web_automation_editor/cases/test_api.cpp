@@ -236,6 +236,23 @@ TEST_F(Editor, SaveRefusesWhatItCannotRead) {
   EXPECT_TRUE(this->files().empty());
 }
 
+// Condition groups nest as deep as a rule's file reads them back, 4: a body one group deeper is
+// refused as it is parsed (#472).
+TEST_F(Editor, SaveTakesGroupsFourDeepAndRefusesAFifth) {
+  auto nested = [](size_t depth) {
+    std::string condition = R"({"type":"input","object_id":"in_1"})";
+    for (size_t i = 0; i < depth; i++)
+      condition = R"({"type":"or","conditions":[)" + condition + "]}";
+    return R"({"name":"Deep","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"condition":)" +
+           condition + R"(,"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  };
+  Reply deep = this->post("save", nested(5));
+  EXPECT_EQ(deep.code, 400);
+  EXPECT_EQ(deep.error(), "JSON parse error: TooDeep");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_GT(this->create(nested(4).c_str()), 0u);
+}
+
 TEST_F(Editor, SaveRefusesABodyOverTheFileLimit) {
   std::string padded = PORCH_LIGHT;
   padded.replace(1, 0, "\"note\":\"" + std::string(16384, 'x') + "\",");
