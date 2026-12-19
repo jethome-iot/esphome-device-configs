@@ -199,6 +199,18 @@ jobs:
       - name: Install ESPHome
         run: pip install -r requirements.txt
 
+      # Each suite extracts its own googletest and ArduinoJson into
+      # .esphome/pio_components, and a fresh checkout has none: without this
+      # every run fetches them from the PlatformIO registry, which answers a
+      # busy runner 429. The pins decide the contents; a pin bump starts afresh.
+      # Each run restores the latest set and fetches only what it lacks.
+      - name: Restore suite libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: tests/components/*/.esphome/pio_components
+          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-
+
       # Compile cache, in a dir of its own: esphome's default sits under
       # ~/.cache/esphome, which the build job saves whole. Written from dev only.
       - name: Restore ccache
@@ -245,6 +257,16 @@ jobs:
         with:
           path: ~/.cache/ccache-host
           key: ccache-unit-test--${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Saved from a failed run too (actions/cache saves only on success): a
+      # 429 halfway keeps what was fetched, so the next run tops it up rather
+      # than starting from nothing again. Written from dev only.
+      - name: Save suite libraries
+        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        uses: actions/cache/save@v6
+        with:
+          path: tests/components/*/.esphome/pio_components
+          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   dist:
     name: Check dist/ is current

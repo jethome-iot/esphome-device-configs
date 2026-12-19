@@ -3,10 +3,12 @@
 # ever set up: the sections exist to get the sources compiled and the USE_* defines set. The
 # cases build their own pool, settings, bindings and rule engine, and boot them in the order the
 # firmware's setup priorities do.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: virtual-inputs-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

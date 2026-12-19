@@ -2,10 +2,12 @@
 # Nothing declared here is set up: the tests drive the bus over a fake DS2484 themselves. The
 # i2c: and one_wire: blocks only make the component compile on the host; the device is never
 # opened.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: ds2484-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

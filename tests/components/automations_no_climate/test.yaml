@@ -3,10 +3,12 @@
 # the two components build with the hub, so this one is where their branches for a firmware
 # without thermostats compile and run. As there, nothing declared here is ever set up: the
 # tests create their own engine and editor, over the harness's web_server_base stand-in.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: automations-no-climate-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

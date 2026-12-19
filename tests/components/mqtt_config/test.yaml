@@ -2,10 +2,12 @@
 # The harness main.cpp replaces the generated one, so nothing declared here is ever set up: the
 # sections exist to get the sources compiled and the USE_* defines set. The tests build their
 # own MqttConfig over the harness's mqtt stand-in and drive the client in place of a broker.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: mqtt-config-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

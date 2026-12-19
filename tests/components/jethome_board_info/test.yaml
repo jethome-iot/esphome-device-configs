@@ -3,10 +3,12 @@
 # declared here is ever set up: the tests build the component over a fake I2C bus
 # themselves. The i2c: block only lets i2c_eeprom validate on the host; the device
 # is never opened.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: jethome-board-info-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

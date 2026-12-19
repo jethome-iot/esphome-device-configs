@@ -3,10 +3,12 @@
 # nothing declared here is ever set up: the entities, the engine and the editor
 # exist only to get the sources compiled and the USE_* defines set. The tests
 # create their own, over the harness's web_server_base stand-in.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: web-automation-editor-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]
