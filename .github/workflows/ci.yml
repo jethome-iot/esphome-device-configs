@@ -187,6 +187,10 @@ jobs:
       # What the saved archive settles at rather than headroom: the dir is
       # never wiped, so it fills to this. A full run leaves ~100 MB of objects.
       CCACHE_MAXSIZE: 256M
+      # The suites' libraries come through the PlatformIO registry mirror on
+      # cr, which caches them, instead of the registry, which answers a busy
+      # runner 429. Read by the patch the step below applies.
+      ESPHOME_PLATFORMIO_REGISTRY_URL: https://cr.int.jethome.com:8444
     steps:
       - uses: actions/checkout@v7
 
@@ -199,17 +203,23 @@ jobs:
       - name: Install ESPHome
         run: pip install -r requirements.txt
 
+      # Fails unless the installed ESPHome is the version the patches were
+      # written against: a bump carries them over first.
+      - name: Patch ESPHome
+        run: python tests/patch_esphome.py apply
+
       # Each suite extracts its own googletest and ArduinoJson into
       # .esphome/pio_components, and a fresh checkout has none: without this
-      # every run fetches them from the PlatformIO registry, which answers a
-      # busy runner 429. The pins decide the contents; a pin bump starts afresh.
+      # every run fetches all of them again. The pins decide the contents; a
+      # pin bump starts afresh, and so does another registry, since ESPHome
+      # names a library's directory after the URL it came from.
       # Each run restores the latest set and fetches only what it lacks.
       - name: Restore suite libraries
         uses: actions/cache/restore@v6
         with:
           path: tests/components/*/.esphome/pio_components
-          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-
+          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ env.ESPHOME_PLATFORMIO_REGISTRY_URL }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ env.ESPHOME_PLATFORMIO_REGISTRY_URL }}-
 
       # Compile cache, in a dir of its own: esphome's default sits under
       # ~/.cache/esphome, which the build job saves whole. Written from dev only.
@@ -266,7 +276,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: tests/components/*/.esphome/pio_components
-          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}-${{ env.ESPHOME_PLATFORMIO_REGISTRY_URL }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   dist:
     name: Check dist/ is current

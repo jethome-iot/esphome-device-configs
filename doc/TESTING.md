@@ -11,17 +11,39 @@ python tests/run.py automations                        # one component
 python tests/run.py automations -- --gtest_filter='Storage.*'
 ```
 
+## Through the registry mirror
+
+The suites take googletest and ArduinoJson from the PlatformIO registry, which answers a busy
+runner 429. The `Unit tests` job takes them through the registry mirror on cr instead, which
+caches them, on an ESPHome patched to be pointed at it (`tests/harness/esphome-patches/`). To
+run the suites the same way, from the internal network (the mirror serves 10.0.0.0/8 only):
+
+```bash
+python tests/patch_esphome.py apply
+ESPHOME_PLATFORMIO_REGISTRY_URL=https://cr.int.jethome.com:8444 python tests/run.py
+```
+
+The patched ESPHome behaves as before while the variable is unset. With it set, the lookups go
+to the mirror alone, so a mirror that is down fails the build. After switching between the
+registry and the mirror, every suite fetches its libraries once more: ESPHome names a library's
+directory after the URL it came from. PlatformIO keeps each lookup's answer for an hour, whichever
+of the two gave it, and its download URLs with it: for an hour after a switch the downloads go
+where the previous answers point, unless you delete `~/.platformio/.cache/http` first (#483).
+
 ## Layout
 
 ```
 tests/
   run.py                    # finds the suites under tests/components/, builds and runs each
+  patch_esphome.py          # patches the installed ESPHome from harness/esphome-patches/
   harness/
     main.cpp                # upstream's tests/components/main.cpp: runs the tests instead of setup()
     environment.cpp         # constructs App, which that setup would have done
     fake_atm90e32.h         # an ATM90E32AS behind the spi stand-in; a suite that drives one
                             # lists it in its includes
     googletest.yaml         # the googletest version every suite builds against, as a package
+    esphome-patches/        # what the Unit tests job patches the pinned ESPHome with, the
+                            # version and file hashes each patch is for in manifest.json
     components/
       chunk_writer_host     # test-only key that pulls chunk_writer into a host build
       dir_storage           # test-only storage backend: a directory on the host

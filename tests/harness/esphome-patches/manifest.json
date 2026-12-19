@@ -1,0 +1,23 @@
+{
+  "esphome": "2026.11.0",
+  "patches": {
+    "registry-url.patch": {
+      "esphome/platformio/library.py": {
+        "before": "284437c9e6cdca55ce5be9df20424126082d72b44c50e370f283a443450cadac",
+        "after": "35a2d5834fd8a8825e302999eaef0a7126a1bbda17d2c9504a971a5f18576b45"
+      },
+      "esphome/platformio/prefetch.py": {
+        "before": "2b364d5134447643ca986d6ea6315efae19056502e36bd4836094cb9949a17fe",
+        "after": "8ba873918e67f7874f2fa8082c7b14ed80b5c45ce0e21fdca80c8634385b8fd1"
+      },
+      "esphome/platformio/registry.py": {
+        "before": "2953a1f81a0cc420f7f978576b3a0122bb7fe5011c967d7f1ee1a66bf3e9b847",
+        "after": "79f8bb6409b853dd3e614087b247e4024facaf1c31ae002de1c9cad9b056b3f9"
+      },
+      "esphome/platformio/runner.py": {
+        "before": "82d179b7918c90cf751f4c45248371bdc027fc6df85b5b30c0ee7fbbab0e6b68",
+        "after": "c7da83d4d65ce7a397193aca87bdfcac0083a385109b6d56f1f864547131400e"
+      }
+    }
+  }
+}
