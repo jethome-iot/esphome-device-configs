@@ -75,6 +75,8 @@ tests/
     modbus_tcp/               # MBAP framing, requests answered by a server built like the relay
                               # board's, and the server on loopback sockets, pumped through the
                               # host's select() the way the main loop runs it
+    mqtt/                     # the copy's part that builds on the host: how an inbound event's
+                              # topic and data are copied and queued for the main loop
     mqtt_config/
     ntp_servers/
     panel_text/

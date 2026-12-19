@@ -65,7 +65,10 @@ The temperature probes (`Temp N`) publish like any other sensor. There is no log
 `esphome/discover`. The client connects with a clean session, so the broker keeps no
 subscriptions of this device between connections. A message over 2 KiB on a topic the device
 subscribes to is dropped unread; only the device's log says so
-([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)).
+([#373](https://github.com/jethome-iot/esphome-device-configs/issues/373)). So is a message that
+arrives while the device has no memory left to take it: the log counts it as a dropped inbound
+event, and the device carries on
+([#456](https://github.com/jethome-iot/esphome-device-configs/issues/456)).
 
 ## Kept off MQTT
 
@@ -115,11 +118,15 @@ Assistant ignores them.
 
 ## A broker that stops reading
 
-A broker that accepts the connection but no longer reads from it costs the device memory: up to
-about 45 KiB while the device keeps reconnecting, given back a few minutes after each dropped
-connection
-([#378](https://github.com/jethome-iot/esphome-device-configs/issues/378)). The relays, Modbus
-and the web server keep working.
+A broker that accepts the connection but no longer reads from it gets a new connection from the
+device every 20 to 25 seconds: the device gives up on one it could not write to for 10 seconds and
+connects again 10 seconds later. Each connection it gives up on keeps no memory on the device
+([#378](https://github.com/jethome-iot/esphome-device-configs/issues/378)).
+
+The device closes every MQTT connection with a reset, so the broker may publish its last will at
+any close: `offline` on `<prefix>/status`, which is what the status topic says once the device is
+gone anyway. The broker's end of a connection the device gave up on stays open until the broker
+reads again or its own keepalive runs out.
 
 ## Repeated crashes
 
