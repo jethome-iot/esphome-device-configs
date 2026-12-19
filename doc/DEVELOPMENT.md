@@ -28,7 +28,6 @@ python scripts/firmware-matrix.py build    # CI matrix from firmwares.yaml; also
 python scripts/vendored-diff.py            # what components/ changed in the ESPHome components it shadows
 python scripts/vendored-diff.py --check    # and whether every hunk of that is still marked
 python tests/run.py [component]            # build every tests/components/*/ suite for the host and run it
-python tests/patch_esphome.py apply        # patch the venv's ESPHome as the Unit tests job does, see doc/TESTING.md
 
 pre-commit run --all-files                 # ruff --fix, ruff-format, pyupgrade --py310-plus, yamllint, clang-format, build-icons, build-dist
 SKIP=build-dist pre-commit run --all-files # what the CI lint job runs
@@ -124,21 +123,6 @@ them. Before changing the pin, save `scripts/vendored-diff.py` output; after it,
 directories from the new ESPHome and re-apply that patch. Every hunk it prints is marked `JetHome:` in the source, which
 is what the `vendored-diff` pre-commit hook checks — it fails on the un-re-copied tree, so the
 pin in that hook has to move with the others.
-
-The `Unit tests` job runs the suites on an ESPHome patched from `tests/harness/esphome-patches/`
-and refuses any version but the one `manifest.json` there names. Carry the patches over in the
-bump's pull request:
-
-1. Put the new ESPHome in the venv unpatched:
-   `pip install --force-reinstall --no-deps esphome==<new>`.
-2. `python tests/patch_esphome.py manifest`. When every hunk still matches the new files at the
-   line it names, this rewrites `manifest.json` for the new version, and the patches are carried
-   over.
-3. When a hunk no longer matches, redo the patch in an ESPHome checkout at the new tag:
-   `git apply --3way <patch>`, resolve, `git diff <tag> -- esphome/ > <patch>`, then step 2.
-4. When the new ESPHome carries a patch's change itself, delete that patch and its entries in
-   `manifest.json` and the README there; with none left, drop the `Patch ESPHome` step from
-   `.github/workflows/ci.yml`.
 
 Also re-sync `.clang-format` and the `mirrors-clang-format` rev in `.pre-commit-config.yaml` with
 upstream's: a bump can change either the style config or the version it formats with.
