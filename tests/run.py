@@ -9,6 +9,8 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 COMPONENTS = HERE / "components"
+# One ESPHome data dir for every suite, so each library is downloaded once.
+DATA_DIR = HERE / ".esphome"
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -20,7 +22,7 @@ _ConfigLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 def binary_for(config: Path) -> Path:
     name = yaml.load(config.read_text(), Loader=_ConfigLoader)["esphome"]["name"]
-    return config.parent / ".esphome" / "build" / name / ".pioenvs" / name / "program"
+    return DATA_DIR / "build" / name / ".pioenvs" / name / "program"
 
 
 def has_tests(component: Path) -> bool:
@@ -60,6 +62,13 @@ def run_component(component: Path, gtest_args: list[str]) -> bool:
     build = subprocess.run(
         [sys.executable, "-m", "esphome", "compile", config.name],
         cwd=component,
+        # ESPHome records every suite as the same test.yaml there and would wipe this suite's
+        # build whenever another one was built last.
+        env={
+            **os.environ,
+            "ESPHOME_DATA_DIR": str(DATA_DIR),
+            "ESPHOME_SKIP_CLEAN_BUILD": "1",
+        },
     )
     if build.returncode != 0:
         return False
