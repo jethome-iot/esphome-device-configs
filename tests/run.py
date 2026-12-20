@@ -1,6 +1,7 @@
 """Build and run the Google Test binaries under tests/components/. Usage: python tests/run.py [component ...] [-- gtest args]"""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,8 +10,8 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 COMPONENTS = HERE / "components"
-# One ESPHome data dir for every suite, so each library is downloaded once.
-DATA_DIR = HERE / ".esphome"
+# The suites download their libraries into one dir, as ESPHome's integration tests do.
+LIBRARIES = HERE / ".esphome" / "pio_components"
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -22,7 +23,22 @@ _ConfigLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 def binary_for(config: Path) -> Path:
     name = yaml.load(config.read_text(), Loader=_ConfigLoader)["esphome"]["name"]
-    return DATA_DIR / "build" / name / ".pioenvs" / name / "program"
+    return config.parent / ".esphome" / "build" / name / ".pioenvs" / name / "program"
+
+
+def link_libraries(component: Path) -> None:
+    """Points the suite's library dir at the shared one."""
+    LIBRARIES.mkdir(parents=True, exist_ok=True)
+    link = component / ".esphome" / "pio_components"
+    if link.is_symlink():
+        if link.resolve() == LIBRARIES.resolve():
+            return
+        link.unlink()
+    elif link.exists():
+        # The suite's own copy from before the shared dir: the shared one replaces it.
+        shutil.rmtree(link)
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(LIBRARIES, target_is_directory=True)
 
 
 def has_tests(component: Path) -> bool:
@@ -58,17 +74,13 @@ def run_component(component: Path, gtest_args: list[str]) -> bool:
     if not config.is_file():
         # A component the host platform cannot build is tested from Python alone.
         return True
+    link_libraries(component)
     # A failed build fails its component and lets the rest of the run report too.
     build = subprocess.run(
         [sys.executable, "-m", "esphome", "compile", config.name],
         cwd=component,
-        # ESPHome records every suite as the same test.yaml there and would wipe this suite's
-        # build whenever another one was built last.
-        env={
-            **os.environ,
-            "ESPHOME_DATA_DIR": str(DATA_DIR),
-            "ESPHOME_SKIP_CLEAN_BUILD": "1",
-        },
+        # No build is wiped, as in ESPHome's integration tests; CI starts each run empty.
+        env={**os.environ, "ESPHOME_SKIP_CLEAN_BUILD": "1"},
     )
     if build.returncode != 0:
         return False
