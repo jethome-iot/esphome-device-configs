@@ -147,6 +147,9 @@ class TestSubscriptions : public MqttSubscriptions {
   using MqttSubscriptions::answer_document_;
   using MqttSubscriptions::read_need_;
   using MqttSubscriptions::room_to_read_;
+  using MqttSubscriptions::room_to_write_;
+  using MqttSubscriptions::slots_block_;
+  using MqttSubscriptions::write_text_;
   Heap heap{};
   // Reads of the file's bytes, so a case can tell a look from a read; looks at it, so it can tell
   // a look from none.

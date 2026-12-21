@@ -401,9 +401,9 @@ bool MqttSubscriptions::psram_takes(const Heap &heap, size_t size, size_t longes
 }
 
 size_t MqttSubscriptions::read_need_(size_t size, bool psram) const {
-  // The text in one block, the slot vectors read_file_ and parse_file hold at once, the slots'
-  // strings (no more than the text) and, without PSRAM, the parsed document.
-  const size_t vectors = 2 * this->max_slots_ * sizeof(SlotConfig);
+  // The text in one block, the slots' vector parse_file makes and the copy taken of it, the
+  // slots' strings (no more than the text) and, without PSRAM, the parsed document.
+  const size_t vectors = 2 * this->slots_block_();
   return (size + 1) + vectors + size + (psram ? 0 : READ_DOCUMENT_PER_BYTE * size);
 }
 
@@ -412,7 +412,9 @@ bool MqttSubscriptions::room_to_read_(size_t size) const {
   // One string can be as long as the file, and the parser builds it in a node that doubles as it
   // grows: up to twice its length before it is cut to size.
   const bool psram = psram_takes(heap, READ_DOCUMENT_PER_BYTE * size, 2 * size + 1);
-  return heap.largest >= size + 1 && heap.free >= this->read_need_(size, psram) + HEAP_FLOOR;
+  // The text and the slots' vector each in one block.
+  return heap.largest >= std::max(size + 1, this->slots_block_()) &&
+         heap.free >= this->read_need_(size, psram) + HEAP_FLOOR;
 }
 
 size_t MqttSubscriptions::write_text_(size_t size) {
@@ -425,7 +427,7 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
   // The copy of the slots post() changes, with their strings, lives through the write, and so
   // does the text once built. The document, where PSRAM does not take it, goes before the file
   // is opened.
-  const size_t copy = this->max_slots_ * sizeof(SlotConfig) + size;
+  const size_t copy = this->slots_block_() + size;
   const size_t document = psram ? 0 : WRITE_DOCUMENT_FIXED + size;
   return copy + write_text_(size) + std::max(document, WRITE_STREAM_BUFFER);
 }
@@ -433,8 +435,9 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
   const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size);
-  // The text in one piece.
-  return heap.largest >= write_text_(size) && heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
+  // The text in one piece, and the copy of the slots' vector in one.
+  return heap.largest >= std::max(write_text_(size), this->slots_block_()) &&
+         heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
 size_t MqttSubscriptions::answer_document_() const {
@@ -465,13 +468,15 @@ SlotFile MqttSubscriptions::read_file_(bool rename_bad) {
     this->short_of_memory_ = true;
     return out;
   }
-  out.slots.assign(this->max_slots_, SlotConfig{});
   if (!seen.exists) {
+    out.slots.assign(this->max_slots_, SlotConfig{});
     this->seen_ = seen;
     out.status = this->file_status_ = SlotFile::Status::MISSING;
     return out;
   }
+  // parse_file() makes the slots' vector: one made here as well would be a second block alive.
   if (seen.size > static_cast<int64_t>(FILE_MAX)) {
+    out.slots.assign(this->max_slots_, SlotConfig{});
     out.status = SlotFile::Status::UNREADABLE;
   } else if (std::string text; this->read_bytes_(path, static_cast<size_t>(seen.size), text)) {
     out = parse_file(text.data(), text.size(), this->max_slots_);

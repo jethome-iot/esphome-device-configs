@@ -150,6 +150,8 @@ class MqttSubscriptions : public Component {
   size_t answer_document_() const;
   // The block the text of a file of about `size` bytes is built in.
   static size_t write_text_(size_t size);
+  // The block a vector of every slot takes: std::vector aborts without one.
+  size_t slots_block_() const { return this->max_slots_ * sizeof(SlotConfig); }
   // Reads and parses the file; a broken one is renamed to .bad when `rename_bad`. One that
   // could not be read now (FAILED: the filesystem, or too little memory to read it) is left
   // alone, and so is what was last seen of it.

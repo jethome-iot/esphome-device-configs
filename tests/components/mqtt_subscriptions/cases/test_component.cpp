@@ -673,6 +673,21 @@ TEST_F(ComponentTest, AReadWantsAPsramBlockForTheLongestString) {
   EXPECT_FALSE(s.room_to_read_(size));
 }
 
+// std::vector aborts where no block holds every slot, however short the file and however much
+// is free in pieces.
+TEST_F(ComponentTest, AReadAndASaveWantABlockForTheSlotsVector) {
+  TestSubscriptions &s = this->boot();
+  const size_t size = 40;
+  ASSERT_GT(s.slots_block_(), size + 1);
+  ASSERT_GT(s.slots_block_(), s.write_text_(size));
+  s.heap.largest = s.slots_block_();
+  EXPECT_TRUE(s.room_to_read_(size));
+  EXPECT_TRUE(s.room_to_write_(size));
+  s.heap.largest = s.slots_block_() - 1;
+  EXPECT_FALSE(s.room_to_read_(size));
+  EXPECT_FALSE(s.room_to_write_(size));
+}
+
 // A nearly full PSRAM takes no document: the allocator would fall back to internal RAM, so the
 // document counts there. Its 10 KiB here needs 16 KiB of PSRAM beside it, and a 4 KiB block.
 TEST_F(ComponentTest, ANearlyFullPsramCountsAsNone) {
