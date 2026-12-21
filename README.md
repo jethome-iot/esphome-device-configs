@@ -1,6 +1,6 @@
 # ESPHome Device Configurations made by JetHome
 
-![ESPHome](https://img.shields.io/badge/ESPHome-2026.11.0-blue)
+![ESPHome](https://img.shields.io/badge/ESPHome-2026.11.3-blue)
 
 Open-source ESPHome firmware for the JetHome JXD DIN-rail controllers, to build, change and flash
 yourself. For JetHome's proprietary firmware, with more features and support, see the
@@ -60,7 +60,7 @@ no recompile.
 ### Build and flash
 
 You need Python 3.12, 3.13, 3.14 or 3.15 and, for the first flash, a USB cable or a serial
-adapter. The setup script installs ESPHome 2026.11.0, the version these configs are pinned to. On
+adapter. The setup script installs ESPHome 2026.11.3, the version these configs are pinned to. On
 Windows run `scripts\setup.bat`, then `.venv\Scripts\activate`.
 
 ```bash
