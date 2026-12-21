@@ -909,8 +909,9 @@ export type MqttSlotState = 'off' | 'waiting' | 'ok' | 'error' | 'suspended'
 /** A slot's settings. `unit` and `decimals` are a sensor's, the payloads a binary_sensor's;
  *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. The limits below
  *  hold for what a save takes. A slot read from a restored or hand-edited file may break the
- *  others, and then does not run, with `status.error` saying why; an entry with a string longer
- *  than its limit is dropped as the file is read, and its slot reads as empty. */
+ *  others: a boot that finds it enabled and breaking one runs nothing for it, with
+ *  `status.error` naming the rule. An entry with a string longer than its limit is dropped as the
+ *  file is read, and its slot reads as empty. */
 export interface MqttSlotFields {
   enabled: boolean
   /** The entity's name: at most 32 bytes, no `/`, trimmed. */
@@ -966,8 +967,9 @@ export interface MqttSlot extends MqttSlotFields {
 
 /** `newer_firmware`: saves are refused; a boot that finds it runs no slot, while slots that ran
  *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
- *  next save or restart sets it aside, or, when it cannot be renamed, leaves it, runs no slot and
- *  refuses every save until it is moved or replaced. The renamed form: set aside, at boot or by a save whatever
+ *  next save or restart sets it aside, or, when it cannot be renamed, leaves it and refuses every
+ *  save until it is moved or replaced: a boot that finds it runs no slot, while slots that ran
+ *  when it broke run on until the restart. The renamed form: set aside, at boot or by a save whatever
  *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
  *  mounted, or the file could not be read just now and is left as it is; the slots are those of
  *  the last read (empty when there was none), so read them again before sending one back. */

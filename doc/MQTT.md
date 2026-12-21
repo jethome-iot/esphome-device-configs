@@ -169,8 +169,9 @@ every reconnect as though it were a new reading ([#447](https://github.com/jetho
 - A saved subscription applies after the next reboot, through the same **Reboot now**. A change
   to a subscription that stays disabled needs none.
 - Subscriptions that are enabled have their entities whether MQTT is on or not. Turning MQTT on
-  starts them reading without a reboot when MQTT starts at once; with a changed topic prefix, or
-  while MQTT is held back after repeated crashes, they start after the reboot it asks for.
+  starts them reading without a reboot when MQTT starts at once; with a changed topic prefix,
+  while MQTT is held back after repeated crashes, or while the subscriptions are suspended after
+  crashes, they start after a reboot.
 - The subscriptions are kept in `/littlefs/mqtt/subscriptions.json`, so a backup carries them
   and a factory reset clears them. A file restored or uploaded there applies after a reboot as
   well.
