@@ -280,10 +280,8 @@ TEST_F(VirtualInputRoutes, ABadRequestIsRefusedWithNothingChanged) {
       {R"({"source":"in_1","off_delay":"600"})", "'off_delay' must be a whole number of seconds from 0 to 86400"},
       {R"({"slot":1,"source":"no_such_input"})", "'no_such_input' is not an input"},
       {R"({"slot":1,"source":"relay_1"})", "'relay_1' is not an input"},
-      {R"({"slot":2,"source":"virtual_input_1"})",
-       "'virtual_input_1' is a virtual input; the source must be a physical one"},
-      {R"({"slot":2,"source":"virtual_input_3"})",
-       "'virtual_input_3' is a virtual input; the source must be a physical one"},
+      {R"({"slot":2,"source":"virtual_input_1"})", "'virtual_input_1' is a virtual input, which cannot be a source"},
+      {R"({"slot":2,"source":"virtual_input_3"})", "'virtual_input_3' is a virtual input, which cannot be a source"},
   };
   for (const auto &[body, error] : refused) {
     Reply reply = this->save(body);

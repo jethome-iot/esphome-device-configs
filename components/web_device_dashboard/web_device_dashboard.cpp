@@ -2008,7 +2008,7 @@ void WebDeviceDashboard::handle_virtual_inputs_save_(AsyncWebServerRequest *requ
         return false;
       case virtual_inputs::SourceCheck::VIRTUAL:
         code = 400;
-        why = str_sprintf("'%s' is a virtual input; the source must be a physical one", source.c_str());
+        why = str_sprintf("'%s' is a virtual input, which cannot be a source", source.c_str());
         return false;
     }
     if (!has_slot) {

@@ -2062,7 +2062,7 @@ paths:
                 virtual:
                   value:
                     success: false
-                    error: "'virtual_input_2' is a virtual input; the source must be a physical one"
+                    error: "'virtual_input_2' is a virtual input, which cannot be a source"
         "404":
           $ref: "#/components/responses/NoVirtualInputs"
         "405":
