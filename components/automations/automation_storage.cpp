@@ -202,15 +202,14 @@ void AutomationStorage::setup() {
         }
         HeapRoom seen;
         if (!this->has_room_to_load_(to_build, &seen)) {
-          this->leave_on_flash_(filename, &seen, to_build);
+          this->leave_on_flash_(filename, seen, to_build);
           continue;
         }
         NotLoaded why = NotLoaded::REFUSED;
         if (!this->load_automation_from_file_(path, &why)) {
-          if (why == NotLoaded::NO_MEMORY) {
-            seen = this->heap_();
-            this->leave_on_flash_(filename, &seen, to_build);
-          }
+          // The parse ran out past the floor's check, so its line has no floor to weigh against.
+          if (why == NotLoaded::NO_MEMORY)
+            this->leave_on_flash_(filename, this->heap_());
           // No heap loads it, so it holds back none of the files after it.
           if (why == NotLoaded::PAST_LIMITS)
             this->past_limits_.push_back(filename);
@@ -222,7 +221,7 @@ void AutomationStorage::setup() {
         const size_t built = this->config_storage_.get_all_configs().back().heap_bytes();
         if (!this->has_room_to_load_(to_build + built, &seen)) {
           this->config_storage_.remove_config(static_cast<uint8_t>(this->config_storage_.size() - 1));
-          this->leave_on_flash_(filename, &seen, to_build + built);
+          this->leave_on_flash_(filename, seen, to_build + built);
           continue;
         }
         to_build += built;
@@ -1599,15 +1598,21 @@ bool AutomationStorage::has_room_to_load_(size_t to_build, HeapRoom *seen) const
   return heap.free >= LOAD_HEAP_FLOOR_BYTES + to_build && heap.largest_block >= LOAD_HEAP_FLOOR_BLOCK;
 }
 
-void AutomationStorage::leave_on_flash_(const std::string &filename, const HeapRoom *seen, size_t to_build) {
-  if (seen == nullptr) {
-    ESP_LOGW(TAG, "'%s' left on flash: not enough free memory", filename.c_str());
-  } else {
-    ESP_LOGW(TAG, "'%s' left on flash: not enough free memory (%u bytes free, %u needed; largest block %u, %u needed)",
-             filename.c_str(), static_cast<unsigned>(seen->free),
-             static_cast<unsigned>(LOAD_HEAP_FLOOR_BYTES + to_build), static_cast<unsigned>(seen->largest_block),
-             static_cast<unsigned>(LOAD_HEAP_FLOOR_BLOCK));
-  }
+void AutomationStorage::leave_on_flash_(const std::string &filename) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory", filename.c_str());
+  this->left_on_flash_.push_back(filename);
+}
+
+void AutomationStorage::leave_on_flash_(const std::string &filename, const HeapRoom &seen) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory to read it (%u bytes free; largest block %u)",
+           filename.c_str(), static_cast<unsigned>(seen.free), static_cast<unsigned>(seen.largest_block));
+  this->left_on_flash_.push_back(filename);
+}
+
+void AutomationStorage::leave_on_flash_(const std::string &filename, const HeapRoom &seen, size_t to_build) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory (%u bytes free, %u needed; largest block %u, %u needed)",
+           filename.c_str(), static_cast<unsigned>(seen.free), static_cast<unsigned>(LOAD_HEAP_FLOOR_BYTES + to_build),
+           static_cast<unsigned>(seen.largest_block), static_cast<unsigned>(LOAD_HEAP_FLOOR_BLOCK));
   this->left_on_flash_.push_back(filename);
 }
 

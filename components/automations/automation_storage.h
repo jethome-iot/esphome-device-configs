@@ -202,9 +202,11 @@ class AutomationStorage : public Component {
   // Before a file is read and after: the floor above what the rules loaded so far will build.
   // `seen`, when given, is the heap the check read.
   bool has_room_to_load_(size_t to_build, HeapRoom *seen = nullptr) const;
-  // `seen` is the heap a check that refused it read, to log against what it needed; null for a file
-  // left after an earlier one was.
-  void leave_on_flash_(const std::string &filename, const HeapRoom *seen = nullptr, size_t to_build = 0);
+  // A file left after an earlier one was; one whose parse ran out, with the heap after it; one the
+  // floor refused, with the heap the check read and what it needed above the floor.
+  void leave_on_flash_(const std::string &filename);
+  void leave_on_flash_(const std::string &filename, const HeapRoom &seen);
+  void leave_on_flash_(const std::string &filename, const HeapRoom &seen, size_t to_build);
   // Drops from both lists of files not loaded those no longer in the folder.
   void prune_not_loaded_();
   // Both take the config out of what they are given once its checks pass.

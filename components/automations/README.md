@@ -231,10 +231,10 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   what the rules loaded so far will take once built, and a 40 KiB block, for the services that set
   up after the rules, the TLS session of the update check among them. Past that, the rest of the
   files stay on flash, not loaded and not changed, whatever their size; none of their rules runs.
-  The log names each file, and for the first the free memory, what it needed and the largest
-  block; `dump_config` counts them, and the editor's `list` and `export` name them under
-  `not_loaded`. A file that is empty or over 16 KiB is refused whole without being read,
-  and holds back no other.
+  The log names each file, and for the first the free memory and the largest block, with what the
+  floor needed when it was the floor that held it back; `dump_config` counts them, and the
+  editor's `list` and `export` name them under `not_loaded`. A file that is empty or over 16 KiB
+  is refused whole without being read, and holds back no other.
 - **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
   its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
   and `not_loaded` names it with the others. No memory loads it, so it holds back no other file
