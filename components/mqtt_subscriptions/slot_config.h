@@ -71,7 +71,7 @@ enum class Source : uint8_t { BODY, FILE };
 // Types, in the object's key order; the first bad key is the answer, "" when it read. The body
 // needs `enabled` and `kind`; an unknown key is refused there and skipped in the file. A file's
 // string past the limit a save holds it to is refused too, the name trimmed first, before it is
-// copied; a field its kind does not keep is not read. The name is trimmed. `slot`, `pending`,
+// copied; a field its kind does not keep is checked for its type only. The name is trimmed. `slot`, `pending`,
 // `status` and `entity` are skipped.
 std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out);
 

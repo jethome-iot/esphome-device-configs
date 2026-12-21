@@ -463,7 +463,8 @@ paths:
         defaults, and the fields the kind does not use are reset. `{"slot",
         "action": "clear"}` empties it. The keys a read answers with that are
         not slot fields (`pending`, `status`, `entity`) are ignored, so a
-        configured slot can be sent back as read; an empty one reads with no
+        configured slot can be sent back as read, unless a restored file gave
+        it a value a save refuses; an empty one reads with no
         name and is emptied with `action: clear`. Reading the file, judging the
         slot and writing the file are one step on the device's main loop: on a
         `503` no slot was saved, and on any answer after the read, a `400` for
@@ -503,9 +504,10 @@ paths:
           description: >-
             Bad request — a body that is empty, not JSON or not an object
             (`Invalid JSON`); a `slot` that is not a whole number from 1 to
-            `max_slots`; an `action` other than `clear`; a key that is not a slot
-            field (`'<key>' is not a slot field`); a value of the wrong type; or a
-            slot that breaks a rule, the first in this order — `name` empty, over
+            `max_slots`; an `action` other than `clear`; in a save, a key that is
+            not a slot field (`'<key>' is not a slot field`) or a value of the
+            wrong type (a clear reads only `slot` and `action`); or a slot that
+            breaks a rule, the first in this order — `name` empty, over
             32 bytes, with control characters or a `/`; `topic` empty, over 128
             bytes, with control characters, a leading or trailing space, `+` or
             `#`; `json_path` over 64 bytes, with control characters, or not 1 to 6
@@ -3172,7 +3174,10 @@ components:
       description: >-
         A slot's settings. `unit` and `decimals` are a `sensor`'s, `payload_on`
         and `payload_off` a `binary_sensor`'s; for the other kinds they hold their
-        defaults.
+        defaults. The rules below are a save's: a slot read from a restored or
+        hand-written file keeps what the file holds, a boot that finds it enabled
+        and breaking one runs nothing for it, and its `status.error` then names
+        the rule.
       properties:
         enabled:
           type: boolean
@@ -3203,10 +3208,7 @@ components:
           description: One of `units`, or `""`.
         decimals:
           type: integer
-          description: >-
-            0 to 4 on a save. A slot read from a restored file keeps what the
-            file holds; an enabled one's `status.error` then names the rule it
-            breaks.
+          description: 0 to 4.
         payload_on:
           type: string
           description: >-
@@ -3368,8 +3370,9 @@ components:
         suspended:
           type: boolean
           description: >-
-            After two crashes in a row while connected, the slots run their
-            entities but nothing is subscribed this boot.
+            After two crashes in a row, each after an MQTT connect and before a
+            connection lasted a minute, the slots run their entities but nothing
+            is subscribed this boot.
         file_error:
           type: [string, "null"]
           enum:

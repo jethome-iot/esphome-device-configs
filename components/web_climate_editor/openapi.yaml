@@ -155,7 +155,8 @@ paths:
         `max_controllers`; `409` for a name another thermostat or a YAML
         climate answers to, or on a create for a name whose every id is taken
         by a file in the folder; and, for an enabled thermostat, `400` when its
-        sensor does not report °C, then `409` when a running thermostat holds
+        sensor is an MQTT subscription or does not report °C, then `409` when
+        a running thermostat holds
         its relay, then `409` when another enabled thermostat that waits names
         it. A relay the thermostat holds already is never refused. While the
         thermostat storage is not usable, a body is `500` before it is read.
@@ -277,10 +278,10 @@ paths:
         for a new one past `max_controllers`, `409` for an id a file in the
         thermostat folder holds that the device did not load at boot; `409`
         for a name another thermostat or a YAML climate answers to; and, for
-        an enabled thermostat, `400` when its sensor does not report °C, then
-        `409` when a running thermostat holds its relay, then `409` when
-        another enabled thermostat that waits names it. A relay the
-        thermostat holds already is never refused.
+        an enabled thermostat, `400` when its sensor is an MQTT subscription
+        or does not report °C, then `409` when a running thermostat holds its
+        relay, then `409` when another enabled thermostat that waits names it.
+        A relay the thermostat holds already is never refused.
 
         An enabled thermostat whose sensor or a relay is not on the device is
         stored and waits, with a `warning`, and a relay or a climate entity the
@@ -416,7 +417,8 @@ paths:
       summary: Start or stop a thermostat, and store the flag.
       description: >-
         Starting is refused as a `/save` of the thermostat would be: `400` when
-        its sensor does not report °C, then `409` when a running thermostat
+        its sensor is an MQTT subscription or does not report °C, then `409`
+        when a running thermostat
         holds its relay or another enabled thermostat that waits names it. With
         `take_over=true` each of those is stored as disabled first, the running
         one stopped, in the same step, and the answer names them, the running
@@ -1188,7 +1190,7 @@ components:
       description: >-
         Bad request — a missing or malformed parameter, a body that is empty or
         not JSON, a document that breaks a rule, an enabled thermostat whose
-        sensor does not report °C, or an `/enable` with `take_over=true` that
+        sensor is an MQTT subscription or does not report °C, or an `/enable` with `take_over=true` that
         would switch another thermostat off for one whose sensor or relay is not
         on the device. With no other enabled thermostat on its relays, that
         `/enable` is a `200` with a `warning`, as without `take_over`.
@@ -1828,8 +1830,9 @@ components:
           type: string
           maxLength: 120
           description: >-
-            The object id of a temperature sensor that reports °C and is no
-            MQTT subscription.
+            The object id of a temperature sensor. An enabled thermostat runs
+            only on one that reports °C and is no MQTT subscription; a disabled
+            one may name any.
         update_interval_s:
           type: number
         heat:

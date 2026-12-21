@@ -82,7 +82,7 @@ body, or the parse of it, did not fit.
 | POST | `gains/apply?id=&set=` | Puts set `set`'s gains into its relay and moves the `revision` on. `{"success": true, "message", "revision", "persisted"}` |
 | POST | `gains/derive?id=&set=&rule=[&apply=true]` | A new set of `rule`'s gains for set `set`'s Ku and Pu, applied too with `apply=true`; an optional body `{"name"}`. `{"success": true, "message", "set"}`, with `revision` and `persisted` when applied |
 | GET | `status[?id=]` | `{"success": true, "controllers": [...]}`: per thermostat whether it runs and the `waiting` of `list`, what its relays do (`off`, `idle`, `heating`, `cooling`), its fault, the room temperature and its age, the target, the active preset as `list` gives it, the range, the bang-bang switching points, the heat and cool duty and relay state, what holds each relay away from where the thermostat wants it (`heat_relay_wait`, `cool_relay_wait`: `min_off` before it may close, `min_on` before it may open, `other_relay` before it may close while the thermostat's other relay is still closed, `none` otherwise and while a relay switched from elsewhere waits to be put back), a running PID's terms with the relay whose gains they come from (`pid.direction`, `heat` or `cool`), and its last calibration since boot as `autotune`. A stopped thermostat still reports its sensor's reading, its active preset and its last calibration |
-| GET | `entities` | `{"success": true, "sensors": [{"object_id", "name", "unit"}], "switches": [{"object_id", "name", "claimed_by"}]}`; `claimed_by` is the id of the running thermostat that holds the relay, or `""`; an enabled one that waits reserves its relays all the same (`list` shows which). Internal entities and config switches are left out, and so is a sensor that does not report °C |
+| GET | `entities` | `{"success": true, "sensors": [{"object_id", "name", "unit"}], "switches": [{"object_id", "name", "claimed_by"}]}`; `claimed_by` is the id of the running thermostat that holds the relay, or `""`; an enabled one that waits reserves its relays all the same (`list` shows which). Internal entities and config switches are left out, and so is a sensor that does not report °C or is an MQTT subscription |
 | GET | `schema` | The kinds, modes and faults, `max_controllers`, `name_max_length`, `presets` (`{"max_count": 8, "modes": ["keep", "off", "heat", "cool"], "standard": ["eco", "away", "boost", "comfort", "home", "sleep", "activity"]}`), and every tunable number with its label, unit, default, range, step and hint, grouped as a form shows them: the table the device clamps against |
 | GET | `ping` | `{"status": "ok"}` |
 
@@ -153,8 +153,9 @@ no fault, with the latest reason in `waiting`. One the boot left waiting shows t
 boot has three reasons more: a sensor not in °C (`not started: sensor 'uptime' reports s, not °C`),
 an MQTT subscription for a sensor
 (`not started: sensor 'outdoor' is an MQTT subscription, which a thermostat does not run on`)
-and a relay another thermostat holds (`not started: relay 'relay_1' is held by 'living-room'`),
-which only files written by hand or a restore bring about.
+and a relay another thermostat holds (`not started: relay 'relay_1' is held by 'living-room'`).
+Files written by hand or a restore bring these about, and the MQTT one also a subscription saved
+under the name of a sensor a thermostat waits for.
 
 One that waits for a relay starts as soon as the relay is free, the first by id when several
 wait for it, and one that still cannot start gets the reason it has now. One that waits for a
@@ -162,8 +163,8 @@ climate entity starts the same way when an `enable`, `delete`, `save` or `import
 thermostat, after the ones that wait for a relay that change freed. The answer to the change
 names who started, before any `warning` of its own: `Thermostat disabled; "Winter" started`.
 
-`enable` starts a thermostat as a Save of it would: `400` when its sensor does not report °C,
-then `409` when a running thermostat holds its relay or an enabled one that waits names it, and
+`enable` starts a thermostat as a Save of it would: `400` when its sensor is an MQTT subscription
+or does not report °C, then `409` when a running thermostat holds its relay or an enabled one that waits names it, and
 one whose sensor or a relay is not on the device is stored enabled and waits, with the same
 `warning` beside `persisted`, whether it was stored enabled before or not. With
 `take_over=true` each of those is stored as disabled first, the running one stopped, in the

@@ -98,7 +98,7 @@ component: it would list the entities no thermostat is using.
 | `id`                 | Made from the name when the thermostat is created (`a-z`, `0-9`, single dashes, at most 48; `climate`, then `climate-2` and on, for a name with no Latin letter or digit; `New` gets `new-2`, since the dashboard opens a blank editor at `new`), or the one a restore brings, then never changes; the file is `<id>.json` |
 | `name`               | 1 to 48 characters in any script and at most 96 bytes of UTF-8, no control characters, neither `/` nor `\`, trimmed; also the climate entity's name |
 | `kind`               | `bang_bang` (the default) or `pid`                                         |
-| `sensor_id`          | The object id of a temperature sensor that reports °C and is no MQTT subscription, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets |
+| `sensor_id`          | The object id of a temperature sensor, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets. An enabled thermostat runs only on one that reports °C and is no MQTT subscription |
 | `heat`, `cool`       | `relay_id`: the object id of a switch, `""` for a direction not used; at least one, not the same one twice, at most 120 characters |
 | `mode`               | `off`, `heat` or `cool`; a mode needs the relay it drives. A thermostat with both relays drives one at a time |
 | `last_on_mode`       | The mode `turn_on()` goes back to: `mode` while it is not `off`, otherwise the one it was in before, `heat` or `cool`. One the relays no longer serve, or none in the file, reads as `heat`, or `cool` for a cooling-only thermostat. The thermostat's state: `create()` starts it from `mode`, `update()` keeps it, `restore()` takes the document's |

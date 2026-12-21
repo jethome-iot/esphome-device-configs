@@ -155,9 +155,10 @@ temperature probe or of a virtual input: `Temp 1` … `Temp 16` are kept for Num
 even while fewer probes are attached, and `Virtual input 1` … `Virtual input 16` for On/Off ones
 even while no virtual input is set up.
 
-Renaming a subscription makes a new entity: Home Assistant and the automations that used the old
-one lose it, and so do a relay bound to it and a virtual input following it, until they are
-pointed at the new name.
+Renaming a subscription so that its id changes makes a new entity: Home Assistant and the
+automations that used the old one lose it, and so do a relay bound to it and a virtual input
+following it, until they are pointed at the new name. A rename that keeps the id, such as one in
+letter case only, keeps them.
 
 A Number subscription cannot be a thermostat's sensor: a value the broker keeps comes back after
 every reconnect as though it were a new reading ([#447](https://github.com/jethome-iot/esphome-device-configs/issues/447)).
@@ -233,7 +234,7 @@ reads again or its own keepalive runs out.
 
 ## Repeated crashes
 
-If the device crashes twice in a row while MQTT is connected, it starts with the subscriptions
-suspended: their entities stay, but nothing is subscribed, and the dashboard says so. At three
-crashes MQTT itself is held back. Either way the status says so and **Reboot now** tries again. A
+If the device crashes twice in a row, each time after MQTT connected and before a connection
+lasted a minute, it starts with the subscriptions suspended: their entities stay, but nothing is
+subscribed, and the dashboard says so. At three crashes MQTT itself is held back. Either way the status says so and **Reboot now** tries again. A
 connection that lasts a minute resets the count.

@@ -939,8 +939,8 @@ export interface MqttSlotStatus {
   state: MqttSlotState
   /** As the device shows it: `21.5 °C`, `On`, the text; '' while unknown. */
   value: string
-  /** The first 64 bytes of the last message: a tab, LF or CR as a space, stray bytes and other
-   *  control characters as `?`. */
+  /** The start of the last message, at most 64 bytes of whole characters once cleaned: a tab, LF
+   *  or CR as a space, stray bytes and other control characters as `?`. */
   raw: string
   /** Why the slot does not run (`invalid: …`, `no room in the entity table`) or why the last
    *  message could not be read (`not JSON`, `key 'a.b' not found`, `not a number`, `neither ON
@@ -988,7 +988,8 @@ export interface MqttSubscriptions {
   max_slots: number
   /** A slot is pending, or the slots are suspended and a restart retries them. */
   reboot_required: boolean
-  /** After two crashes in a row while connected, nothing is subscribed this boot. */
+  /** After two crashes in a row, each after an MQTT connect and before a connection lasted a
+   *  minute, nothing is subscribed this boot. */
   suspended: boolean
   file_error: MqttSlotFileError | null
   /** The units a sensor slot may take. */
