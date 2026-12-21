@@ -262,4 +262,42 @@ TEST_F(MemoryTest, AStringPastASavesLimitsIsNeverCopied) {
   }
 }
 
+// A save's body runs to 4 KiB, and post() reads it before any room check: no string of it is
+// copied whole, whatever the save answers.
+TEST_F(MemoryTest, ABodysStringIsNeverCopiedWhole) {
+  ASSERT_TRUE(hooked());
+  const size_t length = 3000;
+  const std::string text = std::string(length, 'x');
+  const std::string head = R"({"slot":1,"enabled":true,)";
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {head + R"("name":")" + text + R"(","topic":"t","kind":"sensor"})", "'name' is over 32 bytes"},
+      {head + R"("name":")" + std::string(length - 1, ' ') + R"(N","topic":"t","kind":"sensor"})", ""},
+      {head + R"("name":"N","topic":")" + text + R"(","kind":"sensor"})", "'topic' is over 128 bytes"},
+      {head + R"("name":"N","topic":"t","json_path":")" + text + R"(","kind":"sensor"})",
+       "'json_path' is over 64 bytes"},
+      {head + R"("name":"N","topic":"t","unit":")" + text + R"(","kind":"text_sensor"})", ""},
+      {head + R"("name":"N","topic":"t","payload_on":")" + text + R"(","kind":"binary_sensor"})",
+       "'payload_on' must be 1 to 32 bytes"},
+      {head + R"("name":"N","topic":"t","kind":"sensor",")" + text + R"(":1})",
+       "A key over 64 bytes is not a slot field"},
+      {R"({"slot":1,"action":")" + text + R"("})", "'action' must be 'clear'"},
+  };
+  this->boot();
+  for (const auto &[body, message] : cases) {
+    SCOPED_TRACE(message);
+    watched.store(length + 1);
+    watched_blocks.store(0);
+    counting.store(true);
+    const Answer answer = this->post(body);
+    counting.store(false);
+    watched.store(0);
+    EXPECT_EQ(watched_blocks.load(), 0);
+    if (message.empty()) {
+      EXPECT_EQ(answer.result, MqttSubscriptions::Result::OK);
+    } else {
+      EXPECT_EQ(answer.message, message);
+    }
+  }
+}
+
 }  // namespace esphome::mqtt_subscriptions::testing

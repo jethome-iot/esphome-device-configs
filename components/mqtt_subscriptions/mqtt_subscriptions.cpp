@@ -703,7 +703,8 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
   const bool clear = !action.isUnbound();
   SlotConfig slot;  // a clear saves the empty slot
   if (clear) {
-    if (!action.is<const char *>() || action.as<std::string>() != "clear")
+    // Compared in the document: a copy of a body-long value would come before any room check.
+    if (!action.is<const char *>() || action.as<JsonString>() != "clear")
       return answer(Result::INVALID, "'action' must be 'clear'");
   } else {
     if (std::string error = read_slot(body, Source::BODY, slot); !error.empty())

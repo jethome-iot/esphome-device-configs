@@ -88,6 +88,29 @@ TEST(SlotRecord, TheNameIsTrimmed) {
   EXPECT_EQ(trim_ascii(" \r\n "), "");
 }
 
+// A body's string past its limit is kept one byte past it, so validation refuses it as it would
+// the whole; a name is trimmed before, or the cut could leave spaces a trim would take.
+TEST(SlotRecord, ABodysLongStringIsCutPastItsLimit) {
+  SlotConfig slot;
+  ASSERT_EQ(
+      read_body(R"({"enabled":true,"name":")" + std::string(100, 'a') + R"(","topic":"t","kind":"sensor"})", slot), "");
+  EXPECT_EQ(slot.name.size(), SLOT_NAME_MAX + 1);
+  EXPECT_EQ(validate_slot(slot, {}), "'name' is over 32 bytes");
+  const std::string spaced = "A" + std::string(40, ' ') + "B";
+  ASSERT_EQ(read_body(R"({"enabled":true,"name":"  )" + spaced + R"(  ","topic":"t","kind":"sensor"})", slot), "");
+  EXPECT_EQ(slot.name, spaced.substr(0, SLOT_NAME_MAX + 1));
+  EXPECT_EQ(validate_slot(slot, {}), "'name' is over 32 bytes");
+  ASSERT_EQ(
+      read_body(R"({"enabled":true,"name":"N","topic":"t","kind":"sensor","unit":")" + std::string(40, 'u') + R"("})",
+                slot),
+      "");
+  EXPECT_EQ(validate_slot(slot, {"°C"}), "'unit' is not one this firmware offers");
+  EXPECT_EQ(read_body(R"({"enabled":true,"kind":"sensor",")" + std::string(65, 'k') + R"(":1})", slot),
+            "A key over 64 bytes is not a slot field");
+  EXPECT_EQ(read_body(R"({"enabled":true,"kind":"sensor",")" + std::string(64, 'k') + R"(":1})", slot),
+            "'" + std::string(64, 'k') + "' is not a slot field");
+}
+
 TEST(SlotRecord, NormalizeResetsWhatTheKindDoesNotUse) {
   SlotConfig sensor = slot_of("A", "t");
   sensor.unit = "°C";

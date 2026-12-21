@@ -11,6 +11,8 @@ static const char *const TAG = "mqtt_subscriptions";
 
 static const char *const KIND_MESSAGE = "'kind' must be 'sensor', 'binary_sensor' or 'text_sensor'";
 static const char *const DECIMALS_MESSAGE = "'decimals' must be a whole number from 0 to 4";
+// The longest unknown key a body's refusal names; past it, the refusal names none.
+static const size_t UNKNOWN_KEY_SHOWN_MAX = 64;
 
 const char *kind_key(SlotKind kind) {
   switch (kind) {
@@ -141,17 +143,21 @@ std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
       if (!value.is<const char *>())
         return std::string("'") + text->key + "' must be a string";
       JsonString string = value.as<JsonString>();
-      // A body is short; validate_slot() judges its lengths, after the name is trimmed.
+      if (text->field == &SlotConfig::name)
+        string = trimmed(string);
+      size_t keep = string.size();
       if (source == Source::FILE) {
         if (text->kind >= 0 && text->kind != static_cast<int>(kind))
           continue;
-        if (text->field == &SlotConfig::name)
-          string = trimmed(string);
         if (string.size() > text->max)
           return std::string("'") + text->key + "' is over " + std::to_string(text->max) + " bytes";
+      } else if (keep > text->max) {
+        // A body runs to 4 KiB and its copy comes before any room check: one byte past the limit
+        // gets the same refusal from validate_slot(), or is reset with a field the kind drops.
+        keep = text->max + 1;
       }
       // Straight to std::string: a NUL would end a C string early, and validation refuses it.
-      slot.*(text->field) = std::string(string.c_str(), string.size());
+      slot.*(text->field) = std::string(string.c_str(), keep);
     } else if (key == "enabled") {
       if (!value.is<bool>())
         return "'enabled' must be true or false";
@@ -167,6 +173,9 @@ std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
         return DECIMALS_MESSAGE;
       slot.decimals = value.as<int64_t>();
     } else if (source == Source::BODY) {
+      // Not copied whole: the key may take most of the body.
+      if (key.size() > UNKNOWN_KEY_SHOWN_MAX)
+        return "A key over " + std::to_string(UNKNOWN_KEY_SHOWN_MAX) + " bytes is not a slot field";
       return "'" + std::string(key.c_str(), key.size()) + "' is not a slot field";
     }
   }
@@ -176,7 +185,6 @@ std::string read_slot(JsonObjectConst obj, Source source, SlotConfig &out) {
     if (!has_kind)
       return KIND_MESSAGE;
   }
-  slot.name = trim_ascii(slot.name);
   out = std::move(slot);
   return "";
 }

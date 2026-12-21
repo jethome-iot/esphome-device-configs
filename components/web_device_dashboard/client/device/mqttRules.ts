@@ -248,7 +248,8 @@ type SlotStringKey = 'name' | 'topic' | 'json_path' | 'unit' | 'payload_on' | 'p
 export const SLOT_BODY_MESSAGES = {
   slotRange: (maxSlots: number): string => `'slot' must be a whole number from 1 to ${maxSlots}`,
   action: "'action' must be 'clear'",
-  unknownKey: (key: string): string => `'${key}' is not a slot field`,
+  unknownKey: (key: string): string =>
+    utf8Bytes(key) > 64 ? 'A key over 64 bytes is not a slot field' : `'${key}' is not a slot field`,
   notString: (key: SlotStringKey): string => `'${key}' must be a string`,
   notBoolean: "'enabled' must be true or false",
   kind: "'kind' must be 'sensor', 'binary_sensor' or 'text_sensor'",
