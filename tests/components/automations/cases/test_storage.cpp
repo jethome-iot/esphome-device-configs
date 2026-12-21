@@ -2224,6 +2224,10 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   error.clear();
   EXPECT_FALSE(this->engine->update_automation(id, bigger(), &error));
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  // Its log weighs the free memory against the need less what the replaced rule frees.
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(free) +
+                                         " bytes free, " + std::to_string(free + 1) + " needed; ")
+                                            .c_str()));
   free++;
   EXPECT_TRUE(this->engine->update_automation(id, bigger(), &error)) << error;
   // A heap with no end, as the host's reads, takes one that grows: what the replaced rule frees is
