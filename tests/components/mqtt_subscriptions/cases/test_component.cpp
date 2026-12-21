@@ -619,15 +619,17 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
 }
 
-// The largest free block counts as well as the total: the text is read into one block.
+// The largest free block counts as well as the total: the text is read into one block. One slot,
+// so the slots' vector takes less than the text.
 TEST_F(ComponentTest, AReadNeedsOneBlockAsLargeAsTheFile) {
   this->plant({outdoor()});
-  TestSubscriptions &s = this->boot();
+  TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
   SlotConfig moved = outdoor();
-  moved.topic = "zigbee2mqtt/outdoor/longer";
+  moved.topic = "zigbee2mqtt/outdoor/" + std::string(100, 'x');
   this->plant({moved});
   struct stat st;
   ASSERT_EQ(stat(this->file().c_str(), &st), 0);
+  ASSERT_GT(static_cast<size_t>(st.st_size), s.slots_block_());
   s.heap.largest = static_cast<size_t>(st.st_size);  // one byte short of the text and its NUL
   EXPECT_EQ(this->get()["file_error"], "unavailable");
   s.heap.largest = static_cast<size_t>(st.st_size) + 1;
