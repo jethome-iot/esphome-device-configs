@@ -114,7 +114,7 @@ slug and installs it over HTTPS. Three entities:
 
 | Entity | What it does |
 | --- | --- |
-| `Firmware update` | The version the server offers and the button that installs it; checks on its own a minute after the network first comes up and every 6 hours |
+| `Firmware update` | The version the server offers and the button that installs it; checks on its own every 6 hours and, when the network comes up within a minute of boot, a minute after that |
 | `Firmware channel` | `release` or `nightly` — the channel the check reads, kept across reboots |
 | `Check for updates` | Checks now instead of waiting for the next poll; offline it does nothing |
 
