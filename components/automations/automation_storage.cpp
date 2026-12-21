@@ -206,10 +206,10 @@ void AutomationStorage::setup() {
           continue;
         }
         NotLoaded why = NotLoaded::REFUSED;
-        if (!this->load_automation_from_file_(path, &why)) {
+        if (!this->load_automation_from_file_(path, &why, &seen)) {
           // The parse ran out past the floor's check, so its line has no floor to weigh against.
           if (why == NotLoaded::NO_MEMORY)
-            this->leave_on_flash_(filename, this->heap_());
+            this->leave_on_flash_(filename, seen);
           // No heap loads it, so it holds back none of the files after it.
           if (why == NotLoaded::PAST_LIMITS)
             this->past_limits_.push_back(filename);
@@ -1144,7 +1144,7 @@ bool AutomationStorage::ensure_directory_exists_(const std::string &path) {
   return false;
 }
 
-bool AutomationStorage::load_automation_from_file_(const std::string &filepath, NotLoaded *why) {
+bool AutomationStorage::load_automation_from_file_(const std::string &filepath, NotLoaded *why, HeapRoom *ran_out) {
   FILE *file = fopen(filepath.c_str(), "r");
   if (file == nullptr) {
     ESP_LOGW(TAG, "Failed to open file: %s", filepath.c_str());
@@ -1169,12 +1169,17 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath, 
   }
   json_data[read_size] = '\0';
 
-  JsonDocument doc;
+  JsonDocument doc(this->json_allocator_());
   DeserializationError error = deserializeJson(doc, json_data.get());
   if (error) {
     ESP_LOGE(TAG, "JSON parse error in %s: %s", filepath.c_str(), error.c_str());
-    if (why != nullptr && error == DeserializationError::NoMemory)
-      *why = NotLoaded::NO_MEMORY;
+    if (error == DeserializationError::NoMemory) {
+      if (why != nullptr)
+        *why = NotLoaded::NO_MEMORY;
+      // Read while the text and the parse still hold their memory, which they give back on return.
+      if (ran_out != nullptr)
+        *ran_out = this->heap_();
+    }
     return false;
   }
 

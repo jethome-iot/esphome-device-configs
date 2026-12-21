@@ -202,8 +202,9 @@ class AutomationStorage : public Component {
   // Before a file is read and after: the floor above what the rules loaded so far will build.
   // `seen`, when given, is the heap the check read.
   bool has_room_to_load_(size_t to_build, HeapRoom *seen = nullptr) const;
-  // A file left after an earlier one was; one whose parse ran out, with the heap after it; one the
-  // floor refused, with the heap the check read and what it needed above the floor.
+  // A file left after an earlier one was; one whose parse ran out, with the heap as it ran out; one
+  // the floor refused, with the heap the check read and the builds still to come, which the log
+  // adds to the floor as its need.
   void leave_on_flash_(const std::string &filename);
   void leave_on_flash_(const std::string &filename, const HeapRoom &seen);
   void leave_on_flash_(const std::string &filename, const HeapRoom &seen, size_t to_build);
@@ -260,15 +261,16 @@ class AutomationStorage : public Component {
   // Why a file read holds no rule: one the loader refuses, or one it leaves on flash and counts.
   enum class NotLoaded : uint8_t { REFUSED, NO_MEMORY, PAST_LIMITS };
   // `why` says which: a parse that ran out of heap leaves the file for a later boot, a rule past
-  // the limits for its author.
-  bool load_automation_from_file_(const std::string &filepath, NotLoaded *why = nullptr);
+  // the limits for its author. `ran_out`, when given, is the heap as that parse ran out.
+  bool load_automation_from_file_(const std::string &filepath, NotLoaded *why = nullptr, HeapRoom *ran_out = nullptr);
   // Whether the config's file fits MAX_FILE_BYTES; `cut_short` says the heap could not hold its
   // document, which no measure of what is left can tell.
   bool fits_a_file_(const AutomationConfig &config, bool *cut_short) const;
   bool save_automation_to_file_(const AutomationConfig &config);
   // Whether the file is gone, or blank so the loader refuses it: either way the rule stays deleted.
   bool delete_file_(const std::string &filename);
-  // The documents a file is measured and written from. A seam: the tests stand in one that runs out.
+  // The documents a file is read, measured and written from. A seam: the tests stand in one that
+  // runs out.
   virtual ArduinoJson::Allocator *json_allocator_() const;
   // Seam: no host filesystem lets a test refuse one file, and that is the case worth testing.
   virtual bool remove_file_(const std::string &filepath);

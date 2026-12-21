@@ -1,6 +1,7 @@
 #include "common.h"
 #include <cstdint>
 #include <map>
+#include <set>
 #include "esphome/components/switch_hold/switch_hold.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -2473,6 +2474,60 @@ TEST_F(Storage, AFileNoBlockCanHoldIsLeftOnFlash) {
        " bytes free, " + std::to_string(LOAD_HEAP_FLOOR_BYTES) + " needed; largest block " +
        std::to_string(LOAD_HEAP_FLOOR_BLOCK - 1) + ", " + std::to_string(LOAD_HEAP_FLOOR_BLOCK) + " needed)")
           .c_str()));
+}
+
+// A CappedAllocator that counts the blocks it has handed out and not had back: a parse still
+// holding its memory has some.
+struct HeldAllocator : CappedAllocator {
+  using CappedAllocator::CappedAllocator;
+  void *allocate(size_t size) override { return this->hold(CappedAllocator::allocate(size)); }
+  void deallocate(void *ptr) override {
+    this->blocks.erase(ptr);
+    CappedAllocator::deallocate(ptr);
+  }
+  void *reallocate(void *ptr, size_t size) override {
+    void *moved = CappedAllocator::reallocate(ptr, size);
+    if (moved != nullptr)
+      this->blocks.erase(ptr);
+    return this->hold(moved);
+  }
+  void *hold(void *ptr) {
+    if (ptr != nullptr)
+      this->blocks.insert(ptr);
+    return ptr;
+  }
+  std::set<void *> blocks;
+};
+
+// A parse the heap runs out on after the floor's check passed leaves its file on flash, logged with
+// the heap as it ran out, before the parse gave its memory back, and no floor's need; the file after
+// it is held back with the plain line.
+TEST_F(Storage, AParseThatRunsOutIsLeftOnFlashWithTheHeapItRanOutOn) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write("b_press.json", PRESS_RELAY_1);
+  HeldAllocator capped(64);
+  this->engine->doc_allocator = &capped;
+  // A byte less free for each block the parse holds, so the figures tell when the heap was read.
+  const HeapRoom room{LOAD_HEAP_FLOOR_BYTES + 5000, LOAD_HEAP_FLOOR_BLOCK + 7};
+  size_t held = 0;
+  this->engine->heap = [&]() {
+    held = capped.blocks.size();
+    return HeapRoom{room.free - held, room.largest_block};
+  };
+  boot();
+  this->engine->doc_allocator = nullptr;
+  this->engine->heap = nullptr;
+  EXPECT_EQ(this->engine->configs().size(), 0u);
+  EXPECT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"a_press.json", "b_press.json"}));
+  EXPECT_EQ(this->read("a_press.json"), PRESS_RELAY_1);
+  // The last read of the heap was the one at the failure, while the parse still held some of it.
+  ASSERT_GT(held, 0u);
+  EXPECT_TRUE(log().has(log().warnings, ("'a_press.json' left on flash: not enough free memory to read it (" +
+                                         std::to_string(room.free - held) + " bytes free; largest block " +
+                                         std::to_string(room.largest_block) + ")")
+                                            .c_str()));
+  EXPECT_TRUE(log().has(log().warnings, "'b_press.json' left on flash: not enough free memory"));
+  EXPECT_FALSE(log().has(log().warnings, "'b_press.json' left on flash: not enough free memory ("));
 }
 
 // What the heap looks like at boot on the bench with no rules, as the engine reads it: enough for
