@@ -3177,7 +3177,8 @@ components:
         defaults. The rules below are a save's: a slot read from a restored or
         hand-written file keeps what the file holds, a boot that finds it enabled
         and breaking one runs nothing for it, and its `status.error` then names
-        the rule.
+        the rule. An entry with a string longer than a save takes is dropped
+        instead, as `status.error` says.
       properties:
         enabled:
           type: boolean
