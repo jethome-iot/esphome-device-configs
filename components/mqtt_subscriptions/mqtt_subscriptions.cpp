@@ -297,28 +297,41 @@ std::string MqttSubscriptions::name_conflict_(size_t index, const SlotConfig &sl
 }
 
 void MqttSubscriptions::on_message_(const std::string &topic, const std::string &payload) {
-  Message message(payload);
+  // The largest internal block, looked at once a slot takes the message: what a copy of its text
+  // may take.
+  optional<Message> message;
   const uint64_t now = this->now_ms_();
   for (size_t i = 0; i < this->max_slots_; i++) {
     Running &run = this->running_[i];
     const SlotConfig &slot = this->active_[i];
     if (run.entity == nullptr || slot.topic != topic)
       continue;
-    run.has_message = true;
-    run.last_ms = now;
-    run.raw = raw_preview(payload);
+    if (!message.has_value())
+      message.emplace(payload, this->heap_().largest);
+    // A message not read for lack of memory is as one not received: the slot keeps its value.
+    const auto took = [&run, now, &payload]() {
+      run.has_message = true;
+      run.last_ms = now;
+      run.raw = raw_preview(payload);
+    };
     std::string error;
     switch (slot.kind) {
       case SlotKind::SENSOR: {
-        NumberReading reading = read_number(message, slot.json_path);
+        NumberReading reading = read_number(*message, slot.json_path);
         error = std::move(reading.error);
+        if (error == NO_ROOM)
+          break;
+        took();
         // Every message is published, as upstream's mqtt_subscribe sensor does.
         static_cast<sensor::Sensor *>(run.entity)->publish_state(reading.value);
         break;
       }
       case SlotKind::BINARY_SENSOR: {
-        BinaryReading reading = read_binary(message, slot.json_path, slot.payload_on, slot.payload_off);
+        BinaryReading reading = read_binary(*message, slot.json_path, slot.payload_on, slot.payload_off);
         error = std::move(reading.error);
+        if (error == NO_ROOM)
+          break;
+        took();
         auto *binary = static_cast<binary_sensor::BinarySensor *>(run.entity);
         if (reading.value.has_value()) {
           binary->publish_state(*reading.value);
@@ -329,8 +342,11 @@ void MqttSubscriptions::on_message_(const std::string &topic, const std::string 
       }
       case SlotKind::TEXT_SENSOR:
       default: {
-        TextReading reading = read_text(message, slot.json_path);
+        TextReading reading = read_text(*message, slot.json_path);
         error = std::move(reading.error);
+        if (error == NO_ROOM)
+          break;
+        took();
         if (reading.value.has_value())
           static_cast<text_sensor::TextSensor *>(run.entity)->publish_state(*reading.value);
         break;

@@ -190,6 +190,35 @@ TEST_F(ComponentTest, AMessageOverTheClientsCapReachesNoSlot) {
   EXPECT_EQ(this->get()["slots"][0]["status"]["age_s"], 5);
 }
 
+// A message whose copy the largest free block would not hold is as one not received: the value,
+// the last message and its age stay, and the error says why until a message is read again.
+TEST_F(ComponentTest, AMessageWithoutRoomForItsCopyLeavesTheSlotAsItWas) {
+  this->plant(
+      {slot_of("N", "n"), slot_of("T", "t", SlotKind::TEXT_SENSOR), slot_of("B", "b", SlotKind::BINARY_SENSOR)});
+  TestSubscriptions &s = this->boot();
+  this->online();
+  this->deliver("n", "21.5");
+  this->deliver("t", "kept");
+  this->deliver("b", "ON");
+  s.now += 5000;
+  s.heap.largest = 8;
+  this->deliver("n", "     23.5");
+  this->deliver("t", "replaced");
+  this->deliver("b", "     OFF");
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 21.5f);
+  EXPECT_EQ(s.error(0), NO_ROOM);
+  EXPECT_EQ(s.raw(0), "21.5");
+  EXPECT_EQ(s.text(1)->state, "kept");
+  EXPECT_EQ(s.error(1), NO_ROOM);
+  EXPECT_TRUE(s.binary(2)->state);
+  EXPECT_EQ(s.error(2), NO_ROOM);
+  EXPECT_EQ(this->get()["slots"][0]["status"]["age_s"], 5);
+  s.heap.largest = SIZE_MAX;
+  this->deliver("n", "     23.5");
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 23.5f);
+  EXPECT_EQ(s.error(0), "");
+}
+
 // A message of exactly the cap is read whole.
 TEST_F(ComponentTest, AMessageAtTheCapIsRead) {
   this->plant({slot_of("N", "n")});

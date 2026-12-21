@@ -133,7 +133,8 @@ How a message is read:
 
 The dashboard shows each subscription's value, the start of its last message, and why the
 message could not be read when it could not: not JSON, the key is not there, not a number,
-neither On nor Off, or not UTF-8. The same subscriptions are served at
+neither On nor Off, or not UTF-8. One the device has too little memory free to read is left
+unread, and the value stays as it was. The same subscriptions are served at
 `/api/device/mqtt/subscriptions` ([openapi.yaml](../components/web_device_dashboard/openapi.yaml)),
 where each is a numbered slot:
 

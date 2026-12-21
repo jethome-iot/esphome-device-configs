@@ -252,4 +252,42 @@ TEST(MessageParse, OnceAndOnlyWhenAsked) {
   EXPECT_EQ(broken.json(), nullptr);
 }
 
+// No copy of a message's text is made past the largest free block, std::string aborting without
+// one: the reading says so and has no value, and a byte more of room reads it.
+TEST(MessageRoom, NoCopyPastTheLargestBlock) {
+  const std::string raw = "  " + std::string(100, 'a') + " ";
+  Message raw_short(raw, raw.size());
+  EXPECT_EQ(read_text(raw_short, "").error, NO_ROOM);
+  EXPECT_FALSE(read_text(raw_short, "").value.has_value());
+  Message raw_room(raw, raw.size() + 1);
+  EXPECT_EQ(read_text(raw_room, "").value, std::string(100, 'a'));
+
+  // A JSON string counts its own length, not the message's.
+  const std::string json = R"({"v":")" + std::string(50, 'b') + R"("})";
+  Message json_short(json, 50);
+  EXPECT_EQ(read_text(json_short, "v").error, NO_ROOM);
+  Message json_room(json, 51);
+  EXPECT_EQ(read_text(json_room, "v").value, std::string(50, 'b'));
+
+  const std::string number = R"({"v":")" + std::string(40, ' ') + R"(21.5"})";
+  Message number_short(number, 44);
+  EXPECT_EQ(read_number(number_short, "v").error, NO_ROOM);
+  Message number_room(number, 45);
+  EXPECT_FLOAT_EQ(read_number(number_room, "v").value, 21.5f);
+
+  // A value written out counts what it writes, which can outgrow the message.
+  const std::string list = R"({"v":[1e6,1e6,1e6]})";
+  JsonDocument document;
+  ASSERT_FALSE(deserializeJson(document, list));
+  const size_t size = measureJson(document["v"].as<JsonVariantConst>());
+  Message list_short(list, size);
+  EXPECT_EQ(read_text(list_short, "v").error, NO_ROOM);
+  EXPECT_EQ(read_binary(list_short, "v", "ON", "OFF").error, NO_ROOM);
+  Message list_room(list, size + 1);
+  const TextReading written = read_text(list_room, "v");
+  ASSERT_TRUE(written.value.has_value());
+  EXPECT_EQ(written.value->size(), size);
+  EXPECT_EQ(read_binary(list_room, "v", "ON", "OFF").error, "neither ON nor OFF");
+}
+
 }  // namespace esphome::mqtt_subscriptions::testing

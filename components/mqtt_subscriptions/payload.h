@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include "esphome/core/optional.h"
@@ -14,19 +15,25 @@ static constexpr size_t PAYLOAD_MAX = 2048;
 // What a slot keeps of its last message, for the dashboard.
 static constexpr size_t RAW_MAX = 64;
 static constexpr size_t TEXT_MAX = 255;
+// A slot's error for a message whose copy would not fit the largest free block: std::string and
+// std::vector abort without one, so the message is not read and the slot keeps its value.
+extern const char *const NO_ROOM;
 
 // One message as every slot on its topic reads it: the JSON is parsed once, by the first slot
-// that has a path.
+// that has a path. `room` is the largest block a copy of its text may take.
 class Message {
  public:
-  explicit Message(const std::string &payload) : payload_(payload) {}
+  explicit Message(const std::string &payload, size_t room = SIZE_MAX) : payload_(payload), room_(room) {}
 
   const std::string &payload() const { return this->payload_; }
   // The parsed payload, nullptr when it is not JSON.
   const JsonDocument *json();
+  // Whether a string of `size` bytes and its nul fit the room.
+  bool fits(size_t size) const { return size < this->room_; }
 
  protected:
   const std::string &payload_;
+  size_t room_;
   std::unique_ptr<Document> document_;
   bool parsed_{false};
 };

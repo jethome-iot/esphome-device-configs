@@ -8,6 +8,7 @@
 namespace esphome::mqtt_subscriptions {
 
 static const char *const TOO_LARGE = "message over 2 KiB";
+const char *const NO_ROOM = "too little memory to read it";
 
 const JsonDocument *Message::json() {
   if (!this->parsed_) {
@@ -88,6 +89,10 @@ bool all_digits(const std::string &key) {
 Located locate(Message &message, const std::string &json_path) {
   Located out;
   if (json_path.empty()) {
+    if (!message.fits(message.payload().size())) {
+      out.error = NO_ROOM;
+      return out;
+    }
     out.text = trim_ascii(message.payload());
     return out;
   }
@@ -134,8 +139,34 @@ bool null_like(const std::string &text) {
 
 float finite_or_nan(float value) { return std::isfinite(value) ? value : NAN; }
 
-NumberReading number_from_text(const std::string &raw) {
-  const std::string text = trim_ascii(raw);
+// trim_ascii() in place: a second block for the trimmed copy is what fits() does not count.
+void trim_in_place(std::string &text) {
+  const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; };
+  size_t end = text.size();
+  while (end > 0 && blank(text[end - 1]))
+    end--;
+  size_t begin = 0;
+  while (begin < end && blank(text[begin]))
+    begin++;
+  text.erase(end);
+  text.erase(0, begin);
+}
+
+// The string a JSON value serializes to, in a block of its own size; NO_ROOM when none fits.
+std::string serialized(const Message &message, JsonVariantConst value, std::string &error) {
+  std::string text;
+  const size_t size = measureJson(value);
+  if (!message.fits(size)) {
+    error = NO_ROOM;
+    return text;
+  }
+  text.reserve(size);
+  serializeJson(value, text);
+  return text;
+}
+
+NumberReading number_from_text(std::string text) {
+  trim_in_place(text);
   if (null_like(text))
     return {NAN, ""};
   char *end = nullptr;
@@ -153,11 +184,11 @@ NumberReading read_number(Message &message, const std::string &json_path) {
     return {NAN, TOO_LARGE};
   if (message.payload().empty())
     return {NAN, ""};  // a cleared retained message
-  const Located at = locate(message, json_path);
+  Located at = locate(message, json_path);
   if (!at.error.empty())
     return {NAN, at.error};
   if (!at.json)
-    return number_from_text(at.text);
+    return number_from_text(std::move(at.text));
   const JsonVariantConst value = at.value;
   if (value.isNull())
     return {NAN, ""};
@@ -165,8 +196,11 @@ NumberReading read_number(Message &message, const std::string &json_path) {
     return {value.as<bool>() ? 1.0f : 0.0f, ""};
   if (value.is<float>())
     return {finite_or_nan(value.as<float>()), ""};
-  if (value.is<const char *>())
+  if (value.is<const char *>()) {
+    if (!message.fits(value.as<JsonString>().size()))
+      return {NAN, NO_ROOM};
     return number_from_text(value.as<std::string>());
+  }
   return {NAN, "not a number"};
 }
 
@@ -176,7 +210,7 @@ BinaryReading read_binary(Message &message, const std::string &json_path, const 
     return {{}, TOO_LARGE};
   if (message.payload().empty())
     return {{}, ""};
-  const Located at = locate(message, json_path);
+  Located at = locate(message, json_path);
   if (!at.error.empty())
     return {{}, at.error};
   std::string text;
@@ -185,9 +219,14 @@ BinaryReading read_binary(Message &message, const std::string &json_path, const 
     if (at.value.isNull())
       return {{}, ""};
     if (at.value.is<const char *>()) {
+      if (!message.fits(at.value.as<JsonString>().size()))
+        return {{}, NO_ROOM};
       text = at.value.as<std::string>();
     } else {
-      serializeJson(at.value, text);
+      std::string error;
+      text = serialized(message, at.value, error);
+      if (!error.empty())
+        return {{}, error};
       if (at.value.is<bool>())
         literal = at.value.as<bool>();
     }
@@ -197,7 +236,7 @@ BinaryReading read_binary(Message &message, const std::string &json_path, const 
       return {true, ""};
     if (equal_ignoring_case(message.payload(), payload_off))
       return {false, ""};
-    text = at.text;
+    text = std::move(at.text);
     // A payload of just `true` or `false` is a JSON bool as well.
     if (text == "true") {
       literal = true;
@@ -220,16 +259,21 @@ TextReading read_text(Message &message, const std::string &json_path) {
     return {{}, TOO_LARGE};
   if (message.payload().empty())
     return {std::string(), ""};
-  const Located at = locate(message, json_path);
+  Located at = locate(message, json_path);
   if (!at.error.empty())
     return {{}, at.error};
   std::string text;
   if (!at.json) {
-    text = at.text;
+    text = std::move(at.text);
   } else if (at.value.is<const char *>()) {
+    if (!message.fits(at.value.as<JsonString>().size()))
+      return {{}, NO_ROOM};
     text = at.value.as<std::string>();
   } else {
-    serializeJson(at.value, text);
+    std::string error;
+    text = serialized(message, at.value, error);
+    if (!error.empty())
+      return {{}, error};
   }
   if (!utf8_valid(text))
     return {{}, "not UTF-8"};
