@@ -2905,15 +2905,26 @@ TEST_F(Storage, TheFloorCountsTheBuildsStillToCome) {
 TEST_F(Storage, AParseTheHeapCannotTakeSaysHowShortItIs) {
   boot();
   JsonDocument doc;
-  ASSERT_EQ(deserializeJson(doc, PRESS_RELAY_1), DeserializationError::Ok);
+  // A cron trigger's fields make the parse's need larger than the lists' block, so each figure shows.
+  ASSERT_EQ(deserializeJson(doc, CRON_STEP), DeserializationError::Ok);
   const RuleCounts counts = RuleCounts::of(doc.as<JsonObjectConst>());
+  ASSERT_GT(counts.parse_bytes(), counts.lists_bytes());
   size_t free = counts.parse_bytes() - 1;
-  this->engine->heap = [&free]() { return HeapRoom{free, SIZE_MAX}; };
+  size_t largest = SIZE_MAX;
+  this->engine->heap = [&free, &largest]() { return HeapRoom{free, largest}; };
   EXPECT_FALSE(this->engine->has_block_to_parse(counts));
   EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to read a rule (" + std::to_string(free) +
                                          " bytes free, " + std::to_string(counts.parse_bytes()) + " needed; ")
                                             .c_str()));
   free++;
+  EXPECT_TRUE(this->engine->has_block_to_parse(counts));
+  // And a byte short of the block its lists take, whatever the total.
+  largest = counts.lists_bytes() - 1;
+  EXPECT_FALSE(this->engine->has_block_to_parse(counts));
+  EXPECT_TRUE(log().has(
+      log().warnings,
+      ("largest block " + std::to_string(largest) + ", " + std::to_string(counts.lists_bytes()) + " needed)").c_str()));
+  largest++;
   EXPECT_TRUE(this->engine->has_block_to_parse(counts));
 }
 
