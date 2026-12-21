@@ -1,0 +1,24 @@
+# Google Test binary for the part of components/mqtt that builds on the host: how the client copies
+# an inbound event and queues it for the main loop (mqtt_inbound.h), built through esphome compile
+# by tests/run.py. The rest of the copy is ESP-IDF's, and is not built here.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
+esphome:
+  name: mqtt-test
+  includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../../components/mqtt/mqtt_inbound.h, cases]
+  platformio_options:
+    build_type: debug
+    build_unflags: [-Os]
+    build_flags:
+      - -Og
+      - -DESPHOME_DEBUG
+      - -fsanitize=address
+      - -fsanitize=undefined
+      - -fno-sanitize-recover=all
+      - -fno-omit-frame-pointer
+
+host:
+
+logger:
+  level: DEBUG

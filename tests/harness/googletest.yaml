@@ -1,4 +1,4 @@
-# The googletest every suite builds against, pinned in this one place so the 38 suites cannot
-# drift apart. Move it by hand, to a release at least seven days old.
+# The googletest every suite builds against, pinned in this one place so the suites cannot drift
+# apart. Move it by hand, to a release at least seven days old.
 esphome:
   libraries: ["google/googletest@1.17.0"]
