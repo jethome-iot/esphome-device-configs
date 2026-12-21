@@ -1542,11 +1542,14 @@ static size_t block_to_save(const AutomationConfig &config) {
 }
 
 // A refused save or parse logs the figures it was refused on: free and its need, the largest block
-// and its need.
-static bool short_of_memory(const char *what, const HeapRoom &heap, size_t free_needed, size_t block_needed) {
-  ESP_LOGW(TAG, "Not enough free memory to %s (%u bytes free, %u needed; largest block %u, %u needed)", what,
-           static_cast<unsigned>(heap.free), static_cast<unsigned>(free_needed),
-           static_cast<unsigned>(heap.largest_block), static_cast<unsigned>(block_needed));
+// and its need. Formatted in place, with nothing built on the heap it found short.
+static bool short_of_memory(const char *what, const char *name, const HeapRoom &heap, size_t free_needed,
+                            size_t block_needed) {
+  const bool named = name != nullptr;
+  ESP_LOGW(TAG, "Not enough free memory to %s%s%s%s (%u bytes free, %u needed; largest block %u, %u needed)", what,
+           named ? " '" : "", named ? name : "", named ? "'" : "", static_cast<unsigned>(heap.free),
+           static_cast<unsigned>(free_needed), static_cast<unsigned>(heap.largest_block),
+           static_cast<unsigned>(block_needed));
   return false;
 }
 
@@ -1565,14 +1568,14 @@ bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const A
   const size_t needed = !grows ? 0 : keep > freed ? keep - freed : 0;
   if (heap.largest_block >= block && heap.free >= needed)
     return true;
-  return short_of_memory(("save '" + config.name + "'").c_str(), heap, needed, block);
+  return short_of_memory("save", config.name.c_str(), heap, needed, block);
 }
 
 bool AutomationStorage::has_block_to_parse(const RuleCounts &counts) const {
   const HeapRoom heap = this->heap_();
   if (heap.largest_block >= counts.lists_bytes() && heap.free >= counts.parse_bytes())
     return true;
-  return short_of_memory("read a rule", heap, counts.parse_bytes(), counts.lists_bytes());
+  return short_of_memory("read a rule", nullptr, heap, counts.parse_bytes(), counts.lists_bytes());
 }
 
 // The block a file's text is read into, its parse gone before the services start.
