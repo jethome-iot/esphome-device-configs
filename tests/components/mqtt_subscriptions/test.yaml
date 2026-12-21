@@ -3,10 +3,12 @@
 # set up: the sections exist to get the sources compiled, the USE_* defines set and App's entity
 # lists sized. The tests build their own component over a directory and the harness's mqtt
 # stand-in, and play the broker through it.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: mqtt-subscriptions-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, ../../harness/entity_tables.h, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]
