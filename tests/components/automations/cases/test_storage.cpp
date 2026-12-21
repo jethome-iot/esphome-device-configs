@@ -2172,6 +2172,9 @@ TEST_F(Storage, ARelayAThermostatLetsGoTakesTheCurrentResult) {
 // A save takes the config, the rule built from it and the document its file is written from, and
 // leaves SAVE_HEAP_KEEP_BYTES besides: a heap one byte short of that is refused with the reason.
 TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
+  // As the engine reads the heap, from the bench's figures: it stops saves a few rules before the
+  // boot's floor stops loading them (#452).
+  static_assert(SAVE_HEAP_KEEP_BYTES == 60 * 1024);
   boot();
   AutomationConfig first = this->rule(PRESS_RELAY_1);
   const size_t need = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * first.heap_bytes();
@@ -2184,6 +2187,11 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
   EXPECT_TRUE(this->files().empty());
   EXPECT_EQ(this->engine->configs().size(), 0u);
+  // The log says how short it was.
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(need - 1) +
+                                         " bytes free, " + std::to_string(need) + " needed; largest block " +
+                                         std::to_string(static_cast<unsigned>(SIZE_MAX)) + ", ")
+                                            .c_str()));
 
   free = need;
   const uint32_t id = this->engine->add_automation(this->rule(PRESS_RELAY_1));
@@ -2242,6 +2250,9 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   error.clear();
   EXPECT_EQ(this->engine->add_automation(named(), &error), 0u);
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(log().has(log().warnings, ("largest block " + std::to_string(long_name.size()) + ", " +
+                                         std::to_string(long_name.size() + 1) + " needed)")
+                                            .c_str()));
   EXPECT_EQ(this->engine->configs().size(), 1u);
   largest++;
   EXPECT_GT(this->engine->add_automation(named(), &error), 0u) << error;
@@ -2451,12 +2462,19 @@ TEST_F(Storage, AFileNoBlockCanHoldIsLeftOnFlash) {
   EXPECT_EQ(this->engine->configs().size(), 0u);
   EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
   EXPECT_EQ(this->read("a_press.json"), PRESS_RELAY_1);
+  // The log has the figures the check refused it on (#452).
+  EXPECT_TRUE(log().has(
+      log().warnings,
+      ("'a_press.json' left on flash: not enough free memory (" + std::to_string(static_cast<unsigned>(SIZE_MAX)) +
+       " bytes free, " + std::to_string(LOAD_HEAP_FLOOR_BYTES) + " needed; largest block " +
+       std::to_string(LOAD_HEAP_FLOOR_BLOCK - 1) + ", " + std::to_string(LOAD_HEAP_FLOOR_BLOCK) + " needed)")
+          .c_str()));
 }
 
-// What the heap looks like at boot on the bench with no rules: enough for the floor and a few
-// dozen small rules, in blocks of up to 108 KiB.
-static constexpr size_t BENCH_BOOT_FREE = 188 * 1024;
-static constexpr size_t BENCH_BOOT_BLOCK = 108 * 1024;
+// What the heap looks like at boot on the bench with no rules, as the engine reads it: enough for
+// the floor and a few dozen small rules, in blocks of up to 108 KiB.
+static constexpr size_t BENCH_BOOT_FREE = 168460;
+static constexpr size_t BENCH_BOOT_BLOCK = 110592;
 // The engine's ceiling on a rule file, which a save also keeps to.
 static constexpr size_t RULE_FILE_BYTES = 16384;
 
@@ -2813,6 +2831,31 @@ TEST_F(Storage, TheFloorCountsTheBuildsStillToCome) {
   // The third was read and let go once its build did not fit: its file is as it was, as the fourth's.
   EXPECT_EQ(this->read("r3.json"), texts[2]);
   EXPECT_EQ(this->read("r4.json"), texts[3]);
+  // The third is logged with the figures its check read and the builds it needed room for; the
+  // fourth, left after it, without (#452).
+  EXPECT_TRUE(
+      log().has(log().warnings, ("'r3.json' left on flash: not enough free memory (" +
+                                 std::to_string(LOAD_HEAP_FLOOR_BYTES + 2 * built + built / 2) + " bytes free, " +
+                                 std::to_string(LOAD_HEAP_FLOOR_BYTES + 3 * built) + " needed; ")
+                                    .c_str()));
+  EXPECT_TRUE(log().has(log().warnings, "'r4.json' left on flash: not enough free memory"));
+  EXPECT_FALSE(log().has(log().warnings, "'r4.json' left on flash: not enough free memory ("));
+}
+
+// A parse the heap cannot take is refused with the figures in the log (#452).
+TEST_F(Storage, AParseTheHeapCannotTakeSaysHowShortItIs) {
+  boot();
+  JsonDocument doc;
+  ASSERT_EQ(deserializeJson(doc, PRESS_RELAY_1), DeserializationError::Ok);
+  const RuleCounts counts = RuleCounts::of(doc.as<JsonObjectConst>());
+  size_t free = counts.parse_bytes() - 1;
+  this->engine->heap = [&free]() { return HeapRoom{free, SIZE_MAX}; };
+  EXPECT_FALSE(this->engine->has_block_to_parse(counts));
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to read a rule (" + std::to_string(free) +
+                                         " bytes free, " + std::to_string(counts.parse_bytes()) + " needed; ")
+                                            .c_str()));
+  free++;
+  EXPECT_TRUE(this->engine->has_block_to_parse(counts));
 }
 
 // The floors are kept on what heap_bytes counts: each part a rule holds on the heap adds to it.

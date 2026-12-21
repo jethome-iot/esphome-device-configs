@@ -45,10 +45,12 @@ static constexpr size_t NAME_MAX_LENGTH = 48;
 /// check's TLS session (the figures schedules measured for its documents without PSRAM).
 static constexpr size_t LOAD_HEAP_FLOOR_BYTES = 130 * 1024;
 static constexpr size_t LOAD_HEAP_FLOOR_BLOCK = 40 * 1024;
-/// Internal RAM a save leaves: what the services leave after a boot that loaded rules up to its
-/// floor (on the bench, about 98 KiB after 54 rules of 339 bytes), so what a save keeps the next
-/// boot loads.
-static constexpr size_t SAVE_HEAP_KEEP_BYTES = 98 * 1024;
+/// Internal RAM a save leaves, as heap_() reads it. Measured with MQTT and a load of API, /events,
+/// HTTP and Modbus TCP clients, rules of about 350 bytes: 58 240 bytes free before a save at 30
+/// rules idle, 55 276 under load, where the boot's floor stops. 60 KiB stops a save a few rules
+/// before the boot would, so what a save keeps the next boot loads, and leaves a stalled broker
+/// room: its lowest point at 30 rules was about 7.7 KB.
+static constexpr size_t SAVE_HEAP_KEEP_BYTES = 60 * 1024;
 /// A save holds the config, the rule built from it and the document its file is written from.
 static constexpr size_t SAVE_HEAP_FACTOR = 3;
 
@@ -198,8 +200,11 @@ class AutomationStorage : public Component {
   // Internal RAM that new and std::string draw on. A seam: the tests stand in a heap that runs short.
   virtual HeapRoom heap_() const;
   // Before a file is read and after: the floor above what the rules loaded so far will build.
-  bool has_room_to_load_(size_t to_build) const;
-  void leave_on_flash_(const std::string &filename);
+  // `seen`, when given, is the heap the check read.
+  bool has_room_to_load_(size_t to_build, HeapRoom *seen = nullptr) const;
+  // `seen` is the heap a check that refused it read, to log against what it needed; null for a file
+  // left after an earlier one was.
+  void leave_on_flash_(const std::string &filename, const HeapRoom *seen = nullptr, size_t to_build = 0);
   // Drops from both lists of files not loaded those no longer in the folder.
   void prune_not_loaded_();
   // Both take the config out of what they are given once its checks pass.

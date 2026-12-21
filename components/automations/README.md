@@ -231,8 +231,9 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   what the rules loaded so far will take once built, and a 40 KiB block, for the services that set
   up after the rules, the TLS session of the update check among them. Past that, the rest of the
   files stay on flash, not loaded and not changed, whatever their size; none of their rules runs.
-  The log names each file, `dump_config` counts them, and the editor's `list` and `export` name
-  them under `not_loaded`. A file that is empty or over 16 KiB is refused whole without being read,
+  The log names each file, and for the first the free memory, what it needed and the largest
+  block; `dump_config` counts them, and the editor's `list` and `export` name them under
+  `not_loaded`. A file that is empty or over 16 KiB is refused whole without being read,
   and holds back no other.
 - **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
   its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
@@ -262,27 +263,28 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   for all the config takes, its cron triggers' fields and its climate actions with the lists, on
   any save as well. At the limits the config's lists
   take 14.5 KiB and the rule's 13.5 KiB.
-- **A save**, an add or an update that grows the rule, is refused unless 98 KiB stay free above
+- **A save**, an add or an update that grows the rule, is refused unless 60 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
-  its file is written from), less what the rule it replaces frees. 98 KiB is what the services leave
-  after a boot that loaded rules up to its floor: what a save keeps, the next boot loads. An update
-  that holds no more than the rule it replaces takes no room, so switching a rule off or cutting it
-  down is never refused for the 98 KiB; its file is still written first, and a document the memory
-  cannot hold refuses it then (see the API below). The reason is `Not enough free memory on the
-  device to save this rule`.
+  its file is written from), less what the rule it replaces frees. 60 KiB stops saves a few rules
+  before the boot's floor would stop loading them, so what a save keeps, the next boot loads, with
+  room left for a broker that stops reading. An update that holds no more than the rule it replaces
+  takes no room, so switching a rule off or cutting it down is never refused for the 60 KiB; its
+  file is still written first, and a document the memory cannot hold refuses it then (see the API
+  below). The reason is `Not enough free memory on the device to save this rule`, and the log has
+  a warning with the free memory, what the save needed and the largest block.
 
-What the rules take, measured on a JXD-R6-E1ETH-LCD with rules of 339 bytes and an API client, an
-`/events` stream and a dashboard poll connected (bytes of internal RAM):
+What the rules take, measured on a JXD-R6-E1ETH-LCD with MQTT on, rules of about 350 bytes, and
+API, `/events`, HTTP and Modbus TCP clients connected (bytes of the internal RAM `new` draws on):
 
-| Rules | Free / largest block once they are loaded | Free / largest block / least free 5 minutes later |
-| --- | --- | --- |
-| 0 | 188 300 / 110 592 | 168 448 / 110 592 / 108 404 |
-| 32 | 157 620 / 110 592 | 127 348 / 59 392 / 73 304 |
-| 64 | 126 992 / 110 592 | 88 120 / 34 816 / 38 392 |
-| 96 | 90 868 / 86 016 | 47 112 / 29 696 / 32 264 |
+| Rules | Free / largest block once they are loaded | Free / largest block / least free a minute later | Free before a save, idle / under load |
+| --- | --- | --- | --- |
+| 0 | 168 460 / 110 592 | 89 684 / 81 920 / 39 912 | 93 172 / 86 408 |
+| 10 | 159 208 / 110 592 | 75 632 / 53 248 / 43 108 | 80 940 / 74 164 |
+| 20 | 150 052 / 110 592 | 66 748 / 45 056 / 29 712 | 71 132 / 65 984 |
+| 30 | 140 760 / 110 592 | 52 216 / 26 624 / 13 736 | 58 240 / 55 276 |
 
-A rule of that size takes about 1 000 bytes as it loads and about 1 260 once the services run: the
-boot loads about 54 of them, and a save stops at about as many, with 98 KiB left free.
+A rule of that size takes about 920 bytes as it loads and about 1 250 once the services run: the
+boot loads 30 of them, and a save stops at about 26 idle or 22 under load, with 60 KiB left free.
 
 Each rule's config sits in a block of its own, so adding one never needs a block for all of them.
 
