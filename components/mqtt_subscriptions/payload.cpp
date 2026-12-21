@@ -8,7 +8,7 @@
 namespace esphome::mqtt_subscriptions {
 
 static const char *const TOO_LARGE = "message over 2 KiB";
-const char *const NO_ROOM = "too little memory to read it";
+const char *const NO_ROOM = "low on memory";
 
 const JsonDocument *Message::json() {
   if (!this->parsed_) {
@@ -278,7 +278,7 @@ TextReading read_text(Message &message, const std::string &json_path) {
   if (!utf8_valid(text))
     return {{}, "not UTF-8"};
   text.resize(utf8_cut(text, TEXT_MAX));
-  return {text, ""};
+  return {std::move(text), ""};
 }
 
 }  // namespace esphome::mqtt_subscriptions

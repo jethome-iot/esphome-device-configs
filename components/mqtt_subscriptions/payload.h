@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include "esphome/core/optional.h"
@@ -16,24 +17,27 @@ static constexpr size_t PAYLOAD_MAX = 2048;
 static constexpr size_t RAW_MAX = 64;
 static constexpr size_t TEXT_MAX = 255;
 // A slot's error for a message whose copy would not fit the largest free block: std::string and
-// std::vector abort without one, so the message is not read and the slot keeps its value.
+// std::vector abort without one, so the message is not read and the slot keeps its value. Short
+// enough for std::string's own buffer, so saying so takes no block either.
 extern const char *const NO_ROOM;
 
 // One message as every slot on its topic reads it: the JSON is parsed once, by the first slot
-// that has a path. `room` is the largest block a copy of its text may take.
+// that has a path. `room` gives the largest free block now: asked at each copy, after the parse
+// and the slots before have taken theirs.
 class Message {
  public:
-  explicit Message(const std::string &payload, size_t room = SIZE_MAX) : payload_(payload), room_(room) {}
+  explicit Message(const std::string &payload, std::function<size_t()> room = nullptr)
+      : payload_(payload), room_(std::move(room)) {}
 
   const std::string &payload() const { return this->payload_; }
   // The parsed payload, nullptr when it is not JSON.
   const JsonDocument *json();
   // Whether a string of `size` bytes and its nul fit the room.
-  bool fits(size_t size) const { return size < this->room_; }
+  bool fits(size_t size) const { return !this->room_ || size < this->room_(); }
 
  protected:
   const std::string &payload_;
-  size_t room_;
+  std::function<size_t()> room_;
   std::unique_ptr<Document> document_;
   bool parsed_{false};
 };
