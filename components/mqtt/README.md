@@ -9,9 +9,9 @@ below.
 
 ## Source
 
-ESPHome 2026.11.0, the version this repository pins (`requirements.txt`):
-<https://github.com/esphome/esphome/tree/2026.11.0/esphome/components/mqtt>, tag commit
-`1feda1bcaa861a5f2e933f2c65d599e44f4b132b`. The files as copied, byte for byte:
+ESPHome 2026.11.3, the version this repository pins (`requirements.txt`):
+<https://github.com/esphome/esphome/tree/2026.11.3/esphome/components/mqtt>, tag commit
+`f8a417f03cf2f160e79df368782e69294d34527e`. The files as copied, byte for byte:
 
 | File | SHA-256 |
 | --- | --- |

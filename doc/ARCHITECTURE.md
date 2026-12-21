@@ -302,12 +302,12 @@ so are its listener and the one that turns away a client past the limit.
 - `boards/jxd-cpu-e1eth.yaml` gives the loop task 12288 B (`loop_task_stack_size`) because
   upstream's `web_server_idf` builds each state event for an `/events` client on the stack of
   whatever changed the state (`AsyncEventSourceResponse::send_json_()` and `prepare_json_()`,
-  frames of 1072 B and 2448 B in 2026.10.2 and 2026.11.0), and rules set each other off 8 deep
-  before `automations` cuts them. In QEMU with an `/events` and an API client that takes 8401 B
-  from a REST switch request, 8609 B from Run now and 9441 B from a Modbus coil write (#345),
-  the deepest of the entries #328 measured, the panel, the menu, bindings and virtual inputs
-  included; on 2026.11.0 Run now and the coil write took the same, and the REST chain reached
-  the same depth. A bump measures those three again; #354 is to bring the means into the tree.
+  frames of 1072 B and 2448 B from 2026.10.2 through 2026.11.3), and rules set each other off 8
+  deep before `automations` cuts them. In QEMU with an `/events` and an API client that takes
+  8529 B from a REST switch request, 8737 B from Run now and 9569 B from a Modbus coil write on
+  2026.11.3 (#345; 8529 B, 8885 B and 9749 B on 2026.11.0, the same tree), the deepest of the
+  entries #328 measured, the panel, the menu, bindings and virtual inputs included. A bump
+  measures those three again; #354 is to bring the means into the tree.
   The same 12288 B is `MIN_LOOP_TASK_STACK_SIZE` in `components/automations`, below which the
   build warns: its final validation reads `esp32: framework: advanced: loop_task_stack_size`
   from the validated config and takes 8192, upstream's default for that key, when it is absent;
