@@ -12,6 +12,9 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "param_table.h"
+#ifdef USE_MQTT_SUBSCRIPTIONS
+#include "esphome/components/mqtt_subscriptions/mqtt_subscriptions.h"
+#endif
 #ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
 #endif
@@ -105,13 +108,32 @@ static std::string not_celsius(const std::string &who, const sensor::Sensor &sen
   return who + " reports " + (unit.empty() ? std::string("no unit") : std::string(unit.c_str(), unit.size())) +
          ", not °C";
 }
+
+static std::string not_device_sensor(const std::string &who) {
+  return who + " is an MQTT subscription, which a thermostat does not run on";
+}
 #endif
 
+bool is_mqtt_subscription(const EntityBase &entity) {
+#ifdef USE_MQTT_SUBSCRIPTIONS
+  const auto *subs = mqtt_subscriptions::global_mqtt_subscriptions;
+  return subs != nullptr && subs->owns(&entity);
+#else
+  (void) entity;
+  return false;
+#endif
+}
+
 // For the editor: why `sensor`, found on the device, cannot feed a thermostat; "" when it can.
-static std::string unit_refusal(const sensor::Sensor *sensor) {
+static std::string sensor_refusal(const sensor::Sensor *sensor) {
 #ifdef USE_SENSOR
-  if (sensor != nullptr && !reports_celsius(*sensor))
-    return not_celsius("\"" + sensor->get_name_progmem().ram_ref().str() + "\"", *sensor);
+  if (sensor == nullptr)
+    return "";
+  const std::string who = "\"" + sensor->get_name_progmem().ram_ref().str() + "\"";
+  if (is_mqtt_subscription(*sensor))
+    return not_device_sensor(who);
+  if (!reports_celsius(*sensor))
+    return not_celsius(who, *sensor);
 #else
   (void) sensor;
 #endif
@@ -126,6 +148,10 @@ static sensor::Sensor *find_input(const std::string &sensor_id, std::string *err
     return nullptr;
   }
 #ifdef USE_SENSOR
+  if (is_mqtt_subscription(*sensor)) {
+    *error = not_device_sensor("sensor '" + sensor_id + "'");
+    return nullptr;
+  }
   if (!reports_celsius(*sensor)) {
     *error = not_celsius("sensor '" + sensor_id + "'", *sensor);
     return nullptr;
@@ -442,8 +468,9 @@ std::string ClimateHub::holder_of(const switch_::Switch *sw) const {
 float ClimateHub::sensor_reading(const std::string &sensor_object_id) const {
 #ifdef USE_SENSOR
   sensor::Sensor *sensor = find_sensor(sensor_object_id);
-  // Shown as a room temperature, so only a number in °C.
-  if (sensor != nullptr && sensor->has_state() && reports_celsius(*sensor) && std::isfinite(sensor->state))
+  // Shown as a room temperature, so only a number in °C, from a sensor a thermostat may run on.
+  if (sensor != nullptr && sensor->has_state() && reports_celsius(*sensor) && !is_mqtt_subscription(*sensor) &&
+      std::isfinite(sensor->state))
     return sensor->state;
 #endif
   return NAN;
@@ -1398,7 +1425,7 @@ bool ClimateHub::check_entities_(const ClimateConfig &config, std::string *error
     *error = "No sensor \"" + config.sensor_id + "\" on this device";
     return false;
   }
-  *error = unit_refusal(sensor);
+  *error = sensor_refusal(sensor);
   if (!error->empty())
     return false;
   for (const OutputConfig *out : {&config.heat, &config.cool}) {
@@ -1414,9 +1441,9 @@ bool ClimateHub::check_entities_(const ClimateConfig &config, std::string *error
 // does. A unit never changes, and a held relay is the holder's to give up. A relay an enabled
 // thermostat waits for is reserved for it the same way, so no two enabled ones share a relay.
 bool ClimateHub::check_savable_(const ClimateConfig &config, Result *result) const {
-  const std::string unit = unit_refusal(find_sensor(config.sensor_id));
-  if (!unit.empty()) {
-    *result = failure(400, unit);
+  const std::string refusal = sensor_refusal(find_sensor(config.sensor_id));
+  if (!refusal.empty()) {
+    *result = failure(400, refusal);
     return false;
   }
   std::string relay_id;

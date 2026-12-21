@@ -7,7 +7,9 @@ and the web server show it and set its mode and target like any other. Thermosta
 created, changed, started, stopped and removed while the device runs, over HTTP under
 `/climate-editor/api` or from a lambda; a file written into their folder by hand is picked up
 at the next boot. The file format and the C++ API are in
-[components/climate_hub/README.md](../components/climate_hub/README.md).
+[components/climate_hub/README.md](../components/climate_hub/README.md). An MQTT subscription is
+no thermostat's sensor: a value the broker keeps comes back after every reconnect as though it
+were a new reading ([#447](https://github.com/jethome-iot/esphome-device-configs/issues/447)).
 
 ## What a thermostat does
 

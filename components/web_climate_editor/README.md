@@ -128,8 +128,9 @@ The refusals come in this order, and the first one a document meets is the answe
    extra spaces (`Кухня` and `КУХНЯ` are one name; `Room 1` and `Room_1` are two, and so are
    `Кухня` and `Ванна`), and on a
    create for a name whose every id is taken by a file in the folder;
-4. for an enabled thermostat, `400` when its sensor does not report °C
-   (`"Uptime" reports s, not °C`), then `409` when a running thermostat holds its relay:
+4. for an enabled thermostat, `400` when its sensor is an MQTT subscription
+   (`"Outdoor" is an MQTT subscription, which a thermostat does not run on`, #447) or does not
+   report °C (`"Uptime" reports s, not °C`), then `409` when a running thermostat holds its relay:
    `"Relay 1" is already driven by "Living Room"`, and then when another enabled thermostat that
    waits names it: `"Relay 1" is reserved by "Attic", which is enabled and waits to start`. A
    relay the thermostat holds already is never refused;
@@ -149,7 +150,9 @@ It starts at the next boot that finds what it names, or at a Save or an `enable`
 there. The same `warning` comes, as `not started: no free climate entity`, if no climate entity
 is free. Until it starts or is stopped, `list` and `status` show it enabled, not running and with
 no fault, with the latest reason in `waiting`. One the boot left waiting shows there too, and the
-boot has two reasons more: a sensor not in °C (`not started: sensor 'uptime' reports s, not °C`)
+boot has three reasons more: a sensor not in °C (`not started: sensor 'uptime' reports s, not °C`),
+an MQTT subscription for a sensor
+(`not started: sensor 'outdoor' is an MQTT subscription, which a thermostat does not run on`)
 and a relay another thermostat holds (`not started: relay 'relay_1' is held by 'living-room'`),
 which only files written by hand or a restore bring about.
 

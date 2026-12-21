@@ -159,6 +159,9 @@ Renaming a subscription makes a new entity: Home Assistant and the automations t
 one lose it, and so do a relay bound to it and a virtual input following it, until they are
 pointed at the new name.
 
+A Number subscription cannot be a thermostat's sensor: a value the broker keeps comes back after
+every reconnect as though it were a new reading ([#447](https://github.com/jethome-iot/esphome-device-configs/issues/447)).
+
 ### When it applies
 
 - A saved subscription applies after the next reboot, through the same **Reboot now**. A change

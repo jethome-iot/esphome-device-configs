@@ -1084,8 +1084,8 @@ paths:
       summary: The sensors and relays a thermostat may name.
       description: >-
         Internal entities and config switches are left out, and so is a sensor
-        that does not report °C, which no thermostat runs on. Each switch says
-        which running thermostat holds it.
+        that does not report °C or is an MQTT subscription, which no thermostat
+        runs on. Each switch says which running thermostat holds it.
       responses:
         "200":
           description: Entities by domain.
@@ -1214,6 +1214,10 @@ components:
               value:
                 success: false
                 error: '"Uptime" reports s, not °C'
+            subscription:
+              value:
+                success: false
+                error: '"Outdoor" is an MQTT subscription, which a thermostat does not run on'
             preset:
               value:
                 success: false
@@ -1823,7 +1827,9 @@ components:
         sensor_id:
           type: string
           maxLength: 120
-          description: The object id of a temperature sensor that reports °C.
+          description: >-
+            The object id of a temperature sensor that reports °C and is no
+            MQTT subscription.
         update_interval_s:
           type: number
         heat:
@@ -2157,6 +2163,7 @@ components:
         - ""
         - "not started: sensor 'temp_3' not found"
         - "not started: sensor 'uptime' reports s, not °C"
+        - "not started: sensor 'outdoor' is an MQTT subscription, which a thermostat does not run on"
         - "not started: relay 'relay_9' not found"
         - "not started: relay 'relay_1' is held by 'living-room'"
         - "not started: no free climate entity"

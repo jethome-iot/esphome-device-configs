@@ -71,6 +71,8 @@ class MqttSubscriptions : public Component {
   // task, and answers 503 without it.
   bool room_to_answer() const;
   size_t max_slots() const { return this->max_slots_; }
+  /// Whether `entity` is one of the slots this boot runs.
+  bool owns(const EntityBase *entity) const { return this->is_ours_(entity); }
 
   // --- Loop task; slots 0-based, out of range is off and empty ---
   // Has an entity this boot.
