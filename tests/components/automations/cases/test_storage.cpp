@@ -2184,11 +2184,14 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   this->engine->heap = [&]() { return HeapRoom{free, largest}; };
 
   std::string error;
+  log().clear();
   EXPECT_EQ(this->engine->add_automation(std::move(first), &error), 0u);
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
   EXPECT_TRUE(this->files().empty());
   EXPECT_EQ(this->engine->configs().size(), 0u);
-  // The log says how short it was.
+  // The log says how short it was, in one warning and no error besides.
+  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
+  EXPECT_EQ(log().count(log().errors, "not enough free memory"), 0u);
   EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(need - 1) +
                                          " bytes free, " + std::to_string(need) + " needed; largest block " +
                                          std::to_string(static_cast<unsigned>(SIZE_MAX)) + ", ")
@@ -2204,8 +2207,11 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   AutomationConfig grown = this->rule(PRESS_RELAY_1);
   grown.actions.resize(8);
   error.clear();
+  log().clear();
   EXPECT_FALSE(this->engine->update_automation(id, std::move(grown), &error));
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
+  EXPECT_EQ(log().count(log().errors, "not enough free memory"), 0u);
   EXPECT_EQ(this->read("input_press.json"), written);
   // One that holds no more than the rule it replaces takes no room, as for a schedule.
   AutomationConfig off = this->rule(PRESS_RELAY_1);
@@ -2912,7 +2918,9 @@ TEST_F(Storage, AParseTheHeapCannotTakeSaysHowShortItIs) {
   size_t free = counts.parse_bytes() - 1;
   size_t largest = SIZE_MAX;
   this->engine->heap = [&free, &largest]() { return HeapRoom{free, largest}; };
+  log().clear();
   EXPECT_FALSE(this->engine->has_block_to_parse(counts));
+  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
   EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to read a rule (" + std::to_string(free) +
                                          " bytes free, " + std::to_string(counts.parse_bytes()) + " needed; ")
                                             .c_str()));
