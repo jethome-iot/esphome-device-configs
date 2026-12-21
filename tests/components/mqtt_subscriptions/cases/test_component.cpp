@@ -619,8 +619,8 @@ TEST_F(ComponentTest, AReadThatWouldRunShortOfMemoryIsPutOff) {
   EXPECT_TRUE(doc["slots"][0]["pending"].as<bool>());
 }
 
-// The largest free block counts as well as the total: the text is read into one block. One slot,
-// so the slots' vector takes less than the text.
+// The largest free block counts as well as the total: the text is read into one block, and the
+// slots' vector is made beside it. One slot, so the text is the larger of the two.
 TEST_F(ComponentTest, AReadNeedsOneBlockAsLargeAsTheFile) {
   this->plant({outdoor()});
   TestSubscriptions &s = this->boot([](TestSubscriptions &s) { s.set_max_slots(1); });
@@ -630,9 +630,10 @@ TEST_F(ComponentTest, AReadNeedsOneBlockAsLargeAsTheFile) {
   struct stat st;
   ASSERT_EQ(stat(this->file().c_str(), &st), 0);
   ASSERT_GT(static_cast<size_t>(st.st_size), s.slots_block_());
-  s.heap.largest = static_cast<size_t>(st.st_size);  // one byte short of the text and its NUL
+  const size_t both = static_cast<size_t>(st.st_size) + 1 + s.slots_block_() + 2 * s.BLOCK_OVERHEAD;
+  s.heap.largest = both - 1;
   EXPECT_EQ(this->get()["file_error"], "unavailable");
-  s.heap.largest = static_cast<size_t>(st.st_size) + 1;
+  s.heap.largest = both;
   EXPECT_TRUE(this->get()["file_error"].isNull());
 }
 
@@ -705,17 +706,20 @@ TEST_F(ComponentTest, AReadWantsAPsramBlockForTheLongestString) {
 }
 
 // std::vector aborts where no block holds every slot, however short the file and however much
-// is free in pieces.
+// is free in pieces; the text is held beside it, so one block has to take both when no other
+// takes either.
 TEST_F(ComponentTest, AReadAndASaveWantABlockForTheSlotsVector) {
   TestSubscriptions &s = this->boot();
   const size_t size = 40;
-  ASSERT_GT(s.slots_block_(), size + 1);
-  ASSERT_GT(s.slots_block_(), s.write_text_(size));
-  s.heap.largest = s.slots_block_();
+  const size_t read = size + 1 + s.slots_block_() + 2 * s.BLOCK_OVERHEAD;
+  const size_t write = s.write_text_(size) + s.slots_block_() + 2 * s.BLOCK_OVERHEAD;
+  s.heap.largest = read;
   EXPECT_TRUE(s.room_to_read_(size));
-  EXPECT_TRUE(s.room_to_write_(size));
-  s.heap.largest = s.slots_block_() - 1;
+  s.heap.largest = read - 1;
   EXPECT_FALSE(s.room_to_read_(size));
+  s.heap.largest = write;
+  EXPECT_TRUE(s.room_to_write_(size));
+  s.heap.largest = write - 1;
   EXPECT_FALSE(s.room_to_write_(size));
 }
 

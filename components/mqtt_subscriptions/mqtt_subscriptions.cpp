@@ -425,8 +425,8 @@ bool MqttSubscriptions::room_to_read_(size_t size) const {
   // One string can be as long as the file, and the parser builds it in a node that doubles as it
   // grows: up to twice its length before it is cut to size.
   const bool psram = psram_takes(heap, READ_DOCUMENT_PER_BYTE * size, 2 * size + 1);
-  // The text and the slots' vector each in one block.
-  return heap.largest >= std::max(size + 1, this->slots_block_()) &&
+  // The text, then the slots' vector beside it: one block holds both, else two smaller ones do.
+  return heap.largest >= size + 1 + this->slots_block_() + 2 * BLOCK_OVERHEAD &&
          heap.free >= this->read_need_(size, psram) + HEAP_FLOOR;
 }
 
@@ -448,8 +448,8 @@ size_t MqttSubscriptions::write_need_(size_t size, bool psram) const {
 bool MqttSubscriptions::room_to_write_(size_t size) const {
   const Heap heap = this->heap_();
   const bool psram = psram_takes(heap, WRITE_DOCUMENT_FIXED + size);
-  // The text in one piece, and the copy of the slots' vector in one.
-  return heap.largest >= std::max(write_text_(size), this->slots_block_()) &&
+  // The copy of the slots' vector, then the text beside it, as a read's.
+  return heap.largest >= write_text_(size) + this->slots_block_() + 2 * BLOCK_OVERHEAD &&
          heap.free >= this->write_need_(size, psram) + HEAP_FLOOR;
 }
 
@@ -715,19 +715,22 @@ MqttSubscriptions::Result MqttSubscriptions::post(JsonObjectConst body, std::str
 
   if (this->storage_ == nullptr || !this->storage_->is_mounted())
     return answer(Result::STORAGE, "Storage unavailable");
-  // Read, change one slot, write: a restore or a hand edit since the last look is kept.
-  const SlotFile file = this->read_file_(true);
-  if (file.status == SlotFile::Status::FAILED && this->short_of_memory_)
-    return answer(Result::LOW_MEMORY, LOW_MEMORY);
-  if (file.status == SlotFile::Status::FAILED)
-    return answer(Result::STORAGE, "Storage unavailable");
-  // What the next boot would run, whatever this save comes to.
-  this->take_saved_(file);
-  // Broken and not renamed aside: the write would replace the bytes the rename is there to keep.
-  if (file.status == SlotFile::Status::UNREADABLE && this->file_status_ == SlotFile::Status::UNREADABLE)
-    return answer(Result::STORAGE, "Storage unavailable");
-  if (file.status == SlotFile::Status::NEWER)
-    return answer(Result::NEWER_FILE, "The subscriptions file was written by newer firmware; it is left as it is");
+  // Read, change one slot, write: a restore or a hand edit since the last look is kept. What was
+  // read goes before the slots are copied, so its vector and the copy are never both held.
+  {
+    const SlotFile file = this->read_file_(true);
+    if (file.status == SlotFile::Status::FAILED && this->short_of_memory_)
+      return answer(Result::LOW_MEMORY, LOW_MEMORY);
+    if (file.status == SlotFile::Status::FAILED)
+      return answer(Result::STORAGE, "Storage unavailable");
+    // What the next boot would run, whatever this save comes to.
+    this->take_saved_(file);
+    // Broken and not renamed aside: the write would replace the bytes the rename is there to keep.
+    if (file.status == SlotFile::Status::UNREADABLE && this->file_status_ == SlotFile::Status::UNREADABLE)
+      return answer(Result::STORAGE, "Storage unavailable");
+    if (file.status == SlotFile::Status::NEWER)
+      return answer(Result::NEWER_FILE, "The subscriptions file was written by newer firmware; it is left as it is");
+  }
   // The write copies the slots and builds the whole text: put it off rather than run out.
   const size_t estimate = (this->seen_.exists ? static_cast<size_t>(this->seen_.size) : 0) + SLOT_TEXT_MAX;
   if (!this->room_to_write_(estimate)) {
