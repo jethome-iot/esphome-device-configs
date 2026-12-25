@@ -72,7 +72,7 @@ made again.
 | POST | `save` | A rule as a JSON body; `id` absent or `0` creates, an existing `id` replaces that rule, renamed or not. Answers `{"success": true, "message", "id"}` on create, `{"success": true, "message", "persisted"}` on update: `persisted` is false, and the message says the rule comes back under its old name at the next boot, when a rename left its old file neither removed nor blanked |
 | POST | `delete?id=` | Removes the rule and its file. Answers `{"success": true, "message", "persisted"}`; `persisted` is false, and the message says the rule comes back at the next boot, when its file could be neither removed nor blanked. `Failed to delete automation` when the engine refuses |
 | POST | `run?id=` | Plays the rule's actions now, skipping its triggers and its condition, enabled or not; a rule with a `condition` trigger plays the branch its condition gives now. Answers `{"success": true, "message": "Automation started"}` once the run has started; `409` when it cannot |
-| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created. A rule the boot left on flash, for lack of memory or past the limits, is not in it: its file stays on the device, and `not_loaded` names it as the list does |
+| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created; `save` takes them up to 32 rules, so a device that kept more exports more than it takes back. A rule the boot left on flash, for lack of memory or past the limits, is not in it: its file stays on the device, and `not_loaded` names it as the list does |
 | GET | `entities` | `{"binary_sensors", "sensors", "switches"}`, each `[{"object_id", "name"}, ...]`, sensors with `"unit"`; internal entities and config switches are left out. `"climates"`: the thermostats, `[{"id", "name", "presets": [{"key", "name"}, ...]}, ...]`, by the id and keys a climate action names; empty on a firmware without them |
 | GET | `schema` | The trigger, condition and action types and subtypes and the cron presets the engine parses, for an editor's menus, and `name_max_length`, the most characters a rule's name may have. The `climate` action only on a firmware with thermostats (`climate_hub`) |
 | POST | `reboot` | Answers, then `App.safe_reboot()` |
@@ -101,7 +101,7 @@ device to save this rule`, and so is one whose lists no block of the memory hold
 that the free memory cannot read; an update that holds no more than the rule it replaces takes no
 room, but still needs that block and that memory. An
 add while files the boot left for lack of memory wait on flash (`not_loaded` in the list names
-them with the files past the limits, which do not hold back an add but count toward the 32 rules),
+them with the files past the limits, which only count toward the 32 rules),
 or an update that renames the rule to another file, which the next boot could leave on flash in its
 place, is `507` too, with `N saved rules were not loaded for lack of memory; delete them, or make
 room and restart, before adding or renaming a rule` (`1 saved rule was not loaded …; delete it, …`

@@ -2876,6 +2876,22 @@ TEST_F(Storage, TheRulesPastTheLimitsCountTowardBothRuleLimits) {
       << error;
 }
 
+// The limit is on the two together: neither the rules loaded nor the files past the limits make 32
+// here, and the add is refused until one of them goes.
+TEST_F(Storage, LoadedRulesAndThosePastTheLimitsReachTheAddLimitTogether) {
+  for (unsigned i = 1; i < MAX_RULES_TO_ADD; i++)
+    this->write(("rule_" + std::to_string(i) + ".json").c_str(), numbered_rule(i));
+  this->write("past.json", limits_rule("Past", MAX_TRIGGERS + 1, 0, 0));
+  boot();
+  ASSERT_EQ(this->engine->configs().size(), MAX_RULES_TO_ADD - 1);
+  ASSERT_EQ(this->engine->past_limits().size(), 1u);
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(numbered_rule(50).c_str()), &error), 0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+  ASSERT_TRUE(this->engine->remove_automation(this->id_of("Rule 1")));
+  EXPECT_GT(this->engine->add_automation(this->rule(numbered_rule(50).c_str()), &error), 0u) << error;
+}
+
 // A save needs a block that holds the lists its build takes together, each reserved at its size:
 // one that holds only the longest leaves the next to a heap that may have no room left for it, and
 // new would abort however much is free. An update that does not grow the rule needs it too, as it is

@@ -237,13 +237,15 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   is refused whole without being read, and holds back no other.
 - **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
   its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
-  and `not_loaded` names it with the others. No memory loads it, so it holds back no other file,
-  but it counts toward the 32 rules below. Delete it, or move it out of the folder, as below, or
-  cut it down to the limits over the file API; it loads at the next boot.
+  and `not_loaded` names it with the others. No memory loads it, so the files after it still
+  load, but it counts toward the 32 rules below and the 255 the boot takes. Delete it, or move it
+  out of the folder, as below, or cut it down to the limits over the file API; it loads at the next
+  boot.
 - **An add** is refused once the device has 32 rules, the files past the limits counted: `This
-  device allows 32 automations; delete one to add another`. Deleting a rule or such a file frees a
-  place. The rules there are edited, switched and deleted as ever, and the boot loads up to 255, as
-  the memory allows, so a device that has more than 32 keeps them.
+  device allows 32 automations; delete one to add another`. An add goes through again once fewer
+  than 32 are left, rules and such files together. The rules there are edited, switched and deleted
+  as ever, and the boot loads up to 255, as the memory allows, so a device that has more than 32
+  keeps them.
 - **While files wait on flash** an add or a rename is refused, since the rule would take a place
   before some of them at the next boot, or its own after them: `N saved rules were not loaded for
   lack of memory; delete them, or make room and restart, before adding or renaming a rule`, or
@@ -251,8 +253,9 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   after something else stays in it meanwhile. Deleting rules that run and restarting loads more of
   them. To drop a file that waits, delete it, or move it out of the folder to keep it, with the file
   API (`web_file_browser`), its path below the partition's root; once none waits, an add goes
-  through without a restart. A `.json` file moved or written inside the folder is read at the next
-  boot, in its name's place, so keep it out of the folder; one with another name is not read:
+  through without a restart, up to the 32 rules above. A `.json` file moved or written inside the
+  folder is read at the next boot, in its name's place, so keep it out of the folder; one with
+  another name is not read:
 
   ```sh
   A='--digest -u <user>:<password>'

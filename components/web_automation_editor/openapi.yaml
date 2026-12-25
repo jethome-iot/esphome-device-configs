@@ -324,7 +324,9 @@ paths:
       summary: Every rule in full, as a backup file.
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
-        file rule by rule through `/save`, with the `id` dropped so each is created.
+        file rule by rule through `/save`, with the `id` dropped so each is created;
+        `/save` takes them up to 32 rules, so a device that kept more exports more
+        than it takes back.
         A rule the boot left on flash, for lack of memory or past the engine's
         limits, is not in it: its file stays on the device, and `not_loaded`
         names it. The rule ids are read

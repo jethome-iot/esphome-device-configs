@@ -112,10 +112,11 @@ added or renamed until they are dealt with, by deleting other rules and restarti
 or moving their files over the file API, which takes no restart. The device boots either way.
 
 No rule can be added once there are 32, those on flash past the limits below counted: `This device
-allows 32 automations; delete one to add another`. Of rules of about 350 bytes the device starts
-with all 32 while MQTT is off and with 30 while it is on, when saves are refused for memory from
-about 29 rules, or 23 on a busy device; of larger ones it may start with fewer. A device that
-already has more than 32 keeps them, and they are edited and deleted as before.
+allows 32 automations; delete one to add another`. Measured on a JXD-R6-E1ETH-LCD with rules of
+about 350 bytes, the device starts with all 32 while MQTT is off and with 30 while it is on, when
+saves are refused for memory from about 29 rules, or 23 on a busy device; with larger rules it may
+start with fewer. A device that already has more than 32 keeps them, and they are edited and deleted
+as before.
 
 A rule holds at most 64 triggers, 128 actions and 128 more for when its condition is false, and 64
 conditions, every group and member counted, so that no list of it needs a larger piece of memory

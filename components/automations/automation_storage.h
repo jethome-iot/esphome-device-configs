@@ -37,7 +37,8 @@ enum class RunResult : uint8_t {
 /// a rule had before the limit is cut to it at boot.
 static constexpr size_t NAME_MAX_LENGTH = 48;
 /// The rules an add stops at, those past the rule limits counted: about what the boot's floor loads
-/// of rules of 350 bytes (#452). The boot loads more, so a device that has more keeps them.
+/// of rules of 350 bytes (#452). The boot takes up to 255 files, as the memory allows, so a device
+/// that has more keeps them.
 static constexpr size_t MAX_RULES_TO_ADD = 32;
 
 // The rules live in internal RAM: malloc and new never reach PSRAM in this firmware. These keep the
@@ -118,7 +119,8 @@ class AutomationStorage : public Component {
   const std::vector<std::string> &left_on_flash();
   /// The files the boot left on flash because their rule is past MAX_TRIGGERS, MAX_ACTIONS or
   /// MAX_CONDITIONS, less those deleted or moved out of the folder since: none of their rules runs,
-  /// whatever the heap, and they hold back nothing but a place among the MAX_RULES_TO_ADD. Loop task.
+  /// whatever the heap, and all they take is a place among the MAX_RULES_TO_ADD and the boot's 255.
+  /// Loop task.
   const std::vector<std::string> &past_limits();
   /// Both, in name order. Loop task.
   std::vector<std::string> not_loaded();
