@@ -461,20 +461,21 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         }
         // The device fills the defaults a client leaves out.
         const cfg: AutomationConfig = { ...parsed, id: parsed.id ?? 0, enabled: parsed.enabled ?? true, mode: parsed.mode ?? 'single' }
-        // An id no rule has first, then a name clash by storage key, as the backend checks them.
+        // An id no rule has first, then the rule limit, then a name clash by storage key, as the backend
+        // checks them.
         if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
           return { status: 404, body: { success: false, error: 'Automation not found' } }
-        }
-        if (isNameTaken(cfg.name, cfg.id, automations)) {
-          return {
-            status: 400,
-            body: { success: false, error: `An automation named "${cfg.name}" already exists` }
-          }
         }
         if (cfg.id === 0 && automations.length >= MAX_RULES) {
           return {
             status: 507,
             body: { success: false, error: `This device allows ${MAX_RULES} automations; delete one to add another` }
+          }
+        }
+        if (isNameTaken(cfg.name, cfg.id, automations)) {
+          return {
+            status: 400,
+            body: { success: false, error: `An automation named "${cfg.name}" already exists` }
           }
         }
         // A name the rule already has passes, as on the device.

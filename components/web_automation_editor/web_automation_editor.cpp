@@ -384,7 +384,13 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
         return false;
       }
     } else {
-      // The engine's own refusal, here before the room is weighed: what waits on flash comes first.
+      // The engine's own refusals in its order, here before the room is weighed: a short heap must
+      // not answer for the rule limit, nor for what waits on flash.
+      if (this->storage_->at_rule_limit()) {
+        code = 507;
+        reason = automations::TOO_MANY_RULES;
+        return false;
+      }
       reason = this->storage_->files_wait_reason();
       if (!reason.empty()) {
         code = 507;

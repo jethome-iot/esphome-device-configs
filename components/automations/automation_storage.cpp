@@ -749,8 +749,7 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
     ESP_LOGE(TAG, "Refusing to add '%s': it is past the rule limits", config.name.c_str());
     return 0;
   }
-  // The files past the limits count: cut down to them over the file API, they load at the next boot.
-  if (this->config_storage_.size() + this->past_limits().size() >= MAX_RULES_TO_ADD) {
+  if (this->at_rule_limit()) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
              static_cast<unsigned>(MAX_RULES_TO_ADD));
     if (error != nullptr)
@@ -1699,6 +1698,11 @@ std::vector<std::string> AutomationStorage::not_loaded() {
   std::merge(this->left_on_flash_.begin(), this->left_on_flash_.end(), this->past_limits_.begin(),
              this->past_limits_.end(), std::back_inserter(names));
   return names;
+}
+
+bool AutomationStorage::at_rule_limit() {
+  // The files past the limits count: cut down to them over the file API, they load at the next boot.
+  return this->config_storage_.size() + this->past_limits().size() >= MAX_RULES_TO_ADD;
 }
 
 std::string AutomationStorage::files_wait_reason() {

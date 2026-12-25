@@ -361,21 +361,70 @@ TEST_F(Editor, ASaveTheHeapCannotTakeIsRefused) {
   EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
 }
 
+// Rule `number` as a body for save, with `id` when it updates one.
+static std::string numbered(size_t number, uint32_t id = 0) {
+  return "{" + (id > 0 ? "\"id\":" + std::to_string(id) + "," : std::string()) + R"("name":"Rule )" +
+         std::to_string(number) + R"(","triggers":[{"source":"startup"}]})";
+}
+
+// The editor with as many rules as an add takes, numbered from 1 as their ids.
+class FullEditor : public Editor {
+ protected:
+  void SetUp() override {
+    Editor::SetUp();
+    for (size_t i = 1; i <= automations::MAX_RULES_TO_ADD; i++)
+      ASSERT_EQ(this->create(numbered(i).c_str()), i);
+  }
+
+  static constexpr const char *LIMIT = "This device allows 32 automations; delete one to add another";
+};
+
 // An add past the rule limit is 507 with the limit, as for schedules and thermostats; the rules
 // there are still saved.
-TEST_F(Editor, AnAddPastTheRuleLimitIs507WithTheLimit) {
-  auto body = [](size_t number, const char *id) {
-    return std::string("{") + id + R"("name":"Rule )" + std::to_string(number) +
-           R"(","triggers":[{"source":"startup"}]})";
-  };
-  for (size_t i = 1; i <= automations::MAX_RULES_TO_ADD; i++)
-    ASSERT_GT(this->create(body(i, "").c_str()), 0u) << i;
-  Reply refused = this->post("save", body(automations::MAX_RULES_TO_ADD + 1, ""));
+TEST_F(FullEditor, AnAddIs507WithTheLimit) {
+  Reply refused = this->post("save", numbered(33));
   EXPECT_EQ(refused.code, 507) << refused.body;
-  EXPECT_EQ(refused.error(), "This device allows 32 automations; delete one to add another");
+  EXPECT_EQ(refused.error(), LIMIT);
   EXPECT_EQ(this->files().size(), automations::MAX_RULES_TO_ADD);
-  Reply updated = this->post("save", body(1, R"("id":1,)"));
+  Reply updated = this->post("save", numbered(1, 1));
   EXPECT_EQ(updated.code, 200) << updated.body;
+}
+
+// The limit answers before the files that wait on flash, as in the engine; once a delete frees a
+// place, they answer.
+TEST_F(FullEditor, TheLimitAnswersBeforeTheFilesThatWait) {
+  std::ofstream(this->rules() + "/waits.json") << PORCH_LIGHT;
+  this->engine->leave_on_flash("waits.json");
+  Reply refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+  ASSERT_EQ(this->post("delete?id=1").code, 200);
+  refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), this->engine->files_wait_reason());
+}
+
+// Nor does a short heap answer for the limit: more memory would not let the rule in, so nothing is
+// logged about it either.
+TEST_F(FullEditor, TheLimitAnswersBeforeAShortHeap) {
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  warnings().clear();
+  Reply refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+  EXPECT_TRUE(warnings().empty()) << warnings().front();
+  ASSERT_EQ(this->post("delete?id=1").code, 200);
+  refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), automations::NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(warnings().size(), 1u);
+}
+
+// A name another rule owns is the second thing wrong with an add at the limit.
+TEST_F(FullEditor, TheLimitAnswersBeforeATakenName) {
+  Reply refused = this->post("save", numbered(7));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
 }
 
 // An update that holds no more than the rule it replaces takes no room: a device at its floor can

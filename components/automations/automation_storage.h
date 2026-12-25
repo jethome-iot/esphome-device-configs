@@ -122,6 +122,9 @@ class AutomationStorage : public Component {
   const std::vector<std::string> &past_limits();
   /// Both, in name order. Loop task.
   std::vector<std::string> not_loaded();
+  /// Whether an add is refused with TOO_MANY_RULES: the rules and past_limits() make
+  /// MAX_RULES_TO_ADD. Loop task.
+  bool at_rule_limit();
   /// Why an add or a rename is refused while files wait on flash, "" when none does. Loop task.
   std::string files_wait_reason();
   /// Names collide by their key, the file name before it is cut to fit; `exclude_id` never
