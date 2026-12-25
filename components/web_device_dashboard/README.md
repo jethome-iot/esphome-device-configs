@@ -42,11 +42,12 @@ beside it an [`ntp_servers`](../ntp_servers/README.md), which adds the NTP serve
 [`virtual_inputs`](../virtual_inputs/README.md), which brings `/api/device/virtual-inputs`, and a
 [`meter_settings`](../meter_settings/README.md), which brings `/api/device/meter`.
 
-The **Settings → Network** and **Settings → Modbus** tabs show the entities of the `web_server`
-sorting groups named `Network` and `Modbus`, and the Entities screen leaves those groups out. The
-Entities screen also leaves out `Firmware channel` and `Check for updates` while
-**Settings → Firmware** shows them. The Modbus tab is there when its group has an entity or the
-firmware has a `modbus_map`, which the tab lists beside the settings.
+The **Settings → Network** tab shows the entities of the `web_server` sorting group named
+`Network`, and **Settings → Modbus** those of `Modbus` and `Modbus TCP`, a card for each; the
+Entities screen leaves those groups out. It also leaves out `Firmware channel` and
+`Check for updates` while **Settings → Firmware** shows them. The Modbus tab is there when either
+of its groups has an entity or the firmware has a `modbus_map`, which the tab lists beside the
+settings.
 
 The handler registers on the shared `web_server_base` ahead of `web_server`'s, so `/` is the
 dashboard and `web_server`'s own page is not reachable; its REST routes, `/events` and its
@@ -63,7 +64,8 @@ not the firmware serves them.
 
 `dashboard_index.h` is generated, never edit it. `npm run build` in the dashboard repository
 writes `dist/dashboard_index.h`: copy it here and commit. That repository's Release workflow,
-run by hand, opens the same change as a pull request.
+run by hand, opens the same change as a pull request. The comment at the top of the file names the
+dashboard commit it was built from.
 
 ## REST
 
