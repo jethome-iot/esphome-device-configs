@@ -101,7 +101,7 @@ device to save this rule`, and so is one whose lists no block of the memory hold
 that the free memory cannot read; an update that holds no more than the rule it replaces takes no
 room, but still needs that block and that memory. An
 add while files the boot left for lack of memory wait on flash (`not_loaded` in the list names
-them with the files past the limits, which only count toward the 32 rules),
+them with the files past the limits, which do not wait but count toward the 32 rules),
 or an update that renames the rule to another file, which the next boot could leave on flash in its
 place, is `507` too, with `N saved rules were not loaded for lack of memory; delete them, or make
 room and restart, before adding or renaming a rule` (`1 saved rule was not loaded …; delete it, …`

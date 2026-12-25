@@ -186,7 +186,7 @@ paths:
             boot left on flash for lack of memory wait: the next boot might load
             one of them in its place; or it is an add and the device has 32
             rules. `not_loaded` in `/list` names the files that wait with the
-            files past the rule limits, which only count toward the 32 rules: the
+            files past the rule limits, which do not wait but count toward the 32 rules: the
             reason counts the former, and deleting one of the latter frees a
             place. Nothing changed. An update that holds no more
             than the rule it replaces takes no room, but still needs that block and

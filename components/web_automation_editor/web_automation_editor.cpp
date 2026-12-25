@@ -384,8 +384,8 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
         return false;
       }
     } else {
-      // The engine's own refusals in its order, here before the room is weighed: a short heap must
-      // not answer for the rule limit, nor for what waits on flash.
+      // The engine's own refusals in its order, here before the room to store the rule is weighed:
+      // more room would let the rule past neither. The memory to read it was weighed above.
       if (this->storage_->at_rule_limit()) {
         code = 507;
         reason = automations::TOO_MANY_RULES;

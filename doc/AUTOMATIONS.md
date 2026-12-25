@@ -122,8 +122,8 @@ A rule holds at most 64 triggers, 128 actions and 128 more for when its conditio
 conditions, every group and member counted, so that no list of it needs a larger piece of memory
 than the device keeps. The editor refuses a larger rule with the limit it passes, `More than 64
 triggers`. A rule an older firmware saved past them stays on flash at boot and does not run: the
-editor lists its file with the rules left for lack of memory, but it holds back no other rule. Delete
-it, or cut it down to the limits, over the file API.
+editor lists its file with the rules left for lack of memory, but the others still load. It counts
+toward the 32 rules above. Delete it, or cut it down to the limits, over the file API.
 Condition groups nest at most 4 deep, as deep as a rule's file reads back: the editor refuses a
 deeper body as it parses it, `JSON parse error: TooDeep`.
 

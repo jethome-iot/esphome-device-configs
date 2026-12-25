@@ -404,8 +404,8 @@ TEST_F(FullEditor, TheLimitAnswersBeforeTheFilesThatWait) {
   EXPECT_EQ(refused.error(), this->engine->files_wait_reason());
 }
 
-// Nor does a short heap answer for the limit: more memory would not let the rule in, so nothing is
-// logged about it either.
+// Nor does a heap without the room to store the rule answer for the limit: more would not let the
+// rule in, so no memory warning is logged either. The memory to read the rule is weighed before.
 TEST_F(FullEditor, TheLimitAnswersBeforeAShortHeap) {
   this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
   warnings().clear();

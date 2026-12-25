@@ -119,8 +119,8 @@ class AutomationStorage : public Component {
   const std::vector<std::string> &left_on_flash();
   /// The files the boot left on flash because their rule is past MAX_TRIGGERS, MAX_ACTIONS or
   /// MAX_CONDITIONS, less those deleted or moved out of the folder since: none of their rules runs,
-  /// whatever the heap, and all they take is a place among the MAX_RULES_TO_ADD and the boot's 255.
-  /// Loop task.
+  /// whatever the heap. They take a place among the MAX_RULES_TO_ADD and the boot's 255 and keep
+  /// their file names, and hold back no add otherwise. Loop task.
   const std::vector<std::string> &past_limits();
   /// Both, in name order. Loop task.
   std::vector<std::string> not_loaded();
