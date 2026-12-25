@@ -2175,7 +2175,7 @@ TEST_F(Storage, ARelayAThermostatLetsGoTakesTheCurrentResult) {
 TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   // As the engine reads the heap, from the bench's figures: it stops saves a few rules before the
   // boot's floor stops loading them (#452).
-  static_assert(SAVE_HEAP_KEEP_BYTES == 60 * 1024);
+  static_assert(SAVE_HEAP_KEEP_BYTES == 64 * 1024);
   boot();
   AutomationConfig first = this->rule(PRESS_RELAY_1);
   const size_t need = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * first.heap_bytes();
@@ -2190,8 +2190,8 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   EXPECT_TRUE(this->files().empty());
   EXPECT_EQ(this->engine->configs().size(), 0u);
   // The log says how short it was, in one warning and no error besides.
-  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
-  EXPECT_EQ(log().count(log().errors, "not enough free memory"), 0u);
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
   EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(need - 1) +
                                          " bytes free, " + std::to_string(need) + " needed; largest block " +
                                          std::to_string(static_cast<unsigned>(SIZE_MAX)) + ", ")
@@ -2210,8 +2210,8 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   log().clear();
   EXPECT_FALSE(this->engine->update_automation(id, std::move(grown), &error));
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
-  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
-  EXPECT_EQ(log().count(log().errors, "not enough free memory"), 0u);
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
   EXPECT_EQ(this->read("input_press.json"), written);
   // One that holds no more than the rule it replaces takes no room, as for a schedule.
   AutomationConfig off = this->rule(PRESS_RELAY_1);
@@ -2920,7 +2920,8 @@ TEST_F(Storage, AParseTheHeapCannotTakeSaysHowShortItIs) {
   this->engine->heap = [&free, &largest]() { return HeapRoom{free, largest}; };
   log().clear();
   EXPECT_FALSE(this->engine->has_block_to_parse(counts));
-  EXPECT_EQ(log().count(log().warnings, "Not enough free memory"), 1u);
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
   EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to read a rule (" + std::to_string(free) +
                                          " bytes free, " + std::to_string(counts.parse_bytes()) + " needed; ")
                                             .c_str()));

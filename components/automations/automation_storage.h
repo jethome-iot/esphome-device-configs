@@ -45,12 +45,11 @@ static constexpr size_t NAME_MAX_LENGTH = 48;
 /// check's TLS session (the figures schedules measured for its documents without PSRAM).
 static constexpr size_t LOAD_HEAP_FLOOR_BYTES = 130 * 1024;
 static constexpr size_t LOAD_HEAP_FLOOR_BLOCK = 40 * 1024;
-/// Internal RAM a save leaves, as heap_() reads it. Measured with MQTT and a load of API, /events,
-/// HTTP and Modbus TCP clients, rules of about 350 bytes: 58 240 bytes free before a save at 30
-/// rules idle, 55 276 under load, where the boot's floor stops. 60 KiB stops a save a few rules
-/// before the boot would, so what a save keeps the next boot loads, and leaves a stalled broker
-/// room: its lowest point at 30 rules was about 7.7 KB.
-static constexpr size_t SAVE_HEAP_KEEP_BYTES = 60 * 1024;
+/// Internal RAM a save leaves, as heap_() reads it, so that what a save keeps the next boot loads.
+/// Measured with MQTT on and rules of about 350 bytes: keeping 60 KiB, saves stopped at 30 rules
+/// idle and 25 under load, and the boot at 30 too, the 31st file 849 bytes short of its floor. 64 KiB
+/// stops saves a few rules before that.
+static constexpr size_t SAVE_HEAP_KEEP_BYTES = 64 * 1024;
 /// A save holds the config, the rule built from it and the document its file is written from.
 static constexpr size_t SAVE_HEAP_FACTOR = 3;
 
