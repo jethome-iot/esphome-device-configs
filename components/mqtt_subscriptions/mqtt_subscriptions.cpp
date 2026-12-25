@@ -680,7 +680,13 @@ void MqttSubscriptions::write_api_json(JsonObject root) {
     }
     JsonObject status = obj["status"].to<JsonObject>();
     status["state"] = state_key(this->state(i));
-    status["value"] = this->value_text(i);
+    if (run.entity != nullptr && this->active_[i].kind == SlotKind::TEXT_SENSOR) {
+      // From where it is kept: the copy value_text() returns takes a block of up to 256 bytes, and
+      // room_to_answer() asks for none. "" before the first.
+      status["value"] = static_cast<const text_sensor::TextSensor *>(run.entity)->state;
+    } else {
+      status["value"] = this->value_text(i);
+    }
     status["raw"] = run.raw;
     const std::string &error = run.entity != nullptr ? run.error : run.off_reason;
     if (error.empty()) {

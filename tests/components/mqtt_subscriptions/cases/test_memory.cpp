@@ -207,6 +207,26 @@ TEST_F(MemoryTest, TheAnswerRoomCoversSixteenSlotsAnswer) {
   EXPECT_LE(took, static_cast<long>(this->subs->answer_document_()));
 }
 
+// A text slot's value goes into the answer's document from where it is kept: a std::string copy of
+// it on the way would take a block nothing checked for.
+TEST_F(MemoryTest, ATextValueIsNotCopiedOnItsWayIntoTheAnswer) {
+  ASSERT_TRUE(hooked());
+  this->plant({slot_of("T", "t", SlotKind::TEXT_SENSOR)});
+  this->boot();
+  this->online();
+  std::string value = std::string(TEXT_MAX, 'v');
+  value[1] = '\0';  // a C string would end here
+  this->deliver("t", value);
+  watched.store(TEXT_MAX + 1);
+  watched_blocks.store(0);
+  counting.store(true);
+  const JsonDocument doc = this->get();
+  counting.store(false);
+  watched.store(0);
+  EXPECT_EQ(watched_blocks.load(), 0);
+  EXPECT_EQ(doc["slots"][0]["status"]["value"].as<std::string>(), value);
+}
+
 // A file written by hand can be nothing but values as short as JSON allows, each with a slot of its
 // own in the parsed document: the read's room covers that too, the document in internal RAM as on a
 // board without PSRAM.
