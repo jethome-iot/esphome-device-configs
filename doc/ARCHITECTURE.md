@@ -622,9 +622,11 @@ so are its listener and the one that turns away a client past the limit.
     upstream adds to that list has to be added to `TLS_KEYS` or `TLS_FLAGS`.
   - The package turns on `CONFIG_MBEDTLS_DYNAMIC_BUFFER`: mbedTLS sizes each record's buffer to
     it and frees it after use, instead of holding 16 KiB and 4 KiB for a session. The firmware
-    update check's session meets a burst of retained messages at boot, with the rules' share
-    already taken (#378). It sits in the MQTT package because the memory it saves is what the
-    client needs; PM380, which has no MQTT, keeps its TLS buffers as they were.
+    update check's session shares the internal heap with the client, with the rules' share
+    already taken (#378); its first check waits a minute after the network comes up, past the
+    burst of retained messages at boot (#494). It sits in the MQTT package because the memory
+    it saves is what the client needs; PM380, which has no MQTT, keeps its TLS buffers as they
+    were.
 - `components/mqtt_subscriptions` creates its entities at run time the way `dallas_scan` does
   (reserved table places, the four-argument `App.register_*` with hash 0, `add_entity_config`),
   and gives them no MQTT component, so they never reach the broker. Its name check builds object

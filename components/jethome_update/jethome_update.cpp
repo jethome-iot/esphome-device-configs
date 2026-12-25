@@ -35,21 +35,31 @@ static const size_t MAX_MANIFEST_SIZE = 16 * 1024;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
+static constexpr uint32_t INITIAL_CHECK_DELAY_ID = 1;
+// The network's arrival brings MQTT's connect and its retained burst; the check's TLS session
+// on top of them took the internal heap down to a few KB (#494).
+static constexpr uint32_t INITIAL_CHECK_DELAY_MS = 60000;
 
 void JethomeUpdate::setup() {
   this->ota_parent_->add_state_listener(this);
 
-  // The first check is worth having early, but only once there is a network. Retry until there
-  // is one, unless the poll interval comes round sooner than the retries would end anyway.
+  // The first check is worth having early, but only a minute after there is a network. Look for
+  // one until there is, unless the poll interval comes round sooner than the retries would end.
   if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
       this->get_update_interval() > INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS) {
+    this->first_check_pending_ = true;
     this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() {
       const bool connected = network::is_connected();
       if (--this->initial_check_remaining_ == 0 || connected) {
         this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
         if (connected) {
-          this->update();
+          this->set_timeout(INITIAL_CHECK_DELAY_ID, INITIAL_CHECK_DELAY_MS, [this]() {
+            this->first_check_pending_ = false;
+            this->start_check_();
+          });
+        } else {
+          this->first_check_pending_ = false;
         }
       }
     });
@@ -69,7 +79,7 @@ void JethomeUpdate::on_ota_state(ota::OTAState state, float progress, uint8_t er
       this->update_info_ = {};
       this->state_ = update::UPDATE_STATE_UNKNOWN;
       this->publish_state();
-      this->update();
+      this->start_check_();
       return;
     }
     this->state_ = update::UPDATE_STATE_AVAILABLE;
@@ -94,10 +104,20 @@ void JethomeUpdate::set_channel(const std::string &channel) {
   if (!this->is_ready())
     return;
   this->publish_state();
-  this->update();
+  this->start_check_();
 }
 
 void JethomeUpdate::update() {
+  // The poller starts before setup() and its first run falls within 5 s of boot: the poll waits
+  // for the delayed first check, while a manual check or a channel change starts at once.
+  if (this->first_check_pending_) {
+    ESP_LOGD(TAG, "First check not due yet, skipping the poll");
+    return;
+  }
+  this->start_check_();
+}
+
+void JethomeUpdate::start_check_() {
   if (this->state_ == update::UPDATE_STATE_INSTALLING) {
     // The OTA download owns the HTTP stack and the memory for as long as it runs.
     ESP_LOGD(TAG, "Install in progress, skipping update check");
@@ -108,6 +128,8 @@ void JethomeUpdate::update() {
     return;
   }
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+  this->cancel_timeout(INITIAL_CHECK_DELAY_ID);
+  this->first_check_pending_ = false;
 #ifdef USE_ESP32
   if (this->update_task_handle_ != nullptr) {
     ESP_LOGW(TAG, "Update check already in progress");
@@ -233,7 +255,7 @@ void JethomeUpdate::finish_check_(CheckResult *result) {
   // channel's, and its image must not be offered under the new one.
   if (this->checking_channel_ != this->channel_) {
     delete result;
-    this->update();
+    this->start_check_();
     return;
   }
 
