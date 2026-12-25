@@ -475,8 +475,11 @@ SlotFile MqttSubscriptions::read_file_(bool rename_bad) {
     ESP_LOGW(TAG, "%s could not be looked at", path.c_str());
     return out;
   }
-  // Put off rather than run out: a later look tries again, as after a short read.
-  if (seen.exists && seen.size <= static_cast<int64_t>(FILE_MAX) && !this->room_to_read_(seen.size)) {
+  // Asked before any branch: each one makes the slots' vector, a missing file's as well, and a file
+  // within the limit has its text beside it. Put off rather than run out: a later look tries again,
+  // as after a short read.
+  const bool readable = seen.exists && seen.size <= static_cast<int64_t>(FILE_MAX);
+  if (!this->room_to_read_(readable ? static_cast<size_t>(seen.size) : 0)) {
     ESP_LOGW(TAG, "%s not read now: too little memory", path.c_str());
     this->short_of_memory_ = true;
     return out;

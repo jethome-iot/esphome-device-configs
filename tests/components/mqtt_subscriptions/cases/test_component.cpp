@@ -651,6 +651,45 @@ TEST_F(ComponentTest, ASaveShortOfMemoryAsksToTryAgain) {
   EXPECT_TRUE(this->get()["file_error"].isNull());
 }
 
+// A file that is not there, or is over the limit, has no text to read, but the slots' vector is
+// made all the same: without room for it neither is taken as looked at, at boot or later.
+TEST_F(ComponentTest, AFileWithNoTextToReadWantsRoomForTheSlotsVector) {
+  for (const bool oversized : {false, true}) {
+    SCOPED_TRACE(oversized);
+    if (oversized)
+      this->plant_text(std::string(FILE_MAX + 1, ' '));
+    const auto short_of_it = [](TestSubscriptions &s) {
+      s.heap.largest = s.slots_block_() + 2 * s.BLOCK_OVERHEAD;  // a byte short of an empty text
+    };
+    LogCapture::instance().clear();
+    TestSubscriptions &s = this->boot(short_of_it);
+    EXPECT_EQ(s.file_status(), SlotFile::Status::FAILED);
+    EXPECT_EQ(LogCapture::instance().count("not read now: too little memory"), 1u);
+    EXPECT_EQ(exists(this->file()), oversized);
+    EXPECT_FALSE(exists(this->file() + ".bad"));
+    const std::string body = R"({"slot":1,"enabled":true,"name":"A","topic":"a","kind":"sensor"})";
+    const Answer answer = this->post(body);
+    EXPECT_EQ(answer.result, Result::LOW_MEMORY);
+    EXPECT_EQ(answer.message, "Device is low on memory; try again");
+    EXPECT_EQ(s.file_status(), SlotFile::Status::FAILED);
+    EXPECT_EQ(this->get()["file_error"], "unavailable");
+    EXPECT_FALSE(exists(this->file() + ".bad"));
+
+    // The next look with room settles what the file is.
+    s.heap.largest++;
+    const JsonDocument doc = this->get();
+    if (oversized) {
+      EXPECT_EQ(doc["file_error"], "unreadable");
+    } else {
+      EXPECT_TRUE(doc["file_error"].isNull());
+    }
+    s.heap = {};
+    EXPECT_EQ(this->post(body).result, Result::OK);
+    EXPECT_EQ(exists(this->file() + ".bad"), oversized);
+    std::remove(this->file().c_str());
+  }
+}
+
 // The read fits but the write would not: the copy, the document and the text come on top.
 TEST_F(ComponentTest, ASaveWhoseWriteWouldRunShortOfMemoryIsPutOff) {
   this->plant({outdoor()});
