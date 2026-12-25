@@ -85,13 +85,14 @@ std::string longest_slot(int slot) {
 
 class MemoryTest : public SlotsTest {
  protected:
-  // What the save's write took from its room check on: the last look at the heap before the
-  // write is its room check, and what follows is the write's.
+  // What the save's write took from its room check on: the second look at the heap is that check,
+  // after the read's, and what follows is the write's.
   long measure(TestSubscriptions &s, const std::string &body, MqttSubscriptions::Result &result) {
     long at_check = 0;
     size_t looks = 0;
     s.on_heap = [&at_check, &looks]() {
-      looks++;
+      if (++looks != 2)
+        return;
       at_check = live.load();
       peak.store(at_check);
     };
@@ -101,8 +102,9 @@ class MemoryTest : public SlotsTest {
     result = this->post(body).result;
     counting.store(false);
     s.on_heap = nullptr;
-    // The read's room check and the write's: a look after the write's would start the window late.
-    EXPECT_EQ(looks, 2u);
+    // The read's room check, the write's and the one right before its text: another one before the
+    // write's would start the window early.
+    EXPECT_EQ(looks, 3u);
     return peak.load() - at_check;
   }
   // A save into `text`'s file never takes more than its room check asked for, with the document

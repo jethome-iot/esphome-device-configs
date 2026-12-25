@@ -118,7 +118,7 @@ class MqttSubscriptions : public Component {
   std::string file_path_() const;
   // Virtual, as stat_file_ and read_bytes_: the host cannot run out of memory on cue.
   virtual Serialized serialize_(const std::vector<SlotConfig> &slots, std::string &out) const {
-    return serialize_file(slots, out, FILE_MAX);
+    return serialize_file(slots, out, FILE_MAX, [this]() { return this->heap_().largest; });
   }
   // Virtual, as read_bytes_: the host cannot make a filesystem fail on cue.
   virtual Seen stat_file_() const;

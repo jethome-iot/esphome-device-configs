@@ -744,6 +744,27 @@ TEST_F(ComponentTest, ASaveNeedsOneBlockForTheWholeText) {
             Result::LOW_MEMORY);
 }
 
+// The document is built between the write's room check and the text's block, and without PSRAM it can
+// come out of that very block: the heap is looked at again right before the text.
+TEST_F(ComponentTest, ASaveLooksForTheTextsBlockOnceTheDocumentIsBuilt) {
+  this->plant({outdoor()});
+  TestSubscriptions &s = this->boot();
+  const std::string before = read_text(this->file());
+  size_t looks = 0;
+  s.on_heap = [&s, &looks]() {
+    if (++looks == 3)  // after the read's check and the write's
+      s.heap.largest = 256;
+  };
+  const std::string body = R"({"slot":2,"enabled":true,"name":"B","topic":"b","kind":"sensor"})";
+  EXPECT_EQ(this->post(body).result, Result::STORAGE);
+  s.on_heap = nullptr;
+  EXPECT_EQ(looks, 3u);
+  EXPECT_EQ(LogCapture::instance().count("Out of memory building"), 1u);
+  EXPECT_EQ(read_text(this->file()), before);
+  s.heap = {};
+  EXPECT_EQ(this->post(body).result, Result::OK);
+}
+
 // Room for an answer: 16 KiB left over beyond its own 8 KiB, and its document where PSRAM does
 // not take it (4 KiB and 1.5 KiB a slot, 4 slots here).
 TEST_F(ComponentTest, RoomToAnswerKeepsTheFloor) {

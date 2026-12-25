@@ -342,12 +342,14 @@ SlotFile parse_file(const char *data, size_t len, size_t max_slots) {
   return out;
 }
 
-Serialized serialize_file(const std::vector<SlotConfig> &slots, std::string &out, size_t limit) {
+Serialized serialize_file(const std::vector<SlotConfig> &slots, std::string &out, size_t limit,
+                          const std::function<size_t()> &room) {
   Document document;
-  return serialize_into(document.doc, slots, out, limit);
+  return serialize_into(document.doc, slots, out, limit, room);
 }
 
-Serialized serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std::string &out, size_t limit) {
+Serialized serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std::string &out, size_t limit,
+                          const std::function<size_t()> &room) {
   JsonObject root = doc.to<JsonObject>();
   root["version"] = FILE_VERSION;
   JsonArray list = root["slots"].to<JsonArray>();
@@ -365,6 +367,9 @@ Serialized serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slot
   const size_t size = measureJson(doc);
   if (size > limit)
     return Serialized::TOO_LARGE;
+  // Asked again here: without PSRAM the document may have come out of the block the text was to have.
+  if (room && size >= room())
+    return Serialized::NO_MEMORY;
   out.clear();
   out.reserve(size);
   serializeJson(doc, out);

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "esphome/components/json/json_util.h"
@@ -112,9 +113,12 @@ SlotFile parse_file(const char *data, size_t len, size_t max_slots);
 // memory would give a text cut short, and one over the limit is measured, not written out.
 enum class Serialized : uint8_t { OK, NO_MEMORY, TOO_LARGE };
 // The non-empty slots, each with every field, into `out`, in one block of the text's own size.
-Serialized serialize_file(const std::vector<SlotConfig> &slots, std::string &out, size_t limit = SIZE_MAX);
+// `room` gives the largest free block now: asked once the document has taken its share, and a text
+// that does not fit it is NO_MEMORY.
+Serialized serialize_file(const std::vector<SlotConfig> &slots, std::string &out, size_t limit = SIZE_MAX,
+                          const std::function<size_t()> &room = nullptr);
 // The same over a document the caller gives, so a test can starve it.
 Serialized serialize_into(JsonDocument &doc, const std::vector<SlotConfig> &slots, std::string &out,
-                          size_t limit = SIZE_MAX);
+                          size_t limit = SIZE_MAX, const std::function<size_t()> &room = nullptr);
 
 }  // namespace esphome::mqtt_subscriptions
