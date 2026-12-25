@@ -117,12 +117,19 @@ not fit stay on flash, not loaded, and do not run: the editor lists their files,
 added or renamed until they are dealt with, by deleting other rules and restarting, or by deleting
 or moving their files over the file API, which takes no restart. The device boots either way.
 
+No rule can be added once there are 32, those on flash past the limits below counted: `This device
+allows 32 automations; delete one to add another`. Measured on a JXD-R6-E1ETH-LCD with rules of
+about 350 bytes, the device starts with all 32 while MQTT is off and with about 30 while it is on,
+when saves are refused for memory from about 29 rules, or 23 on a busy device; with larger rules it
+may start with fewer. A device that already has more than 32 keeps them, and they are edited and
+deleted as before.
+
 A rule holds at most 64 triggers, 128 actions and 128 more for when its condition is false, and 64
 conditions, every group and member counted, so that no list of it needs a larger piece of memory
 than the device keeps. The editor refuses a larger rule with the limit it passes, `More than 64
 triggers`. A rule an older firmware saved past them stays on flash at boot and does not run: the
-editor lists its file with the rules left for lack of memory, but it holds back no other rule, and
-no add until the rules and such files make 255. Delete it, or cut it down to the limits, over the file API.
+editor lists its file with the rules left for lack of memory, but the others still load. It counts
+toward the 32 rules above. Delete it, or cut it down to the limits, over the file API.
 Condition groups nest at most 4 deep, as deep as a rule's file reads back: the editor refuses a
 deeper body as it parses it, `JSON parse error: TooDeep`.
 

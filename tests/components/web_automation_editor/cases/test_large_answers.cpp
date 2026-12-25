@@ -66,7 +66,7 @@ void on_free(const volatile void *ptr) {
 std::string busy_rule(int n) {
   const std::string tag = std::to_string(n);
   std::string rule =
-      R"({"name":"Rule )" + tag +
+      R"({"id":)" + std::to_string(n + 1) + R"(,"name":"Rule )" + tag +
       R"( with a name long enough to count","enabled":true,"mode":"single","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"actions":[)";
   for (int i = 0; i < 8; i++) {
     if (i > 0)
@@ -105,12 +105,21 @@ class LargeAnswers : public Editor {
     ASSERT_TRUE(claimed);
   }
 
+  // The file of rule `n`, for load_file().
+  std::string write_rule(int n, const std::string &json) {
+    const std::string path = this->rules() + "/rule_" + std::to_string(n) + ".json";
+    std::ofstream(path) << json;
+    return path;
+  }
+
+  // Loaded from files, as a boot does: a boot takes more rules than an add.
   std::vector<uint32_t> make_rules(int count) {
     std::vector<uint32_t> ids;
     for (int i = 0; i < count; i++) {
-      ids.push_back(this->create(busy_rule(i).c_str()));
-      EXPECT_GT(ids.back(), 0u) << i;
+      this->engine->load_file(this->write_rule(i, busy_rule(i)));
+      ids.push_back(i + 1);
     }
+    EXPECT_EQ(this->engine->configs().size(), static_cast<size_t>(count));
     return ids;
   }
 
@@ -317,16 +326,17 @@ TEST_F(SaveFootprint, ListAndExportHoldABatchAtATime) {
 // 129th rule, to a block of 256 configs while the one of 128 was still held, and the board aborted
 // there (#403).
 TEST_F(SaveFootprint, The129thRuleTakesNoBlockForAllOfThem) {
-  for (int n = 0; n < 128; n++) {
-    const std::string rule =
-        R"({"name":"Rule )" + std::to_string(n) +
-        R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
-    ASSERT_GT(this->create(rule.c_str()), 0u) << n;
-  }
-  this->save(
-      R"({"name":"Rule 128","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})",
-      200);
-  std::printf("POST save, the 129th rule: largest block %zu (an array of 128 configs is %zu)\n", largest_block.load(),
+  auto rule = [](int n) {
+    return R"({"id":)" + std::to_string(n + 1) + R"(,"name":"Rule )" + std::to_string(n) +
+           R"(","enabled":false,"triggers":[{"source":"startup"}],"actions":[{"source":"delay","delay_ms":1000}]})";
+  };
+  for (int n = 0; n < 128; n++)
+    this->engine->load_file(this->write_rule(n, rule(n)));
+  ASSERT_EQ(this->engine->configs().size(), 128u);
+  const std::string path = this->write_rule(128, rule(128));
+  this->probe([&]() { this->engine->load_file(path); });
+  ASSERT_EQ(this->engine->configs().size(), 129u);
+  std::printf("The 129th rule's load: largest block %zu (an array of 128 configs is %zu)\n", largest_block.load(),
               128 * sizeof(automations::AutomationConfig));
   EXPECT_LT(largest_block.load(), 128 * sizeof(automations::AutomationConfig));
 }

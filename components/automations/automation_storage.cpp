@@ -33,8 +33,11 @@ static const char *const TAG = "automations";
 const char *const NO_MEMORY_TO_SAVE = "Not enough free memory on the device to save this rule";
 const char *const FILES_WAIT_REASON_END = ", or make room and restart, before adding or renaming a rule";
 const char *const NOT_WRITTEN = "The automation's file could not be written";
+const char *const TOO_MANY_RULES = "This device allows 32 automations; delete one to add another";
+static_assert(MAX_RULES_TO_ADD == 32, "the sentence above names the limit");
 
-// AutomationConfigStorage indexes by uint8_t.
+// The rules the boot loads at most: AutomationConfigStorage indexes by uint8_t. An add stops at
+// MAX_RULES_TO_ADD.
 static const uint32_t MAX_AUTOMATIONS = 255;
 // LittleFS refuses names longer than CONFIG_LITTLEFS_OBJ_NAME_LEN (64).
 static const size_t MAX_FILENAME_BYTES = 48;
@@ -196,24 +199,32 @@ void AutomationStorage::setup() {
           continue;
         }
         // Once the heap ran short the rest stay on flash too, so which rules run does not depend on their size.
-        if (!this->left_on_flash_.empty() || !this->has_room_to_load_(to_build)) {
+        if (!this->left_on_flash_.empty()) {
           this->leave_on_flash_(filename);
           continue;
         }
+        HeapRoom seen;
+        if (!this->has_room_to_load_(to_build, &seen)) {
+          this->leave_on_flash_(filename, seen, to_build);
+          continue;
+        }
         NotLoaded why = NotLoaded::REFUSED;
-        if (!this->load_automation_from_file_(path, &why)) {
+        if (!this->load_automation_from_file_(path, &why, &seen)) {
+          // The parse ran out past the floor's check, so its line has no floor to weigh against.
           if (why == NotLoaded::NO_MEMORY)
-            this->leave_on_flash_(filename);
+            this->leave_on_flash_(filename, seen);
           // No heap loads it, so it holds back none of the files after it.
           if (why == NotLoaded::PAST_LIMITS)
             this->past_limits_.push_back(filename);
           continue;
         }
-        // What the rule keeps, its file's text and parse gone, and what its build will hold.
+        // What the rule keeps, its file's text and parse gone, and what its build will hold. The
+        // config's heap_bytes() stands for the build, which takes less: about 300 bytes for a rule
+        // whose config takes 515, so the floor holds a little more than it says.
         const size_t built = this->config_storage_.get_all_configs().back().heap_bytes();
-        if (!this->has_room_to_load_(to_build + built)) {
+        if (!this->has_room_to_load_(to_build + built, &seen)) {
           this->config_storage_.remove_config(static_cast<uint8_t>(this->config_storage_.size() - 1));
-          this->leave_on_flash_(filename);
+          this->leave_on_flash_(filename, seen, to_build + built);
           continue;
         }
         to_build += built;
@@ -738,10 +749,11 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
     ESP_LOGE(TAG, "Refusing to add '%s': it is past the rule limits", config.name.c_str());
     return 0;
   }
-  // The files past the limits keep their places at the next boot: more would leave rules out.
-  if (this->config_storage_.size() + this->past_limits().size() >= MAX_AUTOMATIONS) {
+  if (this->at_rule_limit()) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
-             static_cast<unsigned>(MAX_AUTOMATIONS));
+             static_cast<unsigned>(MAX_RULES_TO_ADD));
+    if (error != nullptr)
+      *error = TOO_MANY_RULES;
     return 0;
   }
   // A rule added now would take a place before some of them at the next boot, in name order.
@@ -753,8 +765,8 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
       *error = waiting;
     return 0;
   }
+  // has_room_to_save() logs the refusal with the figures.
   if (!this->has_room_to_save(config)) {
-    ESP_LOGE(TAG, "Refusing to add '%s': not enough free memory", config.name.c_str());
     if (error != nullptr)
       *error = NO_MEMORY_TO_SAVE;
     return 0;
@@ -832,7 +844,6 @@ bool AutomationStorage::update_automation_(uint32_t id, AutomationConfig &new_co
     return false;
   }
   if (!this->has_room_to_save(new_config, &this->config_storage_.get_all_configs()[index])) {
-    ESP_LOGE(TAG, "Refusing to update automation id=%u: not enough free memory", static_cast<unsigned>(id));
     if (error != nullptr)
       *error = NO_MEMORY_TO_SAVE;
     return false;
@@ -1137,7 +1148,7 @@ bool AutomationStorage::ensure_directory_exists_(const std::string &path) {
   return false;
 }
 
-bool AutomationStorage::load_automation_from_file_(const std::string &filepath, NotLoaded *why) {
+bool AutomationStorage::load_automation_from_file_(const std::string &filepath, NotLoaded *why, HeapRoom *ran_out) {
   FILE *file = fopen(filepath.c_str(), "r");
   if (file == nullptr) {
     ESP_LOGW(TAG, "Failed to open file: %s", filepath.c_str());
@@ -1162,12 +1173,17 @@ bool AutomationStorage::load_automation_from_file_(const std::string &filepath, 
   }
   json_data[read_size] = '\0';
 
-  JsonDocument doc;
+  JsonDocument doc(this->json_allocator_());
   DeserializationError error = deserializeJson(doc, json_data.get());
   if (error) {
     ESP_LOGE(TAG, "JSON parse error in %s: %s", filepath.c_str(), error.c_str());
-    if (why != nullptr && error == DeserializationError::NoMemory)
-      *why = NotLoaded::NO_MEMORY;
+    if (error == DeserializationError::NoMemory) {
+      if (why != nullptr)
+        *why = NotLoaded::NO_MEMORY;
+      // Read while the text and the parse still hold their memory, which they give back on return.
+      if (ran_out != nullptr)
+        *ran_out = this->heap_();
+    }
     return false;
   }
 
@@ -1534,27 +1550,41 @@ static size_t block_to_save(const AutomationConfig &config) {
                       members_of(config.condition) * sizeof(CompiledCondition));
 }
 
+// A refused save or parse logs the figures it was refused on: free and its need, the largest block
+// and its need. Formatted in place, with nothing built on the heap it found short.
+static bool short_of_memory(const char *what, const char *name, const HeapRoom &heap, size_t free_needed,
+                            size_t block_needed) {
+  const bool named = name != nullptr;
+  ESP_LOGW(TAG, "Not enough free memory to %s%s%s%s (%u bytes free, %u needed; largest block %u, %u needed)", what,
+           named ? " '" : "", named ? name : "", named ? "'" : "", static_cast<unsigned>(heap.free),
+           static_cast<unsigned>(free_needed), static_cast<unsigned>(heap.largest_block),
+           static_cast<unsigned>(block_needed));
+  return false;
+}
+
 bool AutomationStorage::has_room_to_save(const AutomationConfig &config, const AutomationConfig *replaced) const {
   const HeapRoom heap = this->heap_();
   // new aborts on a block the heap does not have, whatever the total: a rule that does not grow is
   // built beside the one it replaces all the same.
-  if (heap.largest_block < block_to_save(config))
-    return false;
+  const size_t block = block_to_save(config);
   // One that holds no more than the rule it replaces takes no room, as for a schedule: a rule can
   // always be switched off or cut down. What the engine gives a rule, its file name and its build
   // error, counts on neither side: the config has none of it until it is stored.
-  if (replaced != nullptr && config.own_heap_bytes() <= replaced->own_heap_bytes())
-    return true;
-  // What it replaces goes once it is stored; saturating, as a heap with no end reads SIZE_MAX.
+  const bool grows = replaced == nullptr || config.own_heap_bytes() > replaced->own_heap_bytes();
+  // What it replaces goes once it is stored: the heap as read needs that much less.
   const size_t freed = replaced != nullptr ? replaced->own_heap_bytes() : 0;
-  const size_t free = heap.free > SIZE_MAX - freed ? SIZE_MAX : heap.free + freed;
-  const size_t need = SAVE_HEAP_FACTOR * config.heap_bytes();
-  return free >= SAVE_HEAP_KEEP_BYTES + need;
+  const size_t keep = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * config.heap_bytes();
+  const size_t needed = !grows ? 0 : keep > freed ? keep - freed : 0;
+  if (heap.largest_block >= block && heap.free >= needed)
+    return true;
+  return short_of_memory("save", config.name.c_str(), heap, needed, block);
 }
 
 bool AutomationStorage::has_block_to_parse(const RuleCounts &counts) const {
   const HeapRoom heap = this->heap_();
-  return heap.largest_block >= counts.lists_bytes() && heap.free >= counts.parse_bytes();
+  if (heap.largest_block >= counts.lists_bytes() && heap.free >= counts.parse_bytes())
+    return true;
+  return short_of_memory("read a rule", nullptr, heap, counts.parse_bytes(), counts.lists_bytes());
 }
 
 // The block a file's text is read into, its parse gone before the services start.
@@ -1573,13 +1603,28 @@ static_assert(MAX_TRIGGERS * sizeof(CompiledTrigger) + 2 * MAX_ACTIONS * sizeof(
               "a rule at the limits is built within the boot's block");
 #endif
 
-bool AutomationStorage::has_room_to_load_(size_t to_build) const {
+bool AutomationStorage::has_room_to_load_(size_t to_build, HeapRoom *seen) const {
   const HeapRoom heap = this->heap_();
+  if (seen != nullptr)
+    *seen = heap;
   return heap.free >= LOAD_HEAP_FLOOR_BYTES + to_build && heap.largest_block >= LOAD_HEAP_FLOOR_BLOCK;
 }
 
 void AutomationStorage::leave_on_flash_(const std::string &filename) {
   ESP_LOGW(TAG, "'%s' left on flash: not enough free memory", filename.c_str());
+  this->left_on_flash_.push_back(filename);
+}
+
+void AutomationStorage::leave_on_flash_(const std::string &filename, const HeapRoom &seen) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory to read it (%u bytes free; largest block %u)",
+           filename.c_str(), static_cast<unsigned>(seen.free), static_cast<unsigned>(seen.largest_block));
+  this->left_on_flash_.push_back(filename);
+}
+
+void AutomationStorage::leave_on_flash_(const std::string &filename, const HeapRoom &seen, size_t to_build) {
+  ESP_LOGW(TAG, "'%s' left on flash: not enough free memory (%u bytes free, %u needed; largest block %u, %u needed)",
+           filename.c_str(), static_cast<unsigned>(seen.free), static_cast<unsigned>(LOAD_HEAP_FLOOR_BYTES + to_build),
+           static_cast<unsigned>(seen.largest_block), static_cast<unsigned>(LOAD_HEAP_FLOOR_BLOCK));
   this->left_on_flash_.push_back(filename);
 }
 
@@ -1653,6 +1698,11 @@ std::vector<std::string> AutomationStorage::not_loaded() {
   std::merge(this->left_on_flash_.begin(), this->left_on_flash_.end(), this->past_limits_.begin(),
              this->past_limits_.end(), std::back_inserter(names));
   return names;
+}
+
+bool AutomationStorage::at_rule_limit() {
+  // The files past the limits count: cut down to them over the file API, they load at the next boot.
+  return this->config_storage_.size() + this->past_limits().size() >= MAX_RULES_TO_ADD;
 }
 
 std::string AutomationStorage::files_wait_reason() {

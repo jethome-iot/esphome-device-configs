@@ -384,7 +384,13 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
         return false;
       }
     } else {
-      // The engine's own refusal, here before the room is weighed: what waits on flash comes first.
+      // The engine's own refusals in its order, here before the room to store the rule is weighed:
+      // more room would let the rule past neither. The memory to read it was weighed above.
+      if (this->storage_->at_rule_limit()) {
+        code = 507;
+        reason = automations::TOO_MANY_RULES;
+        return false;
+      }
       reason = this->storage_->files_wait_reason();
       if (!reason.empty()) {
         code = 507;
@@ -418,7 +424,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     assigned = this->storage_->add_automation(std::move(config), &missing);
     if (assigned == 0) {
       reason = missing.empty() ? "Failed to create automation" : missing;
-      if (missing == automations::NO_MEMORY_TO_SAVE)
+      if (missing == automations::NO_MEMORY_TO_SAVE || missing == automations::TOO_MANY_RULES)
         code = 507;
       if (missing == automations::NOT_WRITTEN)
         code = 500;

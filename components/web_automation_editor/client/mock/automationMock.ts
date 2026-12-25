@@ -319,6 +319,8 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
+// The rules the device's add stops at (automations' MAX_RULES_TO_ADD).
+const MAX_RULES = 32
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -459,9 +461,16 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         }
         // The device fills the defaults a client leaves out.
         const cfg: AutomationConfig = { ...parsed, id: parsed.id ?? 0, enabled: parsed.enabled ?? true, mode: parsed.mode ?? 'single' }
-        // An id no rule has first, then a name clash by storage key, as the backend checks them.
+        // An id no rule has first, then the rule limit, then a name clash by storage key, as the backend
+        // checks them.
         if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
           return { status: 404, body: { success: false, error: 'Automation not found' } }
+        }
+        if (cfg.id === 0 && automations.length >= MAX_RULES) {
+          return {
+            status: 507,
+            body: { success: false, error: `This device allows ${MAX_RULES} automations; delete one to add another` }
+          }
         }
         if (isNameTaken(cfg.name, cfg.id, automations)) {
           return {

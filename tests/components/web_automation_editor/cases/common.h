@@ -12,6 +12,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/climate_hub/climate_hub.h"
 #include "esphome/components/dir_storage/dir_storage.h"
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/web_automation_editor/web_automation_editor.h"
@@ -19,6 +20,20 @@
 #include "esphome/core/helpers.h"
 
 namespace esphome::web_automation_editor::testing {
+
+// The warnings the process logs. Registered once: the logger keeps its listeners.
+inline std::vector<std::string> &warnings() {
+  static std::vector<std::string> *lines = [] {
+    auto *all = new std::vector<std::string>();
+    logger::global_logger->add_log_callback(
+        all, [](void *self, uint8_t level, const char *, const char *message, size_t len) {
+          if (level == ESPHOME_LOG_LEVEL_WARN)
+            static_cast<std::vector<std::string> *>(self)->emplace_back(message, len);
+        });
+    return all;
+  }();
+  return *lines;
+}
 
 class FakeSwitch : public switch_::Switch {
  protected:

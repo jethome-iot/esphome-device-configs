@@ -72,7 +72,7 @@ made again.
 | POST | `save` | A rule as a JSON body; `id` absent or `0` creates, an existing `id` replaces that rule, renamed or not. Answers `{"success": true, "message", "id"}` on create, `{"success": true, "message", "persisted"}` on update: `persisted` is false, and the message says the rule comes back under its old name at the next boot, when a rename left its old file neither removed nor blanked |
 | POST | `delete?id=` | Removes the rule and its file. Answers `{"success": true, "message", "persisted"}`; `persisted` is false, and the message says the rule comes back at the next boot, when its file could be neither removed nor blanked. `Failed to delete automation` when the engine refuses |
 | POST | `run?id=` | Plays the rule's actions now, skipping its triggers and its condition, enabled or not; a rule with a `condition` trigger plays the branch its condition gives now. Answers `{"success": true, "message": "Automation started"}` once the run has started; `409` when it cannot |
-| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created. A rule the boot left on flash, for lack of memory or past the limits, is not in it: its file stays on the device, and `not_loaded` names it as the list does |
+| GET | `export` | `{"version": 1, "automations": [...], "not_loaded": [...]}`, every rule as `get` returns it — the backup file a client re-imports rule by rule through `save`, with each `id` dropped so the rules are created; `save` takes them up to 32 rules, so a device that kept more exports more than it takes back. A rule the boot left on flash, for lack of memory or past the limits, is not in it: its file stays on the device, and `not_loaded` names it as the list does |
 | GET | `entities` | `{"binary_sensors", "sensors", "switches"}`, each `[{"object_id", "name"}, ...]`, sensors with `"unit"`; internal entities and config switches are left out. `"climates"`: the thermostats, `[{"id", "name", "presets": [{"key", "name"}, ...]}, ...]`, by the id and keys a climate action names; empty on a firmware without them |
 | GET | `schema` | The trigger, condition and action types and subtypes and the cron presets the engine parses, for an editor's menus, and `name_max_length`, the most characters a rule's name may have. The `climate` action only on a firmware with thermostats (`climate_hub`) |
 | POST | `reboot` | Answers, then `App.safe_reboot()` |
@@ -101,16 +101,17 @@ device to save this rule`, and so is one whose lists no block of the memory hold
 that the free memory cannot read; an update that holds no more than the rule it replaces takes no
 room, but still needs that block and that memory. An
 add while files the boot left for lack of memory wait on flash (`not_loaded` in the list names
-them with the files past the limits, which refuse an add only once they and the rules make 255,
-with `400`, below), or an update that renames the rule to another file, which the next boot could leave on flash in its place, is `507` too, with `N saved
-rules were not loaded for lack of memory; delete them, or make room and restart, before adding or
-renaming a rule` (`1 saved rule was not loaded …; delete it, …` for one): the automations README
-says how to drop such a file over the file API, which takes no restart. A save whose file the flash
-refuses, or whose document the memory cannot hold, is `500` with `The automation's file could not
-be written`, and changes nothing: the rule is written before it is put in place, as a thermostat or
-a schedule is. The
-engine's other refusals (255 rules reached, the files past the limits counted, a
-file the loader had refused under that name, a call from inside a running rule) come back as
+them with the files past the limits, which do not wait but count toward the 32 rules),
+or an update that renames the rule to another file, which the next boot could leave on flash in its
+place, is `507` too, with `N saved rules were not loaded for lack of memory; delete them, or make
+room and restart, before adding or renaming a rule` (`1 saved rule was not loaded …; delete it, …`
+for one): the automations README says how to drop such a file over the file API, which takes no
+restart. An add once the device has 32 rules, the files past the limits counted, is `507` with
+`This device allows 32 automations; delete one to add another`; deleting such a file frees a place
+as a rule does. A save whose file the flash refuses, or whose document the memory cannot hold, is
+`500` with `The automation's file could not be written`, and changes nothing: the rule is written
+before it is put in place, as a thermostat or a schedule is. The engine's other refusals (a file
+the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.
 
 `run` is the editor's Run now. The run starts with no trigger state, so a `follow` has none to
@@ -125,8 +126,8 @@ Every failure is `{"success": false, "error"}`: `400` for a bad request (an `id`
 or not a plain non-zero number included), `404` for an `id` no
 rule has (`get`, `delete`, `run`, and a `save` carrying one), `405` for the wrong method, `409`
 for a `run` the rule cannot start, `413` for an oversized body, `500` for a save whose file could
-not be written, `507` for a save the device has no memory for or an add or a rename while files wait
-on flash. The same contract,
+not be written, `507` for a save the device has no memory for, an add past 32 rules, or an add or a
+rename while files wait on flash. The same contract,
 machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 A firmware with an `auth:` block wants the credentials on every one of these; `--digest -u`

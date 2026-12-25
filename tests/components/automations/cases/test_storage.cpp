@@ -1,6 +1,7 @@
 #include "common.h"
 #include <cstdint>
 #include <map>
+#include <set>
 #include "esphome/components/switch_hold/switch_hold.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1432,15 +1433,54 @@ TEST_F(Storage, RefusesARuleThatWouldNotFitItsFile) {
   EXPECT_EQ(engine->configs().get_all_configs()[0].actions.size(), 0u);
 }
 
-TEST_F(Storage, StopsAt255Rules) {
+static std::string numbered_rule(unsigned number, const char *enabled = "true") {
+  return R"({"name":"Rule )" + std::to_string(number) + R"(","enabled":)" + enabled +
+         R"(,"triggers":[{"source":"startup"}]})";
+}
+
+// An add stops at the limit with the reason; an edit, a rename among them, and a delete do not.
+TEST_F(Storage, AnAddStopsAt32Rules) {
+  static_assert(MAX_RULES_TO_ADD == 32);
   boot();
-  for (int i = 1; i <= 255; i++)
-    ASSERT_NE(engine->add_automation(
-                  rule((R"({"name":"Rule )" + std::to_string(i) + R"(","triggers":[{"source":"startup"}]})").c_str())),
-              0u);
-  EXPECT_EQ(engine->add_automation(rule(R"({"name":"One more","triggers":[{"source":"startup"}]})")), 0u);
-  EXPECT_TRUE(log().has(log().errors, "already at the 255 automation limit"));
-  EXPECT_EQ(files().size(), 255u);
+  std::string error;
+  for (unsigned i = 1; i <= 32; i++)
+    ASSERT_NE(engine->add_automation(rule(numbered_rule(i).c_str()), &error), 0u) << i << ": " << error;
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(33).c_str()), &error), 0u);
+  EXPECT_EQ(error, "This device allows 32 automations; delete one to add another");
+  EXPECT_TRUE(log().has(log().errors, "Refusing to add 'Rule 33': already at the 32 automation limit"));
+  EXPECT_EQ(files().size(), 32u);
+
+  const uint32_t id = this->id_of("Rule 7");
+  AutomationConfig renamed = rule(numbered_rule(7).c_str());
+  renamed.name = "Rule seven";
+  EXPECT_TRUE(engine->update_automation(id, renamed, &error)) << error;
+  EXPECT_TRUE(engine->set_enable_automation(id, false));
+  EXPECT_TRUE(engine->remove_automation(id));
+  EXPECT_NE(engine->add_automation(rule(numbered_rule(33).c_str()), &error), 0u) << error;
+  EXPECT_EQ(files().size(), 32u);
+}
+
+// The limit is the add's alone: a device that has more rules keeps them all at boot and edits
+// them, and takes a new one only once deletes bring it under the limit.
+TEST_F(Storage, TheBootLoadsMoreRulesThanAnAddTakes) {
+  for (unsigned i = 1; i <= 40; i++)
+    this->write(("rule_" + std::to_string(i) + ".json").c_str(), numbered_rule(i));
+  boot();
+  ASSERT_EQ(engine->configs().size(), 40u);
+  EXPECT_TRUE(engine->not_loaded().empty());
+  std::string error;
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(41).c_str()), &error), 0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+
+  EXPECT_TRUE(engine->update_automation(this->id_of("Rule 40"), rule(numbered_rule(40, "false").c_str()), &error))
+      << error;
+  EXPECT_TRUE(engine->set_enable_automation(this->id_of("Rule 39"), false));
+  for (unsigned i = 1; i <= 8; i++)
+    ASSERT_TRUE(engine->remove_automation(this->id_of(("Rule " + std::to_string(i)).c_str())));
+  ASSERT_EQ(engine->configs().size(), 32u);
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(41).c_str())), 0u);
+  ASSERT_TRUE(engine->remove_automation(this->id_of("Rule 9")));
+  EXPECT_NE(engine->add_automation(rule(numbered_rule(41).c_str()), &error), 0u) << error;
 }
 
 // The switch a rule toggles calls back into the engine from inside the action: a rule
@@ -2172,6 +2212,8 @@ TEST_F(Storage, ARelayAThermostatLetsGoTakesTheCurrentResult) {
 // A save takes the config, the rule built from it and the document its file is written from, and
 // leaves SAVE_HEAP_KEEP_BYTES besides: a heap one byte short of that is refused with the reason.
 TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
+  // As the engine reads the heap, from the bench's figures (#452).
+  static_assert(SAVE_HEAP_KEEP_BYTES == 64 * 1024);
   boot();
   AutomationConfig first = this->rule(PRESS_RELAY_1);
   const size_t need = SAVE_HEAP_KEEP_BYTES + SAVE_HEAP_FACTOR * first.heap_bytes();
@@ -2180,10 +2222,18 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   this->engine->heap = [&]() { return HeapRoom{free, largest}; };
 
   std::string error;
+  log().clear();
   EXPECT_EQ(this->engine->add_automation(std::move(first), &error), 0u);
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
   EXPECT_TRUE(this->files().empty());
   EXPECT_EQ(this->engine->configs().size(), 0u);
+  // The log says how short it was, in one warning and no error besides.
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(need - 1) +
+                                         " bytes free, " + std::to_string(need) + " needed; largest block " +
+                                         std::to_string(static_cast<unsigned>(SIZE_MAX)) + ", ")
+                                            .c_str()));
 
   free = need;
   const uint32_t id = this->engine->add_automation(this->rule(PRESS_RELAY_1));
@@ -2195,8 +2245,11 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   AutomationConfig grown = this->rule(PRESS_RELAY_1);
   grown.actions.resize(8);
   error.clear();
+  log().clear();
   EXPECT_FALSE(this->engine->update_automation(id, std::move(grown), &error));
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
   EXPECT_EQ(this->read("input_press.json"), written);
   // One that holds no more than the rule it replaces takes no room, as for a schedule.
   AutomationConfig off = this->rule(PRESS_RELAY_1);
@@ -2216,6 +2269,10 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   error.clear();
   EXPECT_FALSE(this->engine->update_automation(id, bigger(), &error));
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  // Its log weighs the free memory against the need less what the replaced rule frees.
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to save 'Input press' (" + std::to_string(free) +
+                                         " bytes free, " + std::to_string(free + 1) + " needed; ")
+                                            .c_str()));
   free++;
   EXPECT_TRUE(this->engine->update_automation(id, bigger(), &error)) << error;
   // A heap with no end, as the host's reads, takes one that grows: what the replaced rule frees is
@@ -2242,6 +2299,9 @@ TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
   error.clear();
   EXPECT_EQ(this->engine->add_automation(named(), &error), 0u);
   EXPECT_EQ(error, NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(log().has(log().warnings, ("largest block " + std::to_string(long_name.size()) + ", " +
+                                         std::to_string(long_name.size() + 1) + " needed)")
+                                            .c_str()));
   EXPECT_EQ(this->engine->configs().size(), 1u);
   largest++;
   EXPECT_GT(this->engine->add_automation(named(), &error), 0u) << error;
@@ -2451,12 +2511,73 @@ TEST_F(Storage, AFileNoBlockCanHoldIsLeftOnFlash) {
   EXPECT_EQ(this->engine->configs().size(), 0u);
   EXPECT_EQ(this->engine->left_on_flash(), std::vector<std::string>{"a_press.json"});
   EXPECT_EQ(this->read("a_press.json"), PRESS_RELAY_1);
+  // The log has the figures the check refused it on (#452).
+  EXPECT_TRUE(log().has(
+      log().warnings,
+      ("'a_press.json' left on flash: not enough free memory (" + std::to_string(static_cast<unsigned>(SIZE_MAX)) +
+       " bytes free, " + std::to_string(LOAD_HEAP_FLOOR_BYTES) + " needed; largest block " +
+       std::to_string(LOAD_HEAP_FLOOR_BLOCK - 1) + ", " + std::to_string(LOAD_HEAP_FLOOR_BLOCK) + " needed)")
+          .c_str()));
 }
 
-// What the heap looks like at boot on the bench with no rules: enough for the floor and a few
-// dozen small rules, in blocks of up to 108 KiB.
-static constexpr size_t BENCH_BOOT_FREE = 188 * 1024;
-static constexpr size_t BENCH_BOOT_BLOCK = 108 * 1024;
+// A CappedAllocator that counts the blocks it has handed out and not had back: a parse still
+// holding its memory has some.
+struct HeldAllocator : CappedAllocator {
+  using CappedAllocator::CappedAllocator;
+  void *allocate(size_t size) override { return this->hold(CappedAllocator::allocate(size)); }
+  void deallocate(void *ptr) override {
+    this->blocks.erase(ptr);
+    CappedAllocator::deallocate(ptr);
+  }
+  void *reallocate(void *ptr, size_t size) override {
+    void *moved = CappedAllocator::reallocate(ptr, size);
+    if (moved != nullptr)
+      this->blocks.erase(ptr);
+    return this->hold(moved);
+  }
+  void *hold(void *ptr) {
+    if (ptr != nullptr)
+      this->blocks.insert(ptr);
+    return ptr;
+  }
+  std::set<void *> blocks;
+};
+
+// A parse the heap runs out on after the floor's check passed leaves its file on flash, logged with
+// the heap as it ran out, before the parse gave its memory back, and no floor's need; the file after
+// it is held back with the plain line.
+TEST_F(Storage, AParseThatRunsOutIsLeftOnFlashWithTheHeapItRanOutOn) {
+  this->write("a_press.json", PRESS_RELAY_1);
+  this->write("b_press.json", PRESS_RELAY_1);
+  HeldAllocator capped(64);
+  this->engine->doc_allocator = &capped;
+  // A byte less free for each block the parse holds, so the figures tell when the heap was read.
+  const HeapRoom room{LOAD_HEAP_FLOOR_BYTES + 5000, LOAD_HEAP_FLOOR_BLOCK + 7};
+  size_t held = 0;
+  this->engine->heap = [&]() {
+    held = capped.blocks.size();
+    return HeapRoom{room.free - held, room.largest_block};
+  };
+  boot();
+  this->engine->doc_allocator = nullptr;
+  this->engine->heap = nullptr;
+  EXPECT_EQ(this->engine->configs().size(), 0u);
+  EXPECT_EQ(this->engine->left_on_flash(), (std::vector<std::string>{"a_press.json", "b_press.json"}));
+  EXPECT_EQ(this->read("a_press.json"), PRESS_RELAY_1);
+  // The last read of the heap was the one at the failure, while the parse still held some of it.
+  ASSERT_GT(held, 0u);
+  EXPECT_TRUE(log().has(log().warnings, ("'a_press.json' left on flash: not enough free memory to read it (" +
+                                         std::to_string(room.free - held) + " bytes free; largest block " +
+                                         std::to_string(room.largest_block) + ")")
+                                            .c_str()));
+  EXPECT_TRUE(log().has(log().warnings, "'b_press.json' left on flash: not enough free memory"));
+  EXPECT_FALSE(log().has(log().warnings, "'b_press.json' left on flash: not enough free memory ("));
+}
+
+// What the heap looks like at boot on the bench with no rules, as the engine reads it: enough for
+// the floor and a few dozen small rules, in blocks of up to 108 KiB.
+static constexpr size_t BENCH_BOOT_FREE = 168460;
+static constexpr size_t BENCH_BOOT_BLOCK = 110592;
 // The engine's ceiling on a rule file, which a save also keeps to.
 static constexpr size_t RULE_FILE_BYTES = 16384;
 
@@ -2725,9 +2846,9 @@ TEST_F(Storage, ARulePastTheLimitsHoldsNothingBack) {
   EXPECT_TRUE(this->engine->not_loaded().empty());
 }
 
-// They keep their places among the 255 the boot takes: an add that would make more is refused, as
-// the next boot would leave a rule out for them.
-TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
+// They count as the rules loaded do: among the 255 files the boot takes, and among the 32 an add
+// stops at, as one cut down to the limits loads at the next boot.
+TEST_F(Storage, TheRulesPastTheLimitsCountTowardBothRuleLimits) {
   static constexpr unsigned RULE_LIMIT = 255;
   const std::string past = limits_rule("Past", MAX_TRIGGERS + 1, 0, 0);
   for (unsigned i = 0; i <= RULE_LIMIT; i++) {
@@ -2738,10 +2859,37 @@ TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
   boot();
   EXPECT_EQ(this->engine->past_limits().size(), RULE_LIMIT);
   EXPECT_TRUE(log().has(log().errors, "ignoring 'r255.json'"));
-  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
-  EXPECT_TRUE(log().has(log().errors, "already at the 255 automation limit"));
-  ASSERT_EQ(remove((this->rules() + "/r000.json").c_str()), 0);
-  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
+  auto drop = [this](unsigned from, unsigned to) {
+    for (unsigned i = from; i < to; i++) {
+      char name[16];
+      snprintf(name, sizeof(name), "r%03u.json", i);
+      ASSERT_EQ(remove((this->rules() + "/" + name).c_str()), 0);
+    }
+  };
+  drop(0, RULE_LIMIT - MAX_RULES_TO_ADD);
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error),
+            0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+  drop(RULE_LIMIT - MAX_RULES_TO_ADD, RULE_LIMIT - MAX_RULES_TO_ADD + 1);
+  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error), 0u)
+      << error;
+}
+
+// The limit is on the two together: neither the rules loaded nor the files past the limits make 32
+// here, and the add is refused until one of them goes.
+TEST_F(Storage, LoadedRulesAndThosePastTheLimitsReachTheAddLimitTogether) {
+  for (unsigned i = 1; i < MAX_RULES_TO_ADD; i++)
+    this->write(("rule_" + std::to_string(i) + ".json").c_str(), numbered_rule(i));
+  this->write("past.json", limits_rule("Past", MAX_TRIGGERS + 1, 0, 0));
+  boot();
+  ASSERT_EQ(this->engine->configs().size(), MAX_RULES_TO_ADD - 1);
+  ASSERT_EQ(this->engine->past_limits().size(), 1u);
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(numbered_rule(50).c_str()), &error), 0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+  ASSERT_TRUE(this->engine->remove_automation(this->id_of("Rule 1")));
+  EXPECT_GT(this->engine->add_automation(this->rule(numbered_rule(50).c_str()), &error), 0u) << error;
 }
 
 // A save needs a block that holds the lists its build takes together, each reserved at its size:
@@ -2813,6 +2961,45 @@ TEST_F(Storage, TheFloorCountsTheBuildsStillToCome) {
   // The third was read and let go once its build did not fit: its file is as it was, as the fourth's.
   EXPECT_EQ(this->read("r3.json"), texts[2]);
   EXPECT_EQ(this->read("r4.json"), texts[3]);
+  // The third is logged with the figures its check read and the builds it needed room for; the
+  // fourth, left after it, without (#452).
+  EXPECT_TRUE(
+      log().has(log().warnings, ("'r3.json' left on flash: not enough free memory (" +
+                                 std::to_string(LOAD_HEAP_FLOOR_BYTES + 2 * built + built / 2) + " bytes free, " +
+                                 std::to_string(LOAD_HEAP_FLOOR_BYTES + 3 * built) + " needed; ")
+                                    .c_str()));
+  EXPECT_TRUE(log().has(log().warnings, "'r4.json' left on flash: not enough free memory"));
+  EXPECT_FALSE(log().has(log().warnings, "'r4.json' left on flash: not enough free memory ("));
+}
+
+// A parse the heap cannot take is refused with the figures in the log (#452).
+TEST_F(Storage, AParseTheHeapCannotTakeSaysHowShortItIs) {
+  boot();
+  JsonDocument doc;
+  // A cron trigger's fields make the parse's need larger than the lists' block, so each figure shows.
+  ASSERT_EQ(deserializeJson(doc, CRON_STEP), DeserializationError::Ok);
+  const RuleCounts counts = RuleCounts::of(doc.as<JsonObjectConst>());
+  ASSERT_GT(counts.parse_bytes(), counts.lists_bytes());
+  size_t free = counts.parse_bytes() - 1;
+  size_t largest = SIZE_MAX;
+  this->engine->heap = [&free, &largest]() { return HeapRoom{free, largest}; };
+  log().clear();
+  EXPECT_FALSE(this->engine->has_block_to_parse(counts));
+  EXPECT_EQ(log().warnings.size(), 1u);
+  EXPECT_TRUE(log().errors.empty());
+  EXPECT_TRUE(log().has(log().warnings, ("Not enough free memory to read a rule (" + std::to_string(free) +
+                                         " bytes free, " + std::to_string(counts.parse_bytes()) + " needed; ")
+                                            .c_str()));
+  free++;
+  EXPECT_TRUE(this->engine->has_block_to_parse(counts));
+  // And a byte short of the block its lists take, whatever the total.
+  largest = counts.lists_bytes() - 1;
+  EXPECT_FALSE(this->engine->has_block_to_parse(counts));
+  EXPECT_TRUE(log().has(
+      log().warnings,
+      ("largest block " + std::to_string(largest) + ", " + std::to_string(counts.lists_bytes()) + " needed)").c_str()));
+  largest++;
+  EXPECT_TRUE(this->engine->has_block_to_parse(counts));
 }
 
 // The floors are kept on what heap_bytes counts: each part a rule holds on the heap adds to it.
