@@ -101,16 +101,17 @@ device to save this rule`, and so is one whose lists no block of the memory hold
 that the free memory cannot read; an update that holds no more than the rule it replaces takes no
 room, but still needs that block and that memory. An
 add while files the boot left for lack of memory wait on flash (`not_loaded` in the list names
-them with the files past the limits, which refuse an add only once they and the rules make 255,
-with `400`, below), or an update that renames the rule to another file, which the next boot could leave on flash in its place, is `507` too, with `N saved
-rules were not loaded for lack of memory; delete them, or make room and restart, before adding or
-renaming a rule` (`1 saved rule was not loaded …; delete it, …` for one): the automations README
-says how to drop such a file over the file API, which takes no restart. A save whose file the flash
-refuses, or whose document the memory cannot hold, is `500` with `The automation's file could not
-be written`, and changes nothing: the rule is written before it is put in place, as a thermostat or
-a schedule is. The
-engine's other refusals (255 rules reached, the files past the limits counted, a
-file the loader had refused under that name, a call from inside a running rule) come back as
+them with the files past the limits, which do not hold back an add but count toward the 32 rules),
+or an update that renames the rule to another file, which the next boot could leave on flash in its
+place, is `507` too, with `N saved rules were not loaded for lack of memory; delete them, or make
+room and restart, before adding or renaming a rule` (`1 saved rule was not loaded …; delete it, …`
+for one): the automations README says how to drop such a file over the file API, which takes no
+restart. An add once the device has 32 rules, the files past the limits counted, is `507` with
+`This device allows 32 automations; delete one to add another`; deleting such a file frees a place
+as a rule does. A save whose file the flash refuses, or whose document the memory cannot hold, is
+`500` with `The automation's file could not be written`, and changes nothing: the rule is written
+before it is put in place, as a thermostat or a schedule is. The engine's other refusals (a file
+the loader had refused under that name, a call from inside a running rule) come back as
 `Failed to create automation` / `Failed to update automation`.
 
 `run` is the editor's Run now. The run starts with no trigger state, so a `follow` has none to
@@ -125,8 +126,8 @@ Every failure is `{"success": false, "error"}`: `400` for a bad request (an `id`
 or not a plain non-zero number included), `404` for an `id` no
 rule has (`get`, `delete`, `run`, and a `save` carrying one), `405` for the wrong method, `409`
 for a `run` the rule cannot start, `413` for an oversized body, `500` for a save whose file could
-not be written, `507` for a save the device has no memory for or an add or a rename while files wait
-on flash. The same contract,
+not be written, `507` for a save the device has no memory for, an add past 32 rules, or an add or a
+rename while files wait on flash. The same contract,
 machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 A firmware with an `auth:` block wants the credentials on every one of these; `--digest -u`

@@ -237,10 +237,13 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   is refused whole without being read, and holds back no other.
 - **A rule past the limits** (see A rule), one an older firmware saved, is not loaded either, and
   its file stays on flash as it is: the log names it and the limit, `dump_config` counts it apart,
-  and `not_loaded` names it with the others. No memory loads it, so it holds back no other file
-  and no add; it keeps its place among the 255 rules, and an add is refused once the rules and such
-  files make 255. Delete it, or move it out of the folder, as below, or cut it down to the limits
-  over the file API; it loads at the next boot.
+  and `not_loaded` names it with the others. No memory loads it, so it holds back no other file,
+  but it counts toward the 32 rules below. Delete it, or move it out of the folder, as below, or
+  cut it down to the limits over the file API; it loads at the next boot.
+- **An add** is refused once the device has 32 rules, the files past the limits counted: `This
+  device allows 32 automations; delete one to add another`. Deleting a rule or such a file frees a
+  place. The rules there are edited, switched and deleted as ever, and the boot loads up to 255, as
+  the memory allows, so a device that has more than 32 keeps them.
 - **While files wait on flash** an add or a rename is refused, since the rule would take a place
   before some of them at the next boot, or its own after them: `N saved rules were not loaded for
   lack of memory; delete them, or make room and restart, before adding or renaming a rule`, or
@@ -265,13 +268,12 @@ firmware, and so do the network stack, the web server and the API. The engine ke
   take 14.5 KiB and the rule's 13.5 KiB.
 - **A save**, an add or an update that grows the rule, is refused unless 64 KiB stay free above
   three times what the rule holds in memory (its config, the rule built from it and the document
-  its file is written from), less what the rule it replaces frees. 64 KiB stops saves a few rules
-  before the boot's floor would stop loading them, so what a save keeps, the next boot loads, with
-  room left for a broker that stops reading. An update that holds no more than the rule it replaces
-  takes no room, so switching a rule off or cutting it down is never refused for the 64 KiB; its
-  file is still written first, and a document the memory cannot hold refuses it then (see the API
-  below). The reason is `Not enough free memory on the device to save this rule`, and the log has
-  a warning with the free memory, what the save needed and the largest block.
+  its file is written from), less what the rule it replaces frees. The 64 KiB are room for the
+  services, a broker that stops reading among them. An update that holds no more than the rule it
+  replaces takes no room, so switching a rule off or cutting it down is never refused for the
+  64 KiB; its file is still written first, and a document the memory cannot hold refuses it then
+  (see the API below). The reason is `Not enough free memory on the device to save this rule`, and
+  the log has a warning with the free memory, what the save needed and the largest block.
 
 What the rules take, measured on a JXD-R6-E1ETH-LCD with MQTT on, rules of about 350 bytes, and
 API, `/events`, HTTP and Modbus TCP clients connected (bytes of the internal RAM `new` draws on):
@@ -283,8 +285,12 @@ API, `/events`, HTTP and Modbus TCP clients connected (bytes of the internal RAM
 | 20 | 150 052 / 110 592 | 66 748 / 45 056 / 29 712 | 71 132 / 65 984 |
 | 30 | 140 760 / 110 592 | 52 216 / 26 624 / 13 736 | 58 240 / 55 276 |
 
-A rule of that size takes about 920 bytes as it loads and about 1 250 once the services run: the
-boot loads 30 of them, and a save stops at about 24 idle or 19 under load, with 64 KiB left free.
+A rule of that size takes about 920 bytes as it loads and about 1 250 once the services run. The
+boot loads 30 of them with MQTT on and 16 subscriptions set up, and 32 with MQTT off. With MQTT on
+the 64 KiB stop saves before the 32 rules do: at 29 rules idle and 23 under load in a later run than
+the table's, a few more or fewer in another, as the free memory moves by a few KB. Larger rules, or
+MQTT turned on once the rules are there, can leave some of the rules saved on flash at the next
+boot: `not_loaded` names them.
 
 Each rule's config sits in a block of its own, so adding one never needs a block for all of them.
 
@@ -331,7 +337,8 @@ cannot.
   file on flash), that its condition groups nest more than 4 deep, `Conditions nested more than 4
   groups deep` (a file reads back no deeper: the next boot would not load it), that memory is short
   (`NO_MEMORY_TO_SAVE`), or
-  that files wait on flash (`files_wait_reason()`), or that its file could not be written
+  that the device has 32 rules (`TOO_MANY_RULES`), that files wait on flash
+  (`files_wait_reason()`), or that its file could not be written
   (`NOT_WRITTEN`): the partition refused it, or the memory could not hold its document. The file is
   written before the rule is put in place, the folder made again if it is gone, so a refused add
   leaves nothing behind

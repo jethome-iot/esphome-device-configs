@@ -319,6 +319,8 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
+// The rules the device's add stops at (automations' MAX_RULES_TO_ADD).
+const MAX_RULES = 32
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -467,6 +469,12 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
           return {
             status: 400,
             body: { success: false, error: `An automation named "${cfg.name}" already exists` }
+          }
+        }
+        if (cfg.id === 0 && automations.length >= MAX_RULES) {
+          return {
+            status: 507,
+            body: { success: false, error: `This device allows ${MAX_RULES} automations; delete one to add another` }
           }
         }
         // A name the rule already has passes, as on the device.

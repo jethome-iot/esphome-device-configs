@@ -33,8 +33,11 @@ static const char *const TAG = "automations";
 const char *const NO_MEMORY_TO_SAVE = "Not enough free memory on the device to save this rule";
 const char *const FILES_WAIT_REASON_END = ", or make room and restart, before adding or renaming a rule";
 const char *const NOT_WRITTEN = "The automation's file could not be written";
+const char *const TOO_MANY_RULES = "This device allows 32 automations; delete one to add another";
+static_assert(MAX_RULES_TO_ADD == 32, "the sentence above names the limit");
 
-// AutomationConfigStorage indexes by uint8_t.
+// The rules the boot loads at most: AutomationConfigStorage indexes by uint8_t. An add stops at
+// MAX_RULES_TO_ADD.
 static const uint32_t MAX_AUTOMATIONS = 255;
 // LittleFS refuses names longer than CONFIG_LITTLEFS_OBJ_NAME_LEN (64).
 static const size_t MAX_FILENAME_BYTES = 48;
@@ -746,10 +749,12 @@ uint32_t AutomationStorage::add_automation_(AutomationConfig &config, std::strin
     ESP_LOGE(TAG, "Refusing to add '%s': it is past the rule limits", config.name.c_str());
     return 0;
   }
-  // The files past the limits keep their places at the next boot: more would leave rules out.
-  if (this->config_storage_.size() + this->past_limits().size() >= MAX_AUTOMATIONS) {
+  // The files past the limits count: cut down to them over the file API, they load at the next boot.
+  if (this->config_storage_.size() + this->past_limits().size() >= MAX_RULES_TO_ADD) {
     ESP_LOGE(TAG, "Refusing to add '%s': already at the %u automation limit", config.name.c_str(),
-             static_cast<unsigned>(MAX_AUTOMATIONS));
+             static_cast<unsigned>(MAX_RULES_TO_ADD));
+    if (error != nullptr)
+      *error = TOO_MANY_RULES;
     return 0;
   }
   // A rule added now would take a place before some of them at the next boot, in name order.

@@ -1433,15 +1433,54 @@ TEST_F(Storage, RefusesARuleThatWouldNotFitItsFile) {
   EXPECT_EQ(engine->configs().get_all_configs()[0].actions.size(), 0u);
 }
 
-TEST_F(Storage, StopsAt255Rules) {
+static std::string numbered_rule(unsigned number, const char *enabled = "true") {
+  return R"({"name":"Rule )" + std::to_string(number) + R"(","enabled":)" + enabled +
+         R"(,"triggers":[{"source":"startup"}]})";
+}
+
+// An add stops at the limit with the reason; an edit, a rename among them, and a delete do not.
+TEST_F(Storage, AnAddStopsAt32Rules) {
+  static_assert(MAX_RULES_TO_ADD == 32);
   boot();
-  for (int i = 1; i <= 255; i++)
-    ASSERT_NE(engine->add_automation(
-                  rule((R"({"name":"Rule )" + std::to_string(i) + R"(","triggers":[{"source":"startup"}]})").c_str())),
-              0u);
-  EXPECT_EQ(engine->add_automation(rule(R"({"name":"One more","triggers":[{"source":"startup"}]})")), 0u);
-  EXPECT_TRUE(log().has(log().errors, "already at the 255 automation limit"));
-  EXPECT_EQ(files().size(), 255u);
+  std::string error;
+  for (unsigned i = 1; i <= 32; i++)
+    ASSERT_NE(engine->add_automation(rule(numbered_rule(i).c_str()), &error), 0u) << i << ": " << error;
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(33).c_str()), &error), 0u);
+  EXPECT_EQ(error, "This device allows 32 automations; delete one to add another");
+  EXPECT_TRUE(log().has(log().errors, "Refusing to add 'Rule 33': already at the 32 automation limit"));
+  EXPECT_EQ(files().size(), 32u);
+
+  const uint32_t id = this->id_of("Rule 7");
+  AutomationConfig renamed = rule(numbered_rule(7).c_str());
+  renamed.name = "Rule seven";
+  EXPECT_TRUE(engine->update_automation(id, renamed, &error)) << error;
+  EXPECT_TRUE(engine->set_enable_automation(id, false));
+  EXPECT_TRUE(engine->remove_automation(id));
+  EXPECT_NE(engine->add_automation(rule(numbered_rule(33).c_str()), &error), 0u) << error;
+  EXPECT_EQ(files().size(), 32u);
+}
+
+// The limit is the add's alone: a device that has more rules keeps them all at boot and edits
+// them, and takes a new one only once deletes bring it under the limit.
+TEST_F(Storage, TheBootLoadsMoreRulesThanAnAddTakes) {
+  for (unsigned i = 1; i <= 40; i++)
+    this->write(("rule_" + std::to_string(i) + ".json").c_str(), numbered_rule(i));
+  boot();
+  ASSERT_EQ(engine->configs().size(), 40u);
+  EXPECT_TRUE(engine->not_loaded().empty());
+  std::string error;
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(41).c_str()), &error), 0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+
+  EXPECT_TRUE(engine->update_automation(this->id_of("Rule 40"), rule(numbered_rule(40, "false").c_str()), &error))
+      << error;
+  EXPECT_TRUE(engine->set_enable_automation(this->id_of("Rule 39"), false));
+  for (unsigned i = 1; i <= 8; i++)
+    ASSERT_TRUE(engine->remove_automation(this->id_of(("Rule " + std::to_string(i)).c_str())));
+  ASSERT_EQ(engine->configs().size(), 32u);
+  EXPECT_EQ(engine->add_automation(rule(numbered_rule(41).c_str())), 0u);
+  ASSERT_TRUE(engine->remove_automation(this->id_of("Rule 9")));
+  EXPECT_NE(engine->add_automation(rule(numbered_rule(41).c_str()), &error), 0u) << error;
 }
 
 // The switch a rule toggles calls back into the engine from inside the action: a rule
@@ -2173,8 +2212,7 @@ TEST_F(Storage, ARelayAThermostatLetsGoTakesTheCurrentResult) {
 // A save takes the config, the rule built from it and the document its file is written from, and
 // leaves SAVE_HEAP_KEEP_BYTES besides: a heap one byte short of that is refused with the reason.
 TEST_F(Storage, ASaveTheHeapCannotTakeIsRefused) {
-  // As the engine reads the heap, from the bench's figures: it stops saves a few rules before the
-  // boot's floor stops loading them (#452).
+  // As the engine reads the heap, from the bench's figures (#452).
   static_assert(SAVE_HEAP_KEEP_BYTES == 64 * 1024);
   boot();
   AutomationConfig first = this->rule(PRESS_RELAY_1);
@@ -2808,9 +2846,9 @@ TEST_F(Storage, ARulePastTheLimitsHoldsNothingBack) {
   EXPECT_TRUE(this->engine->not_loaded().empty());
 }
 
-// They keep their places among the 255 the boot takes: an add that would make more is refused, as
-// the next boot would leave a rule out for them.
-TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
+// They count as the rules loaded do: among the 255 files the boot takes, and among the 32 an add
+// stops at, as one cut down to the limits loads at the next boot.
+TEST_F(Storage, TheRulesPastTheLimitsCountTowardBothRuleLimits) {
   static constexpr unsigned RULE_LIMIT = 255;
   const std::string past = limits_rule("Past", MAX_TRIGGERS + 1, 0, 0);
   for (unsigned i = 0; i <= RULE_LIMIT; i++) {
@@ -2821,10 +2859,21 @@ TEST_F(Storage, TheRulesPastTheLimitsCountTowardThe255) {
   boot();
   EXPECT_EQ(this->engine->past_limits().size(), RULE_LIMIT);
   EXPECT_TRUE(log().has(log().errors, "ignoring 'r255.json'"));
-  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
-  EXPECT_TRUE(log().has(log().errors, "already at the 255 automation limit"));
-  ASSERT_EQ(remove((this->rules() + "/r000.json").c_str()), 0);
-  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})")), 0u);
+  auto drop = [this](unsigned from, unsigned to) {
+    for (unsigned i = from; i < to; i++) {
+      char name[16];
+      snprintf(name, sizeof(name), "r%03u.json", i);
+      ASSERT_EQ(remove((this->rules() + "/" + name).c_str()), 0);
+    }
+  };
+  drop(0, RULE_LIMIT - MAX_RULES_TO_ADD);
+  std::string error;
+  EXPECT_EQ(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error),
+            0u);
+  EXPECT_EQ(error, TOO_MANY_RULES);
+  drop(RULE_LIMIT - MAX_RULES_TO_ADD, RULE_LIMIT - MAX_RULES_TO_ADD + 1);
+  EXPECT_GT(this->engine->add_automation(this->rule(R"({"name":"New","triggers":[{"source":"startup"}]})"), &error), 0u)
+      << error;
 }
 
 // A save needs a block that holds the lists its build takes together, each reserved at its size:

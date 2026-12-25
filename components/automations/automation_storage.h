@@ -36,6 +36,9 @@ enum class RunResult : uint8_t {
 /// The longest name a save takes, in characters, as for thermostats and schedules. A longer name
 /// a rule had before the limit is cut to it at boot.
 static constexpr size_t NAME_MAX_LENGTH = 48;
+/// The rules an add stops at, those past the rule limits counted: about what the boot's floor loads
+/// of rules of 350 bytes (#452). The boot loads more, so a device that has more keeps them.
+static constexpr size_t MAX_RULES_TO_ADD = 32;
 
 // The rules live in internal RAM: malloc and new never reach PSRAM in this firmware. These keep the
 // room the rest of the device needs; about 120 KB of rules left too little, and every boot after it
@@ -45,10 +48,8 @@ static constexpr size_t NAME_MAX_LENGTH = 48;
 /// check's TLS session (the figures schedules measured for its documents without PSRAM).
 static constexpr size_t LOAD_HEAP_FLOOR_BYTES = 130 * 1024;
 static constexpr size_t LOAD_HEAP_FLOOR_BLOCK = 40 * 1024;
-/// Internal RAM a save leaves, as heap_() reads it, so that what a save keeps the next boot loads.
-/// Measured with MQTT on and rules of about 350 bytes: keeping 60 KiB, saves stopped at 30 rules
-/// idle and 25 under load, and the boot at 30 too, the 31st file 849 bytes short of its floor. 64 KiB
-/// stops saves a few rules before that.
+/// Internal RAM a save leaves the services running beside the rules, a broker that stops reading
+/// among them, as heap_() reads it.
 static constexpr size_t SAVE_HEAP_KEEP_BYTES = 64 * 1024;
 /// A save holds the config, the rule built from it and the document its file is written from.
 static constexpr size_t SAVE_HEAP_FACTOR = 3;
@@ -59,6 +60,8 @@ extern const char *const NO_MEMORY_TO_SAVE;
 extern const char *const FILES_WAIT_REASON_END;
 /// The reason an add or an update whose file could not be written is refused with: nothing changed.
 extern const char *const NOT_WRITTEN;
+/// The reason an add past MAX_RULES_TO_ADD is refused with.
+extern const char *const TOO_MANY_RULES;
 
 /// Internal RAM as heap_caps reports it.
 struct HeapRoom {
@@ -115,7 +118,7 @@ class AutomationStorage : public Component {
   const std::vector<std::string> &left_on_flash();
   /// The files the boot left on flash because their rule is past MAX_TRIGGERS, MAX_ACTIONS or
   /// MAX_CONDITIONS, less those deleted or moved out of the folder since: none of their rules runs,
-  /// whatever the heap, and they hold back nothing but a place among the MAX_AUTOMATIONS. Loop task.
+  /// whatever the heap, and they hold back nothing but a place among the MAX_RULES_TO_ADD. Loop task.
   const std::vector<std::string> &past_limits();
   /// Both, in name order. Loop task.
   std::vector<std::string> not_loaded();

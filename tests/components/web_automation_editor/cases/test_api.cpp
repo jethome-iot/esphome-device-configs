@@ -361,6 +361,23 @@ TEST_F(Editor, ASaveTheHeapCannotTakeIsRefused) {
   EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
 }
 
+// An add past the rule limit is 507 with the limit, as for schedules and thermostats; the rules
+// there are still saved.
+TEST_F(Editor, AnAddPastTheRuleLimitIs507WithTheLimit) {
+  auto body = [](size_t number, const char *id) {
+    return std::string("{") + id + R"("name":"Rule )" + std::to_string(number) +
+           R"(","triggers":[{"source":"startup"}]})";
+  };
+  for (size_t i = 1; i <= automations::MAX_RULES_TO_ADD; i++)
+    ASSERT_GT(this->create(body(i, "").c_str()), 0u) << i;
+  Reply refused = this->post("save", body(automations::MAX_RULES_TO_ADD + 1, ""));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), "This device allows 32 automations; delete one to add another");
+  EXPECT_EQ(this->files().size(), automations::MAX_RULES_TO_ADD);
+  Reply updated = this->post("save", body(1, R"("id":1,)"));
+  EXPECT_EQ(updated.code, 200) << updated.body;
+}
+
 // An update that holds no more than the rule it replaces takes no room: a device at its floor can
 // still switch a rule off or rename it short, as for a schedule. One that grows is refused.
 TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {

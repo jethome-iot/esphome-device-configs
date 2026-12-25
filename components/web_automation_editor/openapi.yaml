@@ -142,8 +142,8 @@ paths:
         (`Action 1: thermostat "attic" not found`), and one with a `condition`
         trigger and no condition (`Trigger 1: no condition to watch`). The
         engine's other refusals
-        — 255 rules reached, a file the loader had refused under that name, a call
-        from inside a running rule — come back as `Failed to create automation`
+        — a file the loader had refused under that name, a call from inside a
+        running rule — come back as `Failed to create automation`
         / `Failed to update automation`.
       requestBody:
         required: true
@@ -184,10 +184,11 @@ paths:
             free to read the rule, or it is an
             add, or an update that moves the rule to another file, while files the
             boot left on flash for lack of memory wait: the next boot might load
-            one of them in its place. `not_loaded` in `/list` names them with the
-            files past the rule limits, which never answer 507: they count toward
-            the 255 rules, and an add past those is the 400 above. The reason
-            counts only the former. Nothing changed. An update that holds no more
+            one of them in its place; or it is an add and the device has 32
+            rules. `not_loaded` in `/list` names the files that wait with the
+            files past the rule limits, which only count toward the 32 rules: the
+            reason counts the former, and deleting one of the latter frees a
+            place. Nothing changed. An update that holds no more
             than the rule it replaces takes no room, but still needs that block and
             the memory to read it.
           content:
@@ -212,6 +213,10 @@ paths:
                     error: >-
                       1 saved rule was not loaded for lack of memory; delete it,
                       or make room and restart, before adding or renaming a rule
+                too_many:
+                  value:
+                    success: false
+                    error: This device allows 32 automations; delete one to add another
         "500":
           description: >-
             The rule's file could not be written, the partition refusing it or

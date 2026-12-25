@@ -418,7 +418,7 @@ void WebAutomationEditor::handle_save_(AsyncWebServerRequest *request) {
     assigned = this->storage_->add_automation(std::move(config), &missing);
     if (assigned == 0) {
       reason = missing.empty() ? "Failed to create automation" : missing;
-      if (missing == automations::NO_MEMORY_TO_SAVE)
+      if (missing == automations::NO_MEMORY_TO_SAVE || missing == automations::TOO_MANY_RULES)
         code = 507;
       if (missing == automations::NOT_WRITTEN)
         code = 500;
