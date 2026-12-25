@@ -289,11 +289,11 @@ API, `/events`, HTTP and Modbus TCP clients connected (bytes of the internal RAM
 | 30 | 140 760 / 110 592 | 52 216 / 26 624 / 13 736 | 58 240 / 55 276 |
 
 A rule of that size takes about 920 bytes as it loads and about 1 250 once the services run. The
-boot loads 30 of them with MQTT on and 16 subscriptions set up, and 32 with MQTT off. With MQTT on
-the 64 KiB stop saves before the 32 rules do: at 29 rules idle and 23 under load in a later run than
-the table's, a few more or fewer in another, as the free memory moves by a few KB. Larger rules, or
-MQTT turned on once the rules are there, can leave some of the rules saved on flash at the next
-boot: `not_loaded` names them.
+boot loads 30 or 31 of them with MQTT on and 16 subscriptions set up, and all 32 with MQTT off. With
+MQTT on the 64 KiB stop saves before the 32 rules do: at 29 rules idle and 23 under load in a later
+run than the table's, a few more or fewer in another, as the free memory moves by a few KB. Larger
+rules, or MQTT turned on once the rules are there, can leave some of the rules saved on flash at the
+next boot: `not_loaded` names them.
 
 Each rule's config sits in a block of its own, so adding one never needs a block for all of them.
 
