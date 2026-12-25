@@ -198,22 +198,27 @@ TEST(Utf8, WellFormedOnly) {
   EXPECT_EQ(utf8_cut("a€", 4), 4u);
 }
 
+static std::string preview(const std::string &payload) {
+  char out[RAW_MAX];
+  return std::string(out, raw_preview(payload, out));
+}
+
 TEST(RawPreview, FirstBytesSanitized) {
-  EXPECT_EQ(raw_preview(R"({"t":1})"), R"({"t":1})");
-  EXPECT_EQ(raw_preview("a\tb\nc\rd"), "a b c d");
-  EXPECT_EQ(raw_preview(std::string("a\0b\x1b", 4)), "a?b?");
-  EXPECT_EQ(raw_preview("a\xFF\xC3z"), "a??z");
-  EXPECT_EQ(raw_preview(std::string(100, 'x')).size(), RAW_MAX);
+  EXPECT_EQ(preview(R"({"t":1})"), R"({"t":1})");
+  EXPECT_EQ(preview("a\tb\nc\rd"), "a b c d");
+  EXPECT_EQ(preview(std::string("a\0b\x1b", 4)), "a?b?");
+  EXPECT_EQ(preview("a\xFF\xC3z"), "a??z");
+  EXPECT_EQ(preview(std::string(100, 'x')).size(), RAW_MAX);
   std::string cyrillic;
   for (int i = 0; i < 40; i++)
     cyrillic += "ж";
-  const std::string cut = raw_preview(cyrillic);
+  const std::string cut = preview(cyrillic);
   EXPECT_EQ(cut.size(), RAW_MAX);
   EXPECT_TRUE(utf8_valid(cut));
   std::string odd = "a";
   for (int i = 0; i < 40; i++)
     odd += "ж";
-  EXPECT_EQ(raw_preview(odd).size(), RAW_MAX - 1);
+  EXPECT_EQ(preview(odd).size(), RAW_MAX - 1);
 }
 
 // A message whose slots all read it whole is never parsed, nor one over the limit.

@@ -306,10 +306,19 @@ void MqttSubscriptions::on_message_(const std::string &topic, const std::string 
     if (run.entity == nullptr || slot.topic != topic)
       continue;
     // A message not read for lack of memory is as one not received: the slot keeps its value.
+    // The block its start is kept in comes first, once for the boot, so `took` takes none.
+    if (run.raw.capacity() < RAW_MAX) {
+      if (!message.fits(RAW_MAX)) {
+        this->set_error_(i, NO_ROOM);
+        continue;
+      }
+      run.raw.reserve(RAW_MAX);
+    }
     const auto took = [&run, now, &payload]() {
       run.has_message = true;
       run.last_ms = now;
-      run.raw = raw_preview(payload);
+      char start[RAW_MAX];
+      run.raw.assign(start, raw_preview(payload, start));
     };
     std::string error;
     switch (slot.kind) {

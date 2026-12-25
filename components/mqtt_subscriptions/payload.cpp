@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include "esphome/components/mqtt_config/mqtt_record.h"
 
 namespace esphome::mqtt_subscriptions {
@@ -42,8 +43,8 @@ size_t utf8_cut(const std::string &text, size_t max_bytes) {
   return cut;
 }
 
-std::string raw_preview(const std::string &payload) {
-  std::string out;
+size_t raw_preview(const std::string &payload, std::span<char, RAW_MAX> out) {
+  size_t written = 0;
   const auto *p = reinterpret_cast<const uint8_t *>(payload.data());
   const auto *end = p + payload.size();
   while (p < end) {
@@ -65,11 +66,12 @@ std::string raw_preview(const std::string &payload) {
       }
       p += len;
     }
-    if (out.size() + piece_len > RAW_MAX)
+    if (written + piece_len > out.size())
       break;
-    out.append(piece, piece_len);
+    std::memcpy(out.data() + written, piece, piece_len);
+    written += piece_len;
   }
-  return out;
+  return written;
 }
 
 namespace {

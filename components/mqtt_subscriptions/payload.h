@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include "esphome/core/optional.h"
 #include "slot_config.h"
@@ -16,9 +17,10 @@ static constexpr size_t PAYLOAD_MAX = 2048;
 // What a slot keeps of its last message, for the dashboard.
 static constexpr size_t RAW_MAX = 64;
 static constexpr size_t TEXT_MAX = 255;
-// A slot's error for a message whose copy would not fit the largest free block: std::string and
-// std::vector abort without one, so the message is not read and the slot keeps its value. Short
-// enough for std::string's own buffer, so saying so takes no block either.
+// A slot's error for a message whose copy, or the block its start is kept in, would not fit the
+// largest free block: std::string and std::vector abort without one, so the message is not read and
+// the slot keeps its value. Short enough for std::string's own buffer, so saying so takes no block
+// either.
 extern const char *const NO_ROOM;
 
 // One message as every slot on its topic reads it: the JSON is parsed once, by the first slot
@@ -63,9 +65,9 @@ BinaryReading read_binary(Message &message, const std::string &json_path, const 
                           const std::string &payload_off);
 TextReading read_text(Message &message, const std::string &json_path);
 
-// The first RAW_MAX bytes, cut on a character, with stray bytes and control characters as '?'
-// (tabs and line breaks as spaces).
-std::string raw_preview(const std::string &payload);
+// The first RAW_MAX bytes into `out`, cut on a character, with stray bytes and control characters
+// as '?' (tabs and line breaks as spaces); returns how many it wrote. Takes nothing from the heap.
+size_t raw_preview(const std::string &payload, std::span<char, RAW_MAX> out);
 
 // Well-formed UTF-8: no overlong forms, surrogates, code points past U+10FFFF or cut sequences.
 bool utf8_valid(const std::string &text);

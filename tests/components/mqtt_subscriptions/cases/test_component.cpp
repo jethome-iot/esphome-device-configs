@@ -219,6 +219,36 @@ TEST_F(ComponentTest, AMessageWithoutRoomForItsCopyLeavesTheSlotAsItWas) {
   EXPECT_EQ(s.error(0), "");
 }
 
+// The start of a slot's last message is kept in a block of its own, taken before the message changes
+// the slot: without one the message is as one not received, though its value takes no copy. The
+// block then stays, and no later message takes another.
+TEST_F(ComponentTest, AMessageWithoutRoomForItsStartLeavesTheSlotAsItWas) {
+  SlotConfig slot = slot_of("N", "n");
+  slot.json_path = "v";
+  this->plant({slot});
+  TestSubscriptions &s = this->boot();
+  this->online();
+  s.heap.largest = RAW_MAX;
+  this->deliver("n", R"({"v":21.5})");
+  EXPECT_FALSE(s.has_value(0));
+  EXPECT_TRUE(std::isnan(s.sensor(0)->state));
+  EXPECT_EQ(s.error(0), NO_ROOM);
+  EXPECT_EQ(s.raw(0), "");
+
+  s.heap.largest = RAW_MAX + 1;
+  this->deliver("n", R"({"v":21.5})");
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 21.5f);
+  EXPECT_EQ(s.error(0), "");
+  EXPECT_EQ(s.raw(0), R"({"v":21.5})");
+
+  const char *block = s.raw(0).data();
+  s.heap.largest = 0;
+  this->deliver("n", R"({"v":22.5,"pad":")" + std::string(100, 'x') + R"("})");
+  EXPECT_FLOAT_EQ(s.sensor(0)->state, 22.5f);
+  EXPECT_EQ(s.raw(0).size(), RAW_MAX);
+  EXPECT_EQ(s.raw(0).data(), block);
+}
+
 // A message of exactly the cap is read whole.
 TEST_F(ComponentTest, AMessageAtTheCapIsRead) {
   this->plant({slot_of("N", "n")});
