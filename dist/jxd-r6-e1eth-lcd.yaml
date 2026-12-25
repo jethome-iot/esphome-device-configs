@@ -923,6 +923,12 @@ esphome:
         else
           id(reboot_reason_bits) &= ~bit;
     - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(mqtt_subs)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
+    - lambda: |-
         const uint32_t bit = 1u << 0;
         if (id(temps)->status_has_warning())
           id(sensor_fault_bits) |= bit;
@@ -1183,6 +1189,13 @@ external_components:
       ref: master
       path: components
     components:
+      - mqtt_subscriptions
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs.git
+      ref: master
+      path: components
+    components:
       - ntp_servers
       - timezone_settings
   - source:
@@ -1299,6 +1312,9 @@ web_server:
     - id: group_modbus_tcp
       name: Modbus TCP
       sorting_weight: 45
+    - id: group_mqtt
+      name: MQTT
+      sorting_weight: 37
     - id: group_temperature
       name: Temperature
       sorting_weight: 30
@@ -2137,6 +2153,13 @@ mqtt:
   max_payload_size: 2048
 mqtt_config:
   id: mqtt_settings
+mqtt_subscriptions:
+  id: mqtt_subs
+  storage: user_storage
+  max_slots: 16
+  web_server:
+    sorting_group_id: group_mqtt
+    sorting_weight: 1
 network:
   priority:
     - ethernet

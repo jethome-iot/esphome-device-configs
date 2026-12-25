@@ -689,7 +689,7 @@ void WebClimateEditor::handle_entities_(AsyncWebServerRequest *request) {
 #ifdef USE_SENSOR
     for (auto *entity : App.get_sensors()) {
       // Only what a thermostat may run on: the hub refuses the rest.
-      if (entity->is_internal() || !climate_hub::reports_celsius(*entity))
+      if (entity->is_internal() || !climate_hub::reports_celsius(*entity) || climate_hub::is_mqtt_subscription(*entity))
         continue;
       JsonObject row = sensors.add<JsonObject>();
       row["object_id"] = climate_hub::object_id_of(*entity);

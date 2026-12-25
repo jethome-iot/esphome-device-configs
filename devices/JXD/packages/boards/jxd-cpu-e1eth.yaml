@@ -140,6 +140,7 @@ preferences:
 #                       bit 2 the metering chip (boards/jxd-d3-pm3-3-rev1.2.yaml)
 #   reboot_reason_bits: bit 0 temperature slots (features/temperature.yaml)
 #                       bit 1 MQTT (features/mqtt.yaml)
+#                       bit 2 MQTT subscriptions (features/mqtt-subscriptions.yaml)
 globals:
   - id: sensor_fault_bits
     type: uint32_t

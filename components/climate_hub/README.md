@@ -98,7 +98,7 @@ component: it would list the entities no thermostat is using.
 | `id`                 | Made from the name when the thermostat is created (`a-z`, `0-9`, single dashes, at most 48; `climate`, then `climate-2` and on, for a name with no Latin letter or digit; `New` gets `new-2`, since the dashboard opens a blank editor at `new`), or the one a restore brings, then never changes; the file is `<id>.json` |
 | `name`               | 1 to 48 characters in any script and at most 96 bytes of UTF-8, no control characters, neither `/` nor `\`, trimmed; also the climate entity's name |
 | `kind`               | `bang_bang` (the default) or `pid`                                         |
-| `sensor_id`          | The object id of a temperature sensor that reports °C, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets |
+| `sensor_id`          | The object id of a temperature sensor, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets. An enabled thermostat runs only on one that reports °C and is no MQTT subscription |
 | `heat`, `cool`       | `relay_id`: the object id of a switch, `""` for a direction not used; at least one, not the same one twice, at most 120 characters |
 | `mode`               | `off`, `heat` or `cool`; a mode needs the relay it drives. A thermostat with both relays drives one at a time |
 | `last_on_mode`       | The mode `turn_on()` goes back to: `mode` while it is not `off`, otherwise the one it was in before, `heat` or `cool`. One the relays no longer serve, or none in the file, reads as `heat`, or `cool` for a cooling-only thermostat. The thermostat's state: `create()` starts it from `mode`, `update()` keeps it, `restore()` takes the document's |
@@ -112,7 +112,7 @@ Every number is clamped into its range, and a missing one takes its default: the
 defaults are the table in `param_table.cpp`. A document built in C++ and handed to `create()`,
 `update()` or `restore()` is clamped the same way. A document that breaks a rule above is refused
 whole with a sentence that says which. A thermostat that is to run is created, saved or enabled
-only when its sensor, if it is on the device, reports °C, and no other enabled thermostat names
+only when its sensor, if it is on the device, reports °C and is no MQTT subscription (#447), and no other enabled thermostat names
 its relays: neither a running one, which holds them, nor one that waits, which reserves them. A
 relay it holds already is never refused. One whose sensor or a relay is not on the device is
 saved or enabled all the same, and waits as it would at boot, with a `warning` that names what
@@ -434,7 +434,7 @@ got to it.
 - `claimed_by(relay_object_id)`: the id of the running thermostat holding it, or `""`;
   `holder_of(sw)`: its name, which `switch_hold::holder(sw)` answers with
 - `sensor_reading(sensor_object_id)`: what a sensor reads now, `NaN` without a finite reading
-  in °C
+  in °C or for an MQTT subscription
 - `create(draft)`, `update(id, doc, revision)`, `restore(doc)`, `remove(id)`,
   `set_enabled(id, enabled, take_over)`, `set_setpoint(id, value)`, `apply_preset(id, key)`,
   `turn_off(id)`, `turn_on(id)`, `start_autotune(id, direction, rule)`, `cancel_autotune(id)`:

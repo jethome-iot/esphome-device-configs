@@ -186,7 +186,7 @@ export function createVirtualInputsMock(options: VirtualInputsMockOptions) {
         return refuse(400, `'${key}' must be a whole number of seconds from 0 to ${MAX_DELAY}`)
     }
     if (busy('write')) return refuse(503, 'Device busy')
-    if (isVirtual(source)) return refuse(400, `'${source}' is a virtual input; the source must be a physical one`)
+    if (isVirtual(source)) return refuse(400, `'${source}' is a virtual input, which cannot be a source`)
     if (!sourceOf(source)) return refuse(400, `'${source}' is not an input`)
     const index = hasSlot ? (body.slot as number) - 1 : slotForNew()
     if (index < 0) return refuse(409, `All ${maxInputs} virtual inputs are in use`)

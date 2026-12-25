@@ -9,7 +9,8 @@ info:
     `/api/device/`: the device identity (with the CPU board's EEPROM record when
     a `jethome_board_info` is wired in), the runtime status, the live network
     link, on a firmware with a `web_auth` the HTTP credentials, with an
-    `mqtt_config` the MQTT client's settings and state, with a `dallas_scan` the
+    `mqtt_config` the MQTT client's settings and state and with an
+    `mqtt_subscriptions` its subscription slots, with a `dallas_scan` the
     temperature slots and their offsets, with a `modbus_map` the Modbus server's
     address map, with a `timezone_settings` the clock and the timezone, with a
     `virtual_inputs` the virtual inputs, with a `meter_settings` the meter's
@@ -19,11 +20,12 @@ info:
 
     This document is the wire contract; the TypeScript client in `client/device`
     implements it and the dashboard repository's dev server mocks it. Reads
-    answer GET only and writes POST only, `auth`, `entity-settings`, `time` and
-    `mqtt` both (a read on GET, a write on POST); any other method is `405` with an `Allow` header. Route
-    names match the URL path exactly, so an unknown name under the prefix is
-    `404`. A POST needs a `Content-Length`, even `0`: ESP-IDF's server answers
-    `411` without one. Every failure is `{"success": false, "error"}`.
+    answer GET only and writes POST only, `auth`, `entity-settings`, `time`,
+    `mqtt` and `mqtt/subscriptions` both (a read on GET, a write on POST); any
+    other method is `405` with an `Allow` header. Route names match the URL
+    path exactly, so an unknown name under the prefix is `404`. A POST needs a
+    `Content-Length`, even `0`: ESP-IDF's server answers `411` without one.
+    Every failure is `{"success": false, "error"}`.
 
     A request whose `Host` header does not name the device, or whose `Origin`
     header is not that `Host`, is answered `403` before it reaches a route: the
@@ -400,6 +402,189 @@ paths:
                   value:
                     success: false
                     error: MQTT not available
+
+  /mqtt/subscriptions:
+    get:
+      tags: [read]
+      operationId: getMqttSubscriptions
+      summary: The subscription slots, as saved and as they run.
+      description: >-
+        Every slot from 1 to `max_slots`, an empty one with `topic: ""`. The
+        record fields are the saved slot; `entity` and `status` describe what
+        runs this boot, and `pending` says the next restart changes what the
+        slot runs. The file is read again when it changed since the
+        last look (its size or its time), on the device's main loop, so `503`
+        when that does not get to it, or when the device has too little memory
+        left to answer. Only on a firmware with an `mqtt_subscriptions`; without
+        one this route is the prefix's plain 404.
+      responses:
+        "200":
+          description: The slots.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MqttSubscriptions"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NoMqttSubscriptions"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "503":
+          description: >-
+            The device was too busy to read the slots, or had too little memory
+            left to answer, and asking again may succeed (`Device busy`, `Device
+            is low on memory; try again`); or the `mqtt_subscriptions` did not
+            come up, which a device does not reach.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                busy:
+                  value:
+                    success: false
+                    error: Device busy
+                low_memory:
+                  value:
+                    success: false
+                    error: Device is low on memory; try again
+                not_available:
+                  value:
+                    success: false
+                    error: MQTT subscriptions not available
+    post:
+      tags: [write]
+      operationId: setMqttSubscription
+      summary: Save or clear one subscription slot.
+      description: >-
+        `{"slot", "enabled", "name", "topic", "kind", ...}` saves the slot whole:
+        `enabled`, `name`, `topic` and `kind` are required, the rest take their
+        defaults, and the fields the kind does not use are reset. `{"slot",
+        "action": "clear"}` empties it. The keys a read answers with that are
+        not slot fields (`pending`, `status`, `entity`) are ignored, so a
+        configured slot can be sent back as read, unless a restored file gave
+        it a value a save refuses; an empty one reads with no
+        name and is emptied with `action: clear`. Reading the file, judging the
+        slot and writing the file are one step on the device's main loop: on a
+        `503` no slot was saved, and on any answer after the read, a `400` for
+        the name and a `200` `Nothing changed` included, a broken file the read
+        found may have been set aside as `subscriptions.json.bad`. A saved slot
+        applies after a restart. The
+        request must say `Content-Type: application/json`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/MqttSlotSave"
+                - $ref: "#/components/schemas/MqttSlotClear"
+      responses:
+        "200":
+          description: >-
+            Written, or nothing to write (`Nothing changed`). `reboot_required` is
+            the state after it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MqttSlotSaveResult"
+              examples:
+                saved:
+                  value:
+                    success: true
+                    message: Saved; applies after a reboot
+                    reboot_required: true
+                cleared:
+                  value:
+                    success: true
+                    message: Cleared; its entity goes after a reboot
+                    reboot_required: true
+        "400":
+          description: >-
+            Bad request — a body that is empty, not JSON or not an object
+            (`Invalid JSON`); a `slot` that is not a whole number from 1 to
+            `max_slots`; an `action` other than `clear`; in a save, a key that is
+            not a slot field (`'<key>' is not a slot field`; past 64 bytes, `A key
+            over 64 bytes is not a slot field`) or a value of the wrong type (a
+            clear reads only `slot` and `action`); or a slot that breaks a rule,
+            the first in this order — `name` empty, over 32 bytes, with control
+            characters or a `/`; `topic` empty, over 128 bytes, with control
+            characters, a leading or trailing space, `+` or `#`; `json_path` over
+            64 bytes, with control characters, or not 1 to 6 keys separated by `.`;
+            a `sensor`'s `unit` not in `units` or `decimals` outside 0–4; a
+            `binary_sensor`'s payloads not 1 to 32 bytes
+            or with control characters, or equal ignoring the case of Latin letters;
+            and last, once the saved slots are read, a `name` giving the id of
+            another subscription (named in the answer), of another entity of its
+            kind, (a `sensor`) of a temperature probe or (a `binary_sensor`) of a
+            virtual input.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                slot:
+                  value:
+                    success: false
+                    error: "'slot' must be a whole number from 1 to 16"
+                wildcard:
+                  value:
+                    success: false
+                    error: "'topic' cannot contain '+' or '#': a slot takes one topic"
+                name:
+                  value:
+                    success: false
+                    error: "'name' gives the same id as the entity 'Input 1'"
+                other_subscription:
+                  value:
+                    success: false
+                    error: "'name' gives the same id as the subscription 'Garage door'; add a Latin letter or a digit"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NoMqttSubscriptions"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "503":
+          description: >-
+            Nothing was written: the storage is not mounted, the file could not be
+            read just now, a broken file could not be renamed aside, the write failed,
+            memory ran short while the file was parsed or built after the room check
+            below, or the file rewritten whole would pass the 16 KiB a read takes, which no
+            retry mends: a save rewrites every other slot too, so clearing or shortening
+            one helps only when the rest fit, and otherwise the file has to be replaced
+            (`Storage unavailable`); the device
+            had too little memory left to read the file or to write it anew
+            (`Device is low on memory; try again`), which is checked before the name
+            rule and before a save that changes nothing; the file was written by newer firmware and is
+            left as it is; the device was too busy (`Device busy`); or the
+            `mqtt_subscriptions` did not come up, as for the read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                storage:
+                  value:
+                    success: false
+                    error: Storage unavailable
+                newer:
+                  value:
+                    success: false
+                    error: The subscriptions file was written by newer firmware; it is left as it is
+                low_memory:
+                  value:
+                    success: false
+                    error: Device is low on memory; try again
+                busy:
+                  value:
+                    success: false
+                    error: Device busy
 
   /capabilities:
     get:
@@ -1746,7 +1931,9 @@ paths:
       description: >-
         Every slot of the firmware's `virtual_inputs` that follows a source, in
         slot order, numbered from 1 as the `Virtual input N` binary sensors are,
-        and the physical inputs a slot may follow. A slot's `state` is the one
+        and the inputs a slot may follow: physical inputs and the On/Off MQTT
+        subscriptions that run this boot, a saved one from the restart that
+        starts it. A slot's `state` is the one
         it had when read; live, it is the binary sensor's state on
         `web_server`'s `/events`, matched by `name`. Its label is the entity
         settings' (type `binary_sensor`, keyed by `object_id`), set through
@@ -1788,7 +1975,8 @@ paths:
       operationId: saveVirtualInput
       summary: Set up a virtual input, or change one in use.
       description: >-
-        A virtual input follows one physical input: it turns on once the source
+        A virtual input follows one physical input or On/Off MQTT subscription:
+        it turns on once the source
         has stayed on for `on_delay` seconds, and off once `off_delay` seconds
         have passed since the source last went off, every new pulse starting
         that count again. Without `slot` it takes the lowest free one that no
@@ -1802,7 +1990,8 @@ paths:
         reconnect a moment later. Saving what a slot holds already is a success
         with nothing written. The label is not here: it goes through
         `/entity-settings`. Refused before anything happens: a slot out of
-        range, a `source` that is not a physical input's object id, or a delay
+        range, a `source` that is not the object id of a physical input or of
+        an On/Off MQTT subscription that runs this boot, or a delay
         that is not a whole number of seconds from 0 to `max_delay` (`400`);
         no free slot (`409`); storage that cannot keep it (`503`).
       requestBody:
@@ -1876,7 +2065,7 @@ paths:
                 virtual:
                   value:
                     success: false
-                    error: "'virtual_input_2' is a virtual input; the source must be a physical one"
+                    error: "'virtual_input_2' is a virtual input, which cannot be a source"
         "404":
           $ref: "#/components/responses/NoVirtualInputs"
         "405":
@@ -2423,6 +2612,17 @@ components:
           example:
             success: false
             error: Device busy
+    NoMqttSubscriptions:
+      description: >-
+        This firmware has no `mqtt_subscriptions`, so the route does not exist;
+        the answer is the prefix's plain 404.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            success: false
+            error: Not found
     NoStore:
       description: >-
         This firmware has no `config_json` store, so the settings routes do not
@@ -2666,10 +2866,10 @@ components:
         reboot_required:
           type: boolean
           description: >-
-            A saved change waits for a restart, or MQTT is held back and a
-            restart retries it; `reboot_reasons` names it. `/system/reboot`
-            applies it. Modbus and Network mode, which also apply on restart,
-            are not tracked.
+            A saved change waits for a restart, or MQTT or its subscriptions are
+            held back and a restart retries them; `reboot_reasons` names it.
+            `/system/reboot` applies it. Modbus and Network mode, which also
+            apply on restart, are not tracked.
         reboot_reasons:
           type: array
           description: What waits for the restart; omitted when nothing does.
@@ -2678,9 +2878,10 @@ components:
             enum: [temperature_slots, mqtt]
             description: >-
               `temperature_slots`: a forget or an assign changed the saved slot
-              table, see `/temperature-slots`. `mqtt`: a saved MQTT setting
-              waits for a restart, or MQTT is held back after repeated crashes
-              and a restart retries it, see `/mqtt`.
+              table, see `/temperature-slots`. `mqtt`: a saved MQTT setting or
+              subscription waits for a restart, or MQTT or its subscriptions are
+              held back after repeated crashes and a restart retries them, see
+              `/mqtt` and `/mqtt/subscriptions`.
         mqtt:
           $ref: "#/components/schemas/MqttLiveStatus"
       example:
@@ -2961,6 +3162,337 @@ components:
               description: This save started the client; it is connecting now.
             discovery_cleanup:
               $ref: "#/components/schemas/MqttDiscoveryCleanup"
+
+    MqttSlotKind:
+      type: string
+      enum: [sensor, binary_sensor, text_sensor]
+      description: >-
+        The entity a slot runs as, by its domain: Number, On/Off or Text in the
+        dashboard.
+
+    MqttSlotFields:
+      type: object
+      description: >-
+        A slot's settings. `unit` and `decimals` are a `sensor`'s, `payload_on`
+        and `payload_off` a `binary_sensor`'s; for the other kinds they hold their
+        defaults. The rules below are a save's: a slot read from a restored or
+        hand-written file keeps what the file holds, a boot that finds it enabled
+        and breaking one runs nothing for it, and its `status.error` then names
+        the rule. An entry with a string longer than a save takes is dropped
+        instead, as `status.error` says.
+      properties:
+        enabled:
+          type: boolean
+          description: A disabled slot keeps its settings and runs no entity.
+        name:
+          type: string
+          description: >-
+            The entity's name, at most 32 bytes of UTF-8 without control
+            characters or `/`, trimmed. Its id must not be another subscription's,
+            another entity's of its kind, (a `sensor`) a temperature probe's or
+            (a `binary_sensor`) a virtual input's.
+        topic:
+          type: string
+          description: >-
+            One exact topic, at most 128 bytes of UTF-8, without control
+            characters, `+` or `#`, nor a leading or trailing space. `""` is an
+            empty slot.
+        kind:
+          $ref: "#/components/schemas/MqttSlotKind"
+        json_path:
+          type: string
+          description: >-
+            Where the value sits in a JSON message: 1 to 6 keys separated by `.`,
+            a number picking an element of a list, at most 64 bytes of UTF-8
+            without control characters. `""` reads the whole message.
+        unit:
+          type: string
+          description: One of `units`, or `""`.
+        decimals:
+          type: integer
+          description: 0 to 4.
+        payload_on:
+          type: string
+          description: >-
+            1 to 32 bytes of UTF-8 without control characters, compared ignoring
+            the case of Latin letters.
+        payload_off:
+          type: string
+          description: >-
+            1 to 32 bytes like `payload_on`, not equal to it ignoring the case of
+            Latin letters.
+
+    MqttSlotSave:
+      allOf:
+        - $ref: "#/components/schemas/MqttSlotFields"
+        - type: object
+          required: [slot, enabled, name, topic, kind]
+          # A body naming `action` is a clear, whatever else it carries.
+          not:
+            required: [action]
+          properties:
+            slot:
+              type: integer
+              minimum: 1
+              description: 1 to `max_slots`, written without a fraction (`1.0` is refused).
+            decimals:
+              type: integer
+              description: >-
+                0 to 4 for a `sensor`, written without a fraction; the other kinds
+                ignore it.
+            pending:
+              description: Ignored, so a slot as the read answers it can be sent back.
+            status:
+              description: Ignored, as `pending`.
+            entity:
+              description: Ignored, as `pending`.
+      # Any other key is refused: 400 "'<key>' is not a slot field" (a key past 64 bytes is not named).
+      unevaluatedProperties: false
+      example:
+        slot: 3
+        enabled: true
+        name: Garage door
+        topic: zigbee2mqtt/garage_door
+        kind: binary_sensor
+        json_path: contact
+        payload_on: "false"
+        payload_off: "true"
+
+    MqttSlotClear:
+      type: object
+      required: [slot, action]
+      properties:
+        slot:
+          type: integer
+          minimum: 1
+          description: 1 to `max_slots`, written without a fraction (`1.0` is refused).
+        action:
+          type: string
+          enum: [clear]
+      example:
+        slot: 3
+        action: clear
+
+    MqttSlotState:
+      type: string
+      enum: ["off", waiting, ok, error, suspended]
+      description: >-
+        `off`: the slot runs nothing this boot (disabled, empty, breaking a rule,
+        or no room for its entity). `suspended`: its entity runs but nothing is
+        subscribed after repeated crashes. `waiting`: MQTT is not connected or no
+        message came yet. `error`: the last message could not be read. `ok`.
+
+    MqttSlot:
+      allOf:
+        - $ref: "#/components/schemas/MqttSlotFields"
+        - type: object
+          required:
+            - slot
+            - enabled
+            - name
+            - topic
+            - kind
+            - json_path
+            - unit
+            - decimals
+            - payload_on
+            - payload_off
+            - pending
+            - entity
+            - status
+          properties:
+            slot:
+              type: integer
+              minimum: 1
+            pending:
+              type: boolean
+              description: >-
+                The next restart changes what the slot runs: it is saved
+                enabled and differs from what runs, or its entity runs now and
+                the saved slot differs. A slot that runs nothing and is saved
+                disabled is never pending, whatever else it saves.
+            entity:
+              oneOf:
+                - type: object
+                  required: [domain, name]
+                  properties:
+                    domain:
+                      $ref: "#/components/schemas/MqttSlotKind"
+                    name:
+                      type: string
+                      description: The name `web_server` serves the entity under.
+                - type: "null"
+              description: The entity the slot runs as this boot, null when none.
+            status:
+              type: object
+              required: [state, value, raw, error, age_s]
+              properties:
+                state:
+                  $ref: "#/components/schemas/MqttSlotState"
+                value:
+                  type: string
+                  description: >-
+                    The value as the device shows it (`21.5 °C`, `On`, the text),
+                    `""` while it is unknown.
+                raw:
+                  type: string
+                  description: >-
+                    The start of the last message, at most 64 bytes of whole
+                    characters: tabs and line breaks as spaces, other control
+                    characters and stray bytes as `?`.
+                error:
+                  type: [string, "null"]
+                  description: >-
+                    Why the slot does not run (`invalid: <rule>`, `no room in the
+                    entity table`) or why the last message could not be read (`not
+                    JSON`, `key '<path>' not found`, `not a number`, `neither ON
+                    nor OFF`, `not UTF-8`), or that it was not read for too
+                    little memory (`low on memory`: the value, the last message
+                    and its age stay as they were). A message over
+                    2 KiB never reaches a slot: the MQTT client drops it, and only
+                    the device's log says so. An entry of a restored or hand-written
+                    file with a string longer than a save takes is dropped as the
+                    file is read: its slot reads as empty, and only the log says
+                    why.
+                age_s:
+                  type: [integer, "null"]
+                  description: Seconds since the last message, null before one.
+
+    MqttSubscriptions:
+      type: object
+      required: [max_slots, reboot_required, suspended, file_error, units, reserved_names, slots]
+      properties:
+        max_slots:
+          type: integer
+          minimum: 1
+          maximum: 16
+        reboot_required:
+          type: boolean
+          description: >-
+            A slot is `pending`, or the slots are suspended and a restart
+            retries them. `/status` adds what else waits for a restart.
+        suspended:
+          type: boolean
+          description: >-
+            After two crashes in a row, each after an MQTT connect and before a
+            connection lasted a minute, the slots run their entities but nothing
+            is subscribed this boot.
+        file_error:
+          type: [string, "null"]
+          enum:
+            - newer_firmware
+            - unreadable
+            - "unreadable: renamed to subscriptions.json.bad"
+            - unavailable
+            - null
+          description: >-
+            `newer_firmware`: the file was written by newer firmware and saves are
+            refused; a boot that finds it runs no slot, while slots that ran when
+            it appeared run on until the restart. `unreadable`: the file was read
+            and is broken; the next save or restart sets it aside. `unreadable:
+            renamed to subscriptions.json.bad`: it was set aside, at boot or by a
+            save whatever that save answered; a save that writes the file clears it.
+            `unavailable`: the storage is not mounted, or the file could not be
+            read just now; it is left as it is and read again later, and the
+            slots are those of the last read (empty when there was none), so read
+            them again before sending one back.
+        units:
+          type: array
+          description: The units a `sensor` slot may take.
+          items:
+            type: string
+        reserved_names:
+          description: >-
+            The names temperature probes take, `<prefix> 1` to `<prefix> <count>`,
+            which a `sensor` slot's name may not give the id of; null on a
+            firmware without probes.
+          oneOf:
+            - type: object
+              required: [prefix, count]
+              properties:
+                prefix:
+                  type: string
+                count:
+                  type: integer
+                  minimum: 1
+            - type: "null"
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/MqttSlot"
+      example:
+        max_slots: 2
+        reboot_required: false
+        suspended: false
+        file_error: null
+        units: ["°C", "%"]
+        reserved_names:
+          prefix: Temp
+          count: 16
+        slots:
+          - slot: 1
+            enabled: true
+            name: Outdoor temperature
+            topic: zigbee2mqtt/outdoor
+            kind: sensor
+            json_path: temperature
+            unit: °C
+            decimals: 1
+            payload_on: "ON"
+            payload_off: "OFF"
+            pending: false
+            entity:
+              domain: sensor
+              name: Outdoor temperature
+            status:
+              state: ok
+              value: 21.4 °C
+              raw: '{"battery":97,"temperature":21.4,"humidity":48}'
+              error: null
+              age_s: 12
+          - slot: 2
+            enabled: false
+            name: ""
+            topic: ""
+            kind: sensor
+            json_path: ""
+            unit: ""
+            decimals: 1
+            payload_on: "ON"
+            payload_off: "OFF"
+            pending: false
+            entity: null
+            status:
+              state: "off"
+              value: ""
+              raw: ""
+              error: null
+              age_s: null
+
+    MqttSlotSaveResult:
+      allOf:
+        - $ref: "#/components/schemas/SuccessEnvelope"
+        - type: object
+          required: [reboot_required]
+          properties:
+            message:
+              type: string
+              enum:
+                - Saved; applies after a reboot
+                - Saved
+                - Nothing changed
+                - Cleared; its entity goes after a reboot
+                - Cleared
+              description: >-
+                `Saved`: the restart changes nothing the slot runs (a save back
+                to what runs, or of a slot that stays disabled). `Cleared`
+                empties a slot that runs nothing this boot.
+            reboot_required:
+              type: boolean
+              description: >-
+                The slots wait for a restart now, as GET's `reboot_required`
+                says; `/status` adds what else waits for one, such as the broker
+                settings.
 
     ConnectionType:
       type: string
@@ -3422,6 +3954,18 @@ components:
           type: boolean
           enum: [true]
           description: "`/mqtt` is served: the firmware has an `mqtt_config`."
+        mqtt_subscriptions:
+          type: object
+          required: [max_slots]
+          description: >-
+            `/mqtt/subscriptions` is served: the firmware has an
+            `mqtt_subscriptions`, with this many slots.
+          properties:
+            max_slots:
+              type: integer
+              minimum: 1
+              maximum: 16
+              example: 16
       example:
         reboot: true
         factory_reset:
@@ -3451,6 +3995,8 @@ components:
         virtual_inputs: true
         meter: true
         mqtt: true
+        mqtt_subscriptions:
+          max_slots: 16
         modbus:
           bits:
             - address: 0
@@ -4116,7 +4662,7 @@ components:
           description: The entity settings' label, `""` for none.
         source:
           type: string
-          description: The object id of the physical input it follows.
+          description: The object id of the physical input or On/Off MQTT subscription it follows.
         on_delay:
           type: integer
           minimum: 0
@@ -4137,8 +4683,9 @@ components:
           description: >-
             Why it is off whatever its source does, or has no state yet; `""`
             while it follows its source. A source the firmware does not have,
-            from a file edited by hand or a build without that input, is
-            `Source 'input_9' not found`.
+            from a file edited by hand, a build without that input, or an
+            On/Off MQTT subscription cleared, disabled or renamed before the
+            restart, is `Source 'input_9' not found`.
           example: ""
         used_by:
           type: object
@@ -4188,7 +4735,9 @@ components:
         source:
           type: string
           minLength: 1
-          description: The object id of a physical input, one of the list's `sources`.
+          description: >-
+            The object id of a physical input or an On/Off MQTT subscription,
+            one of the list's `sources`.
         on_delay:
           type: integer
           minimum: 0
