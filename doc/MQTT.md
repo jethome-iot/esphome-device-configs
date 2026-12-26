@@ -208,9 +208,7 @@ every reconnect as though it were a new reading ([#447](https://github.com/jetho
 
 - The device side has no access control of its own: anyone who can log in to the web server
   can point the device at another broker. Change the factory `admin` / `admin` login
-  ([web_auth](../components/web_auth/README.md)). A web page open in a browser on the same
-  network can reach the device through DNS rebinding, which
-  [#107](https://github.com/jethome-iot/esphome-device-configs/issues/107) is about.
+  ([web_auth](../components/web_auth/README.md)).
 - Anyone who can publish to the broker can switch the relays and set what the subscriptions
   show. A retained command runs again on every connection and overrides the relay's Start mode.
 - No TLS: credentials and messages cross the network in the clear.
