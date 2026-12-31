@@ -1,0 +1,30 @@
+# MQTT topics picked in the dashboard (Settings → MQTT → Subscriptions), each shown as an
+# entity in the MQTT group. Changes apply after a reboot. Details: doc/MQTT.md
+external_components:
+  - source: ${components}
+    components: [mqtt_subscriptions]
+
+web_server:
+  sorting_groups:
+    - id: group_mqtt
+      name: "MQTT"
+      sorting_weight: 37  # after Climate (35), before Modbus (40)
+
+mqtt_subscriptions:
+  id: mqtt_subs
+  storage: user_storage
+  max_slots: 16
+  web_server:
+    sorting_group_id: group_mqtt
+    sorting_weight: 1
+
+# Its bit in the CPU package's reboot_reason_bits, every pass as the readers check it: saved
+# slots that differ from the ones running, or slots suspended after repeated crashes.
+esphome:
+  on_loop:
+    - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(mqtt_subs)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;

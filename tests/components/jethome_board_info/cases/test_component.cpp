@@ -17,7 +17,7 @@ TEST(BoardInfo, AV4BoardPublishesItsHeaderAndItsRecord) {
   EXPECT_EQ(board.info.get_boardname(), "JetHub-D2");
   EXPECT_EQ(board.info.get_boardversion(), "2.1");
   EXPECT_EQ(board.info.get_board_serial(), "BS-2026-00001");
-  EXPECT_EQ(board.info.get_usid(), "JXD6E101002601012026000042ABCD");
+  EXPECT_EQ(board.info.get_usid(), "0123456789ABCDEF");
   EXPECT_EQ(board.info.get_cpuid(), "F0:57:8D:10:20:30");
   EXPECT_EQ(board.info.get_mac_str(), "F0:57:8D:10:20:30");
   EXPECT_EQ(board.info.get_timestamp(), 0);
@@ -25,8 +25,6 @@ TEST(BoardInfo, AV4BoardPublishesItsHeaderAndItsRecord) {
   EXPECT_EQ(board.info.get_device_model(), "JetHub-D2");
   EXPECT_EQ(board.info.get_hw_revision(), "1.2a");
   EXPECT_EQ(board.info.get_device_serial(), "DSN-2026-000042");
-  EXPECT_TRUE(board.info.has_serial_check());
-  EXPECT_TRUE(board.info.serial_matches_usid());
   EXPECT_TRUE(board.log().errors.empty());
   EXPECT_TRUE(board.log().warnings.empty());
   // The header, the one file header and the record: nothing is read twice.
@@ -65,7 +63,6 @@ TEST(BoardInfo, AV3BoardTakesTheSerialAndTheSignatureFromTheHeader) {
   EXPECT_EQ(board.info.get_cpuid(), "AA:BB:CC:DD:EE:FF");
   EXPECT_EQ(board.info.get_mac_str(), "F0:57:8D:AA:BB:CC");
   EXPECT_FALSE(board.info.has_device_identity());
-  EXPECT_FALSE(board.info.has_serial_check());
   EXPECT_EQ(board.info.get_device_model(), "");
   EXPECT_EQ(board.info.get_hw_revision(), "");
 
@@ -110,9 +107,10 @@ TEST(BoardInfo, AnEepromThatDoesNotAnswerMarksTheComponentFailed) {
 
   EXPECT_TRUE(board.info.is_failed());
   EXPECT_FALSE(board.info.is_valid());
+  EXPECT_EQ(board.info.get_header_status(), ReadStatus::NO_EEPROM);
   EXPECT_EQ(board.info.get_boardname(), "");
   EXPECT_EQ(board.info.get_signature_version(), SIG_NONE);
-  EXPECT_TRUE(board.log().has_error("Failed to read 256 bytes from EEPROM"));
+  EXPECT_TRUE(board.log().has_error("EEPROM 0x54: Failed to read the 256-byte header"));
 }
 
 // The EEPROM component already found no chip: nothing more goes out on the bus.
@@ -125,7 +123,8 @@ TEST(BoardInfo, AFailedEepromComponentIsNotAskedAgain) {
   board.boot();
 
   EXPECT_TRUE(board.info.is_failed());
-  EXPECT_TRUE(board.log().has_error("EEPROM not available"));
+  EXPECT_EQ(board.info.get_header_status(), ReadStatus::NO_EEPROM);
+  EXPECT_TRUE(board.log().has_error("EEPROM 0x54: not available"));
   EXPECT_FALSE(board.log().has_error("Failed to read"));
   EXPECT_EQ(board.bus.reads, 0);
 }
@@ -139,6 +138,7 @@ TEST(BoardInfo, ACorruptHeaderMarksTheComponentFailed) {
   EXPECT_TRUE(board.info.is_failed());
   EXPECT_FALSE(board.info.is_valid());
   EXPECT_FALSE(board.info.is_crc_valid());
+  EXPECT_EQ(board.info.get_header_status(), ReadStatus::CORRUPT);
   EXPECT_TRUE(board.log().has_error("CRC32 mismatch"));
 }
 
@@ -147,6 +147,7 @@ TEST(BoardInfo, AForeignEepromMarksTheComponentFailed) {
   board.boot();
 
   EXPECT_TRUE(board.info.is_failed());
+  EXPECT_EQ(board.info.get_header_status(), ReadStatus::NO_HEADER);
   EXPECT_TRUE(board.log().has_error("Invalid magic"));
 }
 
@@ -157,6 +158,7 @@ TEST(BoardInfo, AnOlderHeaderVersionMarksTheComponentFailed) {
   board.boot();
 
   EXPECT_TRUE(board.info.is_failed());
+  EXPECT_EQ(board.info.get_header_status(), ReadStatus::UNSUPPORTED);
   EXPECT_TRUE(board.log().has_error("Unsupported header version: 2"));
 }
 
@@ -215,20 +217,26 @@ TEST(BoardInfo, AnEmptyRecordSerialIsNoSerial) {
 
   EXPECT_TRUE(board.info.has_device_identity());
   EXPECT_EQ(board.info.get_device_serial(), "");
-  EXPECT_FALSE(board.info.has_serial_check());
 }
 
-TEST(BoardInfo, ARecordSerialTheUsidDoesNotEncodeIsReported) {
+// A record is valid by its own checks: any serial the record carries is the device's.
+TEST(BoardInfo, TheRecordSerialIsTakenAsItIs) {
   RecordBuf record = signed_record(0xAB);
   put_field(record.data(), REC_OFF_DEVICE_SERIAL, 32, "DSN-2026-000043");
   seal_record(record);
-  Board board(v4_image(record));
+  std::vector<uint8_t> image = v4_image(record);
+  // A full-length USID with nothing in common with the serial, so a comparison of the two would
+  // have something to compare and complain.
+  put_field(image.data(), HDR_OFF_USID, 32, "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
+  reseal_header(image);
+  Board board(image);
   board.boot();
 
+  EXPECT_TRUE(board.info.has_device_identity());
+  EXPECT_EQ(board.info.get_usid(), "Q7RK2XW9MZ4TB8NC5VH3JD6FP1LGS0");
   EXPECT_EQ(board.info.get_device_serial(), "DSN-2026-000043");
-  EXPECT_TRUE(board.info.has_serial_check());
-  EXPECT_FALSE(board.info.serial_matches_usid());
-  EXPECT_TRUE(board.log().has_warning("serial 'DSN-2026-000043' disagrees with the USID"));
+  EXPECT_TRUE(board.log().errors.empty());
+  EXPECT_TRUE(board.log().warnings.empty());
 }
 
 TEST(BoardInfo, ReadFileReturnsAFileAndChecksItsCrc) {
@@ -239,25 +247,26 @@ TEST(BoardInfo, ReadFileReturnsAFileAndChecksItsCrc) {
 
   uint8_t buf[64];
   uint16_t read = 0;
-  ASSERT_TRUE(board.info.read_file("wifi.conf", buf, sizeof(buf), &read));
+  ASSERT_EQ(board.info.read_file("wifi.conf", buf, sizeof(buf), &read), ReadStatus::OK);
   EXPECT_EQ(read, 64);
   EXPECT_EQ(memcmp(buf, data.data(), data.size()), 0);
 
   uint8_t small[10];
-  EXPECT_FALSE(board.info.read_file("wifi.conf", small, sizeof(small)));
+  EXPECT_EQ(board.info.read_file("wifi.conf", small, sizeof(small)), ReadStatus::TOO_LARGE);
   EXPECT_TRUE(board.log().has_error("wifi.conf is 64 bytes, the buffer holds 10"));
 
-  EXPECT_FALSE(board.info.read_file("nothing", buf, sizeof(buf)));
+  EXPECT_EQ(board.info.read_file("nothing", buf, sizeof(buf)), ReadStatus::NOT_FOUND);
 
   board.bus.image[FILE_HEADER_ADDR + FILE_HEADER_SIZE] ^= 0xFF;
-  EXPECT_FALSE(board.info.read_file("wifi.conf", buf, sizeof(buf)));
+  EXPECT_EQ(board.info.read_file("wifi.conf", buf, sizeof(buf)), ReadStatus::CORRUPT);
   EXPECT_TRUE(board.log().has_error("wifi.conf file CRC32 mismatch"));
 }
 
+// Nothing has been read before setup, so nothing goes out on the bus either.
 TEST(BoardInfo, ReadFileNeedsAValidHeader) {
   Board board(make_image({FileSpec{"wifi.conf", std::vector<uint8_t>(64, 0x5A)}}));
   uint8_t buf[64];
-  EXPECT_FALSE(board.info.read_file("wifi.conf", buf, sizeof(buf)));
+  EXPECT_EQ(board.info.read_file("wifi.conf", buf, sizeof(buf)), ReadStatus::NO_EEPROM);
   EXPECT_EQ(board.bus.reads, 0);
 }
 

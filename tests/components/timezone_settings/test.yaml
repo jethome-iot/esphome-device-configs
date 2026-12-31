@@ -2,10 +2,12 @@
 # tests/run.py. The harness main.cpp replaces the generated one, so nothing declared here is
 # ever set up: the sections exist to get the sources and the generated wiring compiled. The
 # cases build their own instances over clocks whose syncs they fire.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: timezone-settings-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

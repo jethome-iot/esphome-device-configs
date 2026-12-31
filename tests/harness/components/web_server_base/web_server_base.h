@@ -47,6 +47,9 @@ class AsyncWebServerResponse {
   std::string content_type;
   std::string body;
   std::vector<std::pair<std::string, std::string>> headers;
+  // How many pieces a stream's body came in, and the largest; 0 for a body handed over whole.
+  size_t prints{0};
+  size_t largest_print{0};
 };
 
 // A response a handler prints into instead of handing over whole, as web_server_idf's: the
@@ -55,8 +58,18 @@ class AsyncResponseStream : public AsyncWebServerResponse {
  public:
   explicit AsyncResponseStream(const char *content_type) : AsyncWebServerResponse(200, content_type, "", 0) {}
 
-  void print(const char *str) { this->body.append(str); }
-  void print(const std::string &str) { this->body.append(str); }
+  // Non-zero while the stand-in keeps what it was handed: a test counting the handler's
+  // allocations skips these, which a device does not make.
+  static inline int recording_for_test{0};
+
+  void print(const char *str) { this->print(std::string(str)); }
+  void print(const std::string &str) {
+    recording_for_test++;
+    this->body.append(str);
+    recording_for_test--;
+    this->prints++;
+    this->largest_print = std::max(this->largest_print, str.size());
+  }
   void printf(const char *fmt, ...) __attribute__((format(printf, 2, 3))) {  // NOLINT(cert-dcl50-cpp)
     va_list args;
     va_start(args, fmt);
@@ -118,7 +131,11 @@ class AsyncWebServerRequest {
   }
   void send(AsyncWebServerResponse *response) {
     this->send(response->code, response->content_type.c_str());
+    AsyncResponseStream::recording_for_test++;
     this->response_body = response->body;
+    AsyncResponseStream::recording_for_test--;
+    this->response_prints = response->prints;
+    this->response_largest_print = response->largest_print;
     this->response_headers = std::move(response->headers);
     delete response;  // NOLINT(cppcoreguidelines-owning-memory)
   }
@@ -167,6 +184,8 @@ class AsyncWebServerRequest {
   int response_code{0};
   std::string response_type;
   std::string response_body;
+  size_t response_prints{0};
+  size_t response_largest_print{0};
   int responses{0};
   std::vector<std::pair<std::string, std::string>> response_headers;
 

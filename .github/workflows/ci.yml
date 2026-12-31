@@ -199,6 +199,14 @@ jobs:
       - name: Install ESPHome
         run: pip install -r requirements.txt
 
+      # The suites' libraries, one set per ESPHome and googletest version.
+      - name: Restore suite libraries
+        id: libs
+        uses: actions/cache/restore@v6
+        with:
+          path: tests/.esphome/pio_components
+          key: unit-test-libs-${{ hashFiles('requirements.txt', 'tests/harness/googletest.yaml') }}
+
       # Compile cache, in a dir of its own: esphome's default sits under
       # ~/.cache/esphome, which the build job saves whole. Written from dev only.
       - name: Restore ccache
@@ -245,6 +253,14 @@ jobs:
         with:
           path: ~/.cache/ccache-host
           key: ccache-unit-test--${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Written from dev only, after a green run.
+      - name: Save suite libraries
+        if: github.ref == 'refs/heads/dev' && steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: tests/.esphome/pio_components
+          key: ${{ steps.libs.outputs.cache-primary-key }}
 
   dist:
     name: Check dist/ is current

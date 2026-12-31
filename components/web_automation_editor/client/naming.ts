@@ -35,14 +35,25 @@ export function isNameTaken(
   return existing.some((a) => a.id !== id && storageKey(a.name) === wanted)
 }
 
+/// automations' NAME_MAX_LENGTH: the most characters a name may have, as /schema's
+/// name_max_length says.
+export const NAME_MAX_LENGTH = 48
+
+/// Whether `name` is at most NAME_MAX_LENGTH characters, counted as the device counts them: by
+/// code point. Mirrors AutomationStorage::name_fits, which the device asks of a body first, and of
+/// a name the rule already has.
+export function nameFits(name: string): boolean {
+  return [...name].length <= NAME_MAX_LENGTH
+}
+
 /// Why the device refuses `name`, in its words; '' when it takes it. Mirrors
-/// AutomationStorage::check_name: any script, but no C0, DEL or C1 character. A string holds no
-/// bytes that are not UTF-8; a lone surrogate, which JSON would carry garbled, stands in for them.
+/// AutomationStorage::check_name and its order: any script, at most NAME_MAX_LENGTH characters,
+/// no C0, DEL or C1 character. A string holds no bytes that are not UTF-8; a lone surrogate,
+/// which JSON would carry garbled, stands in for them.
 export function nameProblem(name: string): string {
-  for (const ch of name) {
-    const c = ch.codePointAt(0) ?? 0
-    if (c >= 0xd800 && c <= 0xdfff) return 'Name is not valid UTF-8'
-    if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return 'Name cannot contain control characters'
-  }
+  const codes = [...name].map((ch) => ch.codePointAt(0) ?? 0)
+  if (codes.some((c) => c >= 0xd800 && c <= 0xdfff)) return 'Name is not valid UTF-8'
+  if (!nameFits(name)) return `Name is longer than ${NAME_MAX_LENGTH} characters`
+  if (codes.some((c) => c < 0x20 || (c >= 0x7f && c <= 0x9f))) return 'Name cannot contain control characters'
   return ''
 }

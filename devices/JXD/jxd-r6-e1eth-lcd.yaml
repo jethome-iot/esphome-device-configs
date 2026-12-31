@@ -30,6 +30,10 @@ packages:
   firmware_update: !include ${features}/firmware-update.yaml
   i2c: !include ${features}/i2c.yaml
   modbus: !include ${features}/modbus-server.yaml
+  modbus_tcp: !include ${features}/modbus-tcp.yaml
+  mqtt: !include ${features}/mqtt.yaml
+  mqtt_firmware: !include ${features}/mqtt-firmware.yaml
+  mqtt_subscriptions: !include ${features}/mqtt-subscriptions.yaml
   network: !include ${features}/network.yaml
   reboot_required: !include ${features}/reboot-required.yaml
   rtc_time: !include ${features}/rtc-time.yaml
@@ -56,6 +60,13 @@ packages:
   menu_items: !include ${display}/menu-items-network.yaml
   menu_serial: !include ${display}/menu-serial.yaml
   menu_timezone: !include ${display}/menu-timezone.yaml
+  # The relay board's and its features' share: their menu rows and the board page.
+  menu_relays: !include ${display}/menu-relays.yaml
+  menu_temperatures: !include ${display}/menu-temperatures.yaml
+  menu_automations: !include ${display}/menu-automations.yaml
+  menu_thermostats: !include ${display}/menu-thermostats.yaml
+  menu_schedules: !include ${display}/menu-schedules.yaml
+  menu_modbus: !include ${display}/menu-modbus.yaml
   status_page: !include ${display}/status-page.yaml
   time_page: !include ${display}/time-page.yaml
 

@@ -12,7 +12,7 @@ from esphome.const import CONF_ID
 
 CODEOWNERS = ["@jethome-iot"]
 DEPENDENCIES = ["web_server_base", "schedules"]
-AUTO_LOAD = ["web_origin_guard", "loop_job"]
+AUTO_LOAD = ["web_origin_guard", "loop_job", "chunk_writer"]
 
 CONF_SCHEDULES_ID = "schedules_id"
 CONF_URL_PREFIX = "url_prefix"

@@ -3,10 +3,12 @@
 # ever set up: the sections exist to get the sources compiled. The cases cover the rule that
 # decides, and the instance and its automations over the host build's answers; what feeds them is
 # esp_ota_* and exists only on ESP32.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: firmware-rollback-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

@@ -24,17 +24,29 @@ import type {
 } from '../types'
 import type { FetchImpl } from '../automationApi'
 import { normalizeCron, validateCronExpression } from '../cron'
-import { isNameTaken, nameProblem } from '../naming'
+import { isNameTaken, NAME_MAX_LENGTH, nameFits, nameProblem } from '../naming'
 
-// The firmware does NOT store a posted cron string — it parses each field into an
-// integer set and RE-SERIALISES on every read, so `1,7` comes back as `*/6`.
-// Reproduce that here so the dev/QA loop sees the same round-trip the hardware
-// does. A cron the device would refuse is refused in /save before this runs.
-function normalizeStoredCron(cfg: AutomationConfig): AutomationConfig {
-  const triggers = cfg.triggers.map((t) =>
-    t.source === 'cron' && typeof t.cron === 'string' ? { ...t, cron: normalizeCron(t.cron) } : t
-  )
-  return { ...cfg, triggers }
+// The firmware does NOT store what was posted — it parses the rule and RE-SERIALISES
+// it on every read, so a cron `1,7` comes back as `*/6` and an input or switch
+// condition's state always as the string "true" or "false". Reproduce that here so
+// the dev/QA loop sees the same round-trip the hardware does. What the device would
+// refuse is refused in /save before this runs.
+function normalizeStoredCondition(c: AutomationCondition): AutomationCondition {
+  if (c.type === 'input' || c.type === 'switch') return { ...c, state: String(c.state ?? true) }
+  // Only a group's members were checked; a leaf's stray `conditions` is ignored, as on the device.
+  const group = c.type === 'and' || c.type === 'or' || c.type === 'xor'
+  return group && Array.isArray(c.conditions) ? { ...c, conditions: c.conditions.map(normalizeStoredCondition) } : c
+}
+
+function normalizeStored(cfg: AutomationConfig): AutomationConfig {
+  const triggers = cfg.triggers.map((t) => {
+    if (t.source === 'cron' && typeof t.cron === 'string') return { ...t, cron: normalizeCron(t.cron) }
+    // The device writes a condition trigger as its source alone, whatever else came with it.
+    return t.source === 'condition' ? { source: 'condition' } : t
+  })
+  // A null condition is stored as none: the device writes no `condition` then.
+  const { condition, ...rest } = cfg
+  return { ...rest, triggers, ...(condition ? { condition: normalizeStoredCondition(condition) } : {}) }
 }
 
 // --- Seed data ---------------------------------------------------------------
@@ -93,6 +105,40 @@ export const seedAutomations: AutomationConfig[] = [
         off: { type: 'set_preset', preset: 'eco' }
       }
     ]
+  },
+  // An interlock: a condition reads a switch, so motion drives relay 3 only while the fan is off.
+  {
+    id: 5,
+    name: 'Relay 3 on motion while the fan is off',
+    enabled: true,
+    mode: 'single',
+    triggers: [{ source: 'input', type: 'press', object_id: 'motion' }],
+    condition: { type: 'switch', object_id: 'fan', state: 'false' },
+    actions: [{ source: 'switch', type: 'turn_on', object_id: 'relay_3' }]
+  },
+  // A latch: the rule follows its condition. The door turns the porch light on, the light holds
+  // itself on, motion turns it off, the door open or not.
+  {
+    id: 6,
+    name: 'Porch light latches on the door',
+    enabled: true,
+    mode: 'restart',
+    triggers: [{ source: 'condition' }],
+    condition: {
+      type: 'and',
+      conditions: [
+        {
+          type: 'or',
+          conditions: [
+            { type: 'input', object_id: 'front_door', state: 'true' },
+            { type: 'switch', object_id: 'porch_light', state: 'true' }
+          ]
+        },
+        { type: 'input', object_id: 'motion', state: 'false' }
+      ]
+    },
+    actions: [{ source: 'switch', type: 'turn_on', object_id: 'porch_light' }],
+    else_actions: [{ source: 'switch', type: 'turn_off', object_id: 'porch_light' }]
   }
 ]
 
@@ -131,10 +177,12 @@ export const seedSchema: AutomationSchema = {
     { type: 'temperature', subtypes: ['above', 'below', 'range'] },
     { type: 'cron', subtypes: [] },
     { type: 'startup', subtypes: [] },
-    { type: 'switch', subtypes: ['turn_on', 'turn_off', 'state_change'] }
+    { type: 'switch', subtypes: ['turn_on', 'turn_off', 'state_change'] },
+    { type: 'condition', subtypes: [] }
   ],
   conditions: [
     { type: 'input' },
+    { type: 'switch' },
     { type: 'temperature', subtypes: ['above', 'below', 'range'] },
     { type: 'and' },
     { type: 'or' },
@@ -145,7 +193,8 @@ export const seedSchema: AutomationSchema = {
     { type: 'delay' },
     { type: 'climate', subtypes: ['turn_on', 'turn_off', 'set_preset', 'set_target', 'follow'] }
   ],
-  cron_presets: ['daily', 'hourly', 'every_n_minutes', 'weekly', 'monthly', 'custom']
+  cron_presets: ['daily', 'hourly', 'every_n_minutes', 'weekly', 'monthly', 'custom'],
+  name_max_length: NAME_MAX_LENGTH
 }
 
 // --- What the device's deserialize refuses -----------------------------------
@@ -186,9 +235,27 @@ function validClimateAction(a: AutomationAction): boolean {
   )
 }
 
-// RuntimeAutomation::build's refusal for what the mock knows: a thermostat or a preset key
-// that /entities does not list. "" when the rule builds.
+// As the device quotes a thermostat id or a preset key in a reason (automations/quoted.h):
+// its first 64 bytes of UTF-8, cut at a character boundary, and an ellipsis when it was longer.
+const QUOTED_MAX = 64
+const utf8 = new TextEncoder()
+function quoted(text: string): string {
+  let bytes = 0
+  let kept = ''
+  for (const ch of text) {
+    bytes += utf8.encode(ch).length
+    if (bytes > QUOTED_MAX) return `"${kept}\u2026"`
+    kept += ch
+  }
+  return `"${kept}"`
+}
+
+// RuntimeAutomation::build's refusal for what the mock knows: a condition trigger with no
+// condition to watch, a thermostat or a preset key that /entities does not list. "" when the
+// rule builds.
 function buildError(cfg: AutomationSaveInput): string {
+  const watching = cfg.triggers.findIndex((t) => t.source === 'condition')
+  if (watching >= 0 && !cfg.condition) return `Trigger ${watching + 1}: no condition to watch`
   const lists: Array<[string, AutomationAction[]]> = [
     ['Action', cfg.actions],
     ['Else action', cfg.else_actions ?? []]
@@ -196,13 +263,13 @@ function buildError(cfg: AutomationSaveInput): string {
   for (const [label, actions] of lists) {
     for (const [i, action] of actions.entries()) {
       if (action.source !== 'climate') continue
-      const who = `thermostat "${action.climate}"`
+      const who = `thermostat ${quoted(action.climate ?? '')}`
       const thermostat = seedEntities.climates.find((c) => c.id === action.climate)
       if (!thermostat) return `${label} ${i + 1}: ${who} not found`
       // What it plays: a follow's two branches, or its one step; the device reads no others.
       for (const step of action.type === 'follow' ? [action.on, action.off] : [action]) {
         if (step?.type === 'set_preset' && !thermostat.presets.some((p) => p.key === step.preset)) {
-          return `${label} ${i + 1}: ${who} has no preset "${step.preset}"`
+          return `${label} ${i + 1}: ${who} has no preset ${quoted(step.preset ?? '')}`
         }
       }
     }
@@ -210,8 +277,13 @@ function buildError(cfg: AutomationSaveInput): string {
   return ''
 }
 
+// Absent or null is true. The device reads a boolean as its JSON text, so true and false pass.
+function validState(state: unknown): boolean {
+  return state === undefined || state === null || state === 'true' || state === 'false' || typeof state === 'boolean'
+}
+
 function validCondition(c: AutomationCondition): boolean {
-  if (c.type === 'input') return typeof c.object_id === 'string'
+  if (c.type === 'input' || c.type === 'switch') return typeof c.object_id === 'string' && validState(c.state)
   if (c.type === 'temperature') {
     return knownType(seedSchema.conditions as Array<{ type: string; subtypes?: string[] }>, c.type, c.temperature_type)
   }
@@ -231,7 +303,8 @@ function validRule(cfg: unknown): cfg is AutomationSaveInput {
     Array.isArray(c.actions) &&
     c.actions.every(validAction) &&
     (c.else_actions === undefined || (Array.isArray(c.else_actions) && c.else_actions.every(validAction))) &&
-    (c.condition === undefined || validCondition(c.condition))
+    // The device reads a null condition as none, so buildError gives its own refusal for it.
+    (c.condition === undefined || c.condition === null || validCondition(c.condition))
   )
 }
 
@@ -246,6 +319,8 @@ function idParam(search: URLSearchParams): number | MockResult {
 }
 
 const MAX_BODY_BYTES = 16384
+// The rules the device's add stops at (automations' MAX_RULES_TO_ADD).
+const MAX_RULES = 32
 // The copies a parallel rule runs at once on the device.
 const MAX_RUNS = 8
 
@@ -329,7 +404,9 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
               build_error: buildError(a),
               running: runsUnderWay(a.id).length > 0,
               last_run_s: secondsSinceRun(a.id)
-            }))
+            })),
+            // The mock's store has room for every rule it holds.
+            not_loaded: []
           }
         }
 
@@ -349,7 +426,8 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         return { status: 200, body: seedSchema }
 
       case '/export':
-        return { status: 200, body: { version: 1, automations } }
+        // The mock's store has room for every rule it holds.
+        return { status: 200, body: { version: 1, automations, not_loaded: [] } }
 
       case '/ping':
         return { status: 200, body: { status: 'ok' } }
@@ -373,20 +451,32 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         } catch {
           return { status: 400, body: { success: false, error: 'JSON parse error' } }
         }
+        // As the device: a name's length in characters, checked on the parsed body before the rule.
+        const name = (parsed as { name?: unknown } | null)?.name
+        if (typeof name === 'string' && !nameFits(name)) {
+          return { status: 400, body: { success: false, error: `Name is longer than ${NAME_MAX_LENGTH} characters` } }
+        }
         if (!validRule(parsed)) {
           return { status: 400, body: { success: false, error: 'Failed to parse automation config' } }
         }
         // The device fills the defaults a client leaves out.
         const cfg: AutomationConfig = { ...parsed, id: parsed.id ?? 0, enabled: parsed.enabled ?? true, mode: parsed.mode ?? 'single' }
-        // Name clash by storage key, as the backend checks it.
+        // An id no rule has first, then the rule limit, then a name clash by storage key, as the backend
+        // checks them.
+        if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
+          return { status: 404, body: { success: false, error: 'Automation not found' } }
+        }
+        if (cfg.id === 0 && automations.length >= MAX_RULES) {
+          return {
+            status: 507,
+            body: { success: false, error: `This device allows ${MAX_RULES} automations; delete one to add another` }
+          }
+        }
         if (isNameTaken(cfg.name, cfg.id, automations)) {
           return {
             status: 400,
             body: { success: false, error: `An automation named "${cfg.name}" already exists` }
           }
-        }
-        if (cfg.id > 0 && !automations.some((a) => a.id === cfg.id)) {
-          return { status: 404, body: { success: false, error: 'Automation not found' } }
         }
         // A name the rule already has passes, as on the device.
         const problem = automations.some((a) => a.id === cfg.id && a.name === cfg.name) ? '' : nameProblem(cfg.name)
@@ -396,13 +486,13 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         if (missing) return { status: 400, body: { success: false, error: missing } }
         if (cfg.id > 0) {
           const i = automations.findIndex((a) => a.id === cfg.id)
-          automations[i] = normalizeStoredCron({ ...cfg })
+          automations[i] = normalizeStored({ ...cfg })
           // The device rebuilds the rule: what it was running stops, when it last ran stays.
           runs.delete(cfg.id)
-          return { status: 200, body: { success: true, message: 'Automation updated' } }
+          return { status: 200, body: { success: true, message: 'Automation updated', persisted: true } }
         }
         const id = nextId++
-        automations.push(normalizeStoredCron({ ...cfg, id }))
+        automations.push(normalizeStored({ ...cfg, id }))
         return { status: 200, body: { success: true, message: 'Automation created', id } }
       }
 
@@ -416,7 +506,8 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         automations.splice(i, 1)
         runs.delete(id)
         lastRun.delete(id)
-        return { status: 200, body: { success: true, message: 'Automation deleted' } }
+        // The mock's store never refuses a write, so a delete always lasts.
+        return { status: 200, body: { success: true, message: 'Automation deleted', persisted: true } }
       }
 
       case '/run': {
@@ -426,7 +517,9 @@ export function createAutomationMockStore(options: AutomationMockStoreOptions = 
         if (!rule) return { status: 404, body: { success: false, error: 'Automation not found' } }
         const missing = buildError(rule)
         if (missing) return { status: 409, body: { success: false, error: `Automation cannot run: ${missing}` } }
-        // Enabled or not, and whatever the condition says: the actions, as the mode allows.
+        // Enabled or not, and whatever the condition says: the actions, as the mode allows. A
+        // rule with a condition trigger plays the branch its condition gives on the device; with
+        // no entity states here, the mock times it on the actions.
         let underWay = runsUnderWay(id)
         if (underWay.length > 0 && rule.mode === 'single') {
           return { status: 409, body: { success: false, error: 'Automation is already running' } }

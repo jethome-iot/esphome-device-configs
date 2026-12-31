@@ -1,3 +1,7 @@
+substitutions:
+  # The panel's controller. A device whose display module carries another sets its own.
+  display_model: SH1106_128X64
+
 font:
   # The menu font draws the labels users type: Latin with its accented letters, and Cyrillic.
   # The file lacks ȷ and ẞ, which the build fills with its default glyph (a dotted box), not `?`.
@@ -43,7 +47,7 @@ script:
 display:
   - platform: ssd1306_i2c
     id: display1
-    model: "SH1106_128X64"
+    model: ${display_model}
     address: 0x3C
     update_interval: 200ms
     pages:

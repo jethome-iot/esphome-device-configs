@@ -1,5 +1,9 @@
 #include "common.h"
 
+#include <sys/stat.h>
+
+#include <fstream>
+
 namespace esphome::web_device_dashboard::testing {
 
 TEST_F(Dashboard, EntitiesListsOneEntryPerEntityWithSettings) {
@@ -110,6 +114,26 @@ TEST_F(Dashboard, EntitySettingsRefusesAWriteAKeeperCannotPersist) {
   EXPECT_EQ(write.code, 503);
   EXPECT_EQ(write.error(), "Settings storage unavailable");
   EXPECT_EQ(store().sw.size(), 0u);
+}
+
+// A type whose file was there at boot and did not load: writing it would drop the records it
+// holds, so the write is refused and nothing is applied.
+TEST_F(Dashboard, EntitySettingsRefusesAWriteOverAFileThatDidNotLoad) {
+  mkdir(".storage/config", 0755);
+  {
+    std::ofstream damaged(".storage/config/switch.json");
+    damaged << R"({"version":1,"records":[{"source_name":"relay_1","inver)";
+  }
+  store().unread.set_storage(&this->storage);
+  store().unread.setup();
+  ::remove(".storage/config/switch.json");
+  config_json::global_config_json_keeper = &store().unread;
+  Reply write = this->post("/api/device/entity-settings", UPDATE_RELAY_1);
+  EXPECT_EQ(write.code, 503);
+  EXPECT_EQ(write.error(), "The settings file did not load at boot");
+  EXPECT_EQ(store().sw.size(), 0u);
+  EXPECT_FALSE(store().unread.file_loaded(&store().sw));
+  EXPECT_TRUE(store().unread.file_loaded(&store().bs));
 }
 
 TEST_F(Dashboard, APostOfSomethingThatIsNotAnObjectIsRefused) {

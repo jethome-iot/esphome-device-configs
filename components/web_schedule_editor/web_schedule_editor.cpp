@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/components/schedules/schedule_config.h"
 #include "esphome/components/schedules/week_clock.h"
 #include "esphome/core/log.h"
@@ -88,61 +89,6 @@ static void set_point(JsonObject obj, const char *key, const ScheduleConfig &con
   point["at"] = schedules::format_hhmm(ref->minute);
   point["mode"] = config.modes[ref->point->mode].id;
 }
-
-// ArduinoJson's writer that sends the text a buffer at a time, so no answer is ever one block
-// of its own size. On the host the stand-in's stream takes the chunks.
-class ChunkWriter {
- public:
-  ChunkWriter(AsyncWebServerRequest *request, char *buffer, size_t size)
-      : request_(request), buffer_(buffer), size_(size) {
-#ifdef USE_ESP32
-    httpd_resp_set_type(*request, "application/json");
-#else
-    this->stream_ = request->beginResponseStream("application/json");
-#endif
-  }
-  size_t write(uint8_t c) { return this->write(&c, 1); }
-  size_t write(const uint8_t *data, size_t length) {
-    for (size_t done = 0; done < length;) {
-      const size_t n = std::min(length - done, this->size_ - this->used_);
-      memcpy(this->buffer_ + this->used_, data + done, n);
-      this->used_ += n;
-      done += n;
-      if (this->used_ == this->size_)
-        this->flush_();
-    }
-    return length;
-  }
-  void finish() {
-    this->flush_();
-#ifdef USE_ESP32
-    // Ends the body even after a chunk failed: the client sees it cut short, not hanging.
-    httpd_resp_send_chunk(*this->request_, nullptr, 0);
-#else
-    this->request_->send(this->stream_);
-#endif
-  }
-
- protected:
-  void flush_() {
-#ifdef USE_ESP32
-    if (this->used_ > 0 && !this->failed_)
-      this->failed_ = httpd_resp_send_chunk(*this->request_, this->buffer_, this->used_) != ESP_OK;
-#else
-    this->stream_->print(std::string(this->buffer_, this->used_));
-#endif
-    this->used_ = 0;
-  }
-  AsyncWebServerRequest *request_;
-  char *buffer_;
-  size_t size_;
-  size_t used_{0};
-#ifdef USE_ESP32
-  bool failed_{false};
-#else
-  AsyncResponseStream *stream_;
-#endif
-};
 
 // web_server_idf knows a handful of codes and turns every other one into a 500. A 405 is
 // written by check_method_, which adds the Allow header.
@@ -653,7 +599,7 @@ void WebScheduleEditor::send_doc_(AsyncWebServerRequest *request, const JsonDocu
     }
     return;
   }
-  ChunkWriter writer(request, this->out_, sizeof(this->out_));
+  chunk_writer::ChunkWriter writer(request, this->out_, sizeof(this->out_));
   serializeJson(doc, writer);
   writer.finish();
 }

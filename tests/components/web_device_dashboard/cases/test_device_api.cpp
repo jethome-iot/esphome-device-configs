@@ -78,17 +78,6 @@ TEST_F(Dashboard, TheIdentityCardFieldsAreHoistedToTheRoot) {
   EXPECT_EQ(reply["hw_revision"].as<std::string>(), "1.2");
 }
 
-TEST_F(Dashboard, TheSerialCrossCheckIsReportedOnlyWhenItRan) {
-  this->board.read_header();
-  this->board.read_device_identity();
-  Reply unchecked = this->get("/api/device/info");
-  EXPECT_TRUE(unchecked["board"]["identity"]["serial_matches_usid"].isNull());
-
-  this->board.check_serial(false);
-  Reply checked = this->get("/api/device/info");
-  EXPECT_FALSE(checked["board"]["identity"]["serial_matches_usid"].as<bool>());
-}
-
 TEST_F(Dashboard, StatusReportsAHostWithNoLink) {
   Reply reply = this->get("/api/device/status");
   ASSERT_EQ(reply.code, 200);

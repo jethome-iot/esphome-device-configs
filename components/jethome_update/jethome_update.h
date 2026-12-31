@@ -29,7 +29,7 @@ class JethomeUpdate final : public update::UpdateEntity, public PollingComponent
   void update() override;
 
   void perform(bool force) override;
-  void check() override { this->update(); }
+  void check() override { this->start_check_(); }
 
   void on_ota_state(ota::OTAState state, float progress, uint8_t error) override;
 
@@ -46,6 +46,7 @@ class JethomeUpdate final : public update::UpdateEntity, public PollingComponent
   const std::string &channel() const { return this->channel_; }
 
  protected:
+  void start_check_();
   void run_check_(CheckResult &result);
   void finish_check_(CheckResult *result);
 
@@ -67,6 +68,9 @@ class JethomeUpdate final : public update::UpdateEntity, public PollingComponent
   TaskHandle_t update_task_handle_{nullptr};
 #endif
   uint8_t initial_check_remaining_{0};
+  // Set from boot until the first check starts or the network poll gives up: the poller's
+  // update() waits for it.
+  bool first_check_pending_{false};
 };
 
 }  // namespace esphome::jethome_update

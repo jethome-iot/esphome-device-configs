@@ -45,6 +45,11 @@ inline sensor::Sensor *find_sensor(const std::string &object_id) {
 #endif
 }
 
+/// Whether `entity` is an MQTT subscription's, which no thermostat runs on: a value the broker
+/// keeps comes back after every reconnect as though it were a new reading (#447). False on a
+/// firmware without mqtt_subscriptions.
+bool is_mqtt_subscription(const EntityBase &entity);
+
 #ifdef USE_SENSOR
 /// Whether `sensor` can feed a thermostat: its setpoints, band and cut-out are in °C.
 inline bool reports_celsius(const sensor::Sensor &sensor) { return sensor.get_unit_of_measurement_ref() == "°C"; }

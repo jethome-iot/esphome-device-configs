@@ -88,9 +88,19 @@ class TestSettings : public SettingsBaseJsonTyped<TestSettings, TestRecord> {
 
   // What apply() handed over, in order.
   std::vector<std::string> applied;
+  // A heap that cannot spare the file: the load gets no buffer, as RAMAllocator gives none.
+  bool short_heap{false};
 
   TestRecord *update_record(JsonObject) { return nullptr; }
 
+ protected:
+  RAMUniquePtr<uint8_t[]> read_buffer_(size_t size) override {
+    if (this->short_heap)
+      return {};
+    return SettingsBaseJsonTyped::read_buffer_(size);
+  }
+
+ public:
   TestRecord *update(const std::string &name, bool inverted, int level) {
     TestRecord *record = nullptr;
     for (auto *r : this->records_) {

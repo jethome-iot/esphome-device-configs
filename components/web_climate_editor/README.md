@@ -15,7 +15,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [filesystem_storage_abstract, littlefs_storage, case_fold, climate_hub, loop_job, switch_hold, web_origin_guard, web_climate_editor]
+    components: [filesystem_storage_abstract, littlefs_storage, case_fold, climate_hub, loop_job, switch_hold, web_origin_guard, chunk_writer, web_climate_editor]
 
 web_server:
   port: 80
@@ -42,9 +42,10 @@ block and from nowhere else: with no `web_server:`, or no `auth:` in it, anythin
 the port can rewrite every thermostat and switch the relays they drive. The configs in this
 repository set them, and [`web_auth`](../web_auth/README.md) lets the device replace the pair.
 Every route is also behind [`web_origin_guard`](../web_origin_guard/README.md), which answers
-`403` to a request whose `Origin` is not the `Host` it was sent to, so a page on another site
-cannot use the credentials a browser has cached. Clients that send no `Origin`, `curl` among
-them, are unaffected.
+`403` to a request whose `Host` does not name the device or whose `Origin` is not that `Host`,
+so a page on another site cannot use the credentials a browser has cached. Clients that send no
+`Origin` and reach the device by its IP, its name or a name under it, `curl` among them, are
+unaffected.
 
 ## REST
 
@@ -58,7 +59,10 @@ Every route that touches the thermostats runs its whole read or write on the loo
 owns them, and answers `503 Service Unavailable` when the loop does not get to it within five
 seconds. Nothing was read or written then, and the call can simply be made again. `schema` and
 `ping` answer from build-time data and never wait for the loop. `gains` opens the sets file on the
-loop task and reads it as the answer goes out, a set at a time.
+loop task and reads it as the answer goes out, a set at a time. `list` and `status` go out 512
+bytes at a time, so neither needs a block of memory its own size; one whose answer did not fit
+the free memory is `503` too, `Device is low on memory; try again`, and so is a request whose JSON
+body, or the parse of it, did not fit.
 
 | Method | Path | |
 |---|---|---|
@@ -78,7 +82,7 @@ loop task and reads it as the answer goes out, a set at a time.
 | POST | `gains/apply?id=&set=` | Puts set `set`'s gains into its relay and moves the `revision` on. `{"success": true, "message", "revision", "persisted"}` |
 | POST | `gains/derive?id=&set=&rule=[&apply=true]` | A new set of `rule`'s gains for set `set`'s Ku and Pu, applied too with `apply=true`; an optional body `{"name"}`. `{"success": true, "message", "set"}`, with `revision` and `persisted` when applied |
 | GET | `status[?id=]` | `{"success": true, "controllers": [...]}`: per thermostat whether it runs and the `waiting` of `list`, what its relays do (`off`, `idle`, `heating`, `cooling`), its fault, the room temperature and its age, the target, the active preset as `list` gives it, the range, the bang-bang switching points, the heat and cool duty and relay state, what holds each relay away from where the thermostat wants it (`heat_relay_wait`, `cool_relay_wait`: `min_off` before it may close, `min_on` before it may open, `other_relay` before it may close while the thermostat's other relay is still closed, `none` otherwise and while a relay switched from elsewhere waits to be put back), a running PID's terms with the relay whose gains they come from (`pid.direction`, `heat` or `cool`), and its last calibration since boot as `autotune`. A stopped thermostat still reports its sensor's reading, its active preset and its last calibration |
-| GET | `entities` | `{"success": true, "sensors": [{"object_id", "name", "unit"}], "switches": [{"object_id", "name", "claimed_by"}]}`; `claimed_by` is the id of the running thermostat that holds the relay, or `""`; an enabled one that waits reserves its relays all the same (`list` shows which). Internal entities and config switches are left out, and so is a sensor that does not report °C |
+| GET | `entities` | `{"success": true, "sensors": [{"object_id", "name", "unit"}], "switches": [{"object_id", "name", "claimed_by"}]}`; `claimed_by` is the id of the running thermostat that holds the relay, or `""`; an enabled one that waits reserves its relays all the same (`list` shows which). Internal entities and config switches are left out, and so is a sensor that does not report °C or is an MQTT subscription |
 | GET | `schema` | The kinds, modes and faults, `max_controllers`, `name_max_length`, `presets` (`{"max_count": 8, "modes": ["keep", "off", "heat", "cool"], "standard": ["eco", "away", "boost", "comfort", "home", "sleep", "activity"]}`), and every tunable number with its label, unit, default, range, step and hint, grouped as a form shows them: the table the device clamps against |
 | GET | `ping` | `{"status": "ok"}` |
 
@@ -124,8 +128,9 @@ The refusals come in this order, and the first one a document meets is the answe
    extra spaces (`Кухня` and `КУХНЯ` are one name; `Room 1` and `Room_1` are two, and so are
    `Кухня` and `Ванна`), and on a
    create for a name whose every id is taken by a file in the folder;
-4. for an enabled thermostat, `400` when its sensor does not report °C
-   (`"Uptime" reports s, not °C`), then `409` when a running thermostat holds its relay:
+4. for an enabled thermostat, `400` when its sensor is an MQTT subscription
+   (`"Outdoor" is an MQTT subscription, which a thermostat does not run on`, #447) or does not
+   report °C (`"Uptime" reports s, not °C`), then `409` when a running thermostat holds its relay:
    `"Relay 1" is already driven by "Living Room"`, and then when another enabled thermostat that
    waits names it: `"Relay 1" is reserved by "Attic", which is enabled and waits to start`. A
    relay the thermostat holds already is never refused;
@@ -145,9 +150,12 @@ It starts at the next boot that finds what it names, or at a Save or an `enable`
 there. The same `warning` comes, as `not started: no free climate entity`, if no climate entity
 is free. Until it starts or is stopped, `list` and `status` show it enabled, not running and with
 no fault, with the latest reason in `waiting`. One the boot left waiting shows there too, and the
-boot has two reasons more: a sensor not in °C (`not started: sensor 'uptime' reports s, not °C`)
-and a relay another thermostat holds (`not started: relay 'relay_1' is held by 'living-room'`),
-which only files written by hand or a restore bring about.
+boot has three reasons more: a sensor not in °C (`not started: sensor 'uptime' reports s, not °C`),
+an MQTT subscription for a sensor
+(`not started: sensor 'outdoor' is an MQTT subscription, which a thermostat does not run on`)
+and a relay another thermostat holds (`not started: relay 'relay_1' is held by 'living-room'`).
+Files written by hand or a restore bring these about, and the MQTT one also a subscription saved
+under the name of a sensor a thermostat waits for.
 
 One that waits for a relay starts as soon as the relay is free, the first by id when several
 wait for it, and one that still cannot start gets the reason it has now. One that waits for a
@@ -155,8 +163,8 @@ climate entity starts the same way when an `enable`, `delete`, `save` or `import
 thermostat, after the ones that wait for a relay that change freed. The answer to the change
 names who started, before any `warning` of its own: `Thermostat disabled; "Winter" started`.
 
-`enable` starts a thermostat as a Save of it would: `400` when its sensor does not report °C,
-then `409` when a running thermostat holds its relay or an enabled one that waits names it, and
+`enable` starts a thermostat as a Save of it would: `400` when its sensor is an MQTT subscription
+or does not report °C, then `409` when a running thermostat holds its relay or an enabled one that waits names it, and
 one whose sensor or a relay is not on the device is stored enabled and waits, with the same
 `warning` beside `persisted`, whether it was stored enabled before or not. With
 `take_over=true` each of those is stored as disabled first, the running one stopped, in the
@@ -187,11 +195,13 @@ Every failure is `{"success": false, "error"}`, with the sentence an editor show
 bad request, `404` for an unknown `id` or path, `405` for a `GET` or `POST` the route does not
 take, `409` for a name or a relay in use or reserved, a thermostat a newer firmware wrote or an id
 a file holds that the boot did not load, `413` for an oversized body or file, `500` when nothing
-could be written, `503` when the loop was busy and `507` at `max_controllers` or, for a new gain
-set, with less than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
+could be written, `503` when the loop was busy, an answer or a body did not fit the free memory or
+the gain sets were being read, and `507` at `max_controllers` or, for a new gain set, with less
+than 64 KiB free. A `500` changed nothing: `The thermostat's file could not be
 written`, or `Thermostat storage is not available`
 when the storage was not usable at boot — then every write gets it, a save or an import before
-its body is even read. The same contract,
+its body is even read. A gain-set listing the device has no memory to answer is a `500` too,
+`Out of memory`, with nothing sent; a retry may work. The same contract,
 machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 A rename reaches Home Assistant as a new entity, and a thermostat that starts, stops, is removed
@@ -343,7 +353,9 @@ or `rule` it does not know, a body that is not a JSON object with a string `name
   calibration is running; apply a gain set once it ends or is cancelled`); for `gains/derive`, a
   set without Ku and Pu (`This set has no Ku and Pu`). A derive whose apply is refused adds
   nothing;
-- `413` for a body over 8 KiB; `500` when the sets could not be written;
+- `413` for a body over 8 KiB; `500` when the sets could not be written; `503` for `gains/rename`
+  and `gains/delete` while another task, a lambda's call say, has the gain sets of any thermostat
+  open for a reading (`The gain sets are being read; try again`), nothing changed;
 - `507` for a new set, added or derived, when less than 64 KiB is free on the storage: `Less than
   64 KiB is free on the storage; delete gain sets or files to make room for another`. A
   calibration then saves no set, and its `set` stays `null`; its gains go into the thermostat all

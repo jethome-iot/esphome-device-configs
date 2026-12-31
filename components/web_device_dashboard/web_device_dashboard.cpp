@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include "dashboard_index.h"
+#include "esphome/components/chunk_writer/chunk_writer.h"
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/alloc_helpers.h"
 #include "esphome/core/application.h"
@@ -63,6 +65,12 @@ static const Route ROUTES[] = {
 #ifdef USE_WEB_AUTH
     {"auth", RouteId::AUTH, true, true},
 #endif
+#ifdef USE_MQTT_CONFIG
+    {"mqtt", RouteId::MQTT, true, true},
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+    {"mqtt/subscriptions", RouteId::MQTT_SUBSCRIPTIONS, true, true},
+#endif
     {"capabilities", RouteId::CAPABILITIES, true, false},
     {"system/reboot", RouteId::SYSTEM_REBOOT, false, true},
     {"system/factory-reset", RouteId::SYSTEM_FACTORY_RESET, false, true},
@@ -89,6 +97,11 @@ static const Route ROUTES[] = {
     {"virtual-inputs", RouteId::VIRTUAL_INPUTS, true, false},
     {"virtual-inputs/save", RouteId::VIRTUAL_INPUTS_SAVE, false, true},
     {"virtual-inputs/delete", RouteId::VIRTUAL_INPUTS_DELETE, false, true},
+#endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+    {"meter", RouteId::METER, true, false},
+    {"meter/save", RouteId::METER_SAVE, false, true},
+    {"meter/reset", RouteId::METER_RESET, false, true},
 #endif
 };
 // clang-format on
@@ -183,6 +196,24 @@ void WebDeviceDashboard::handleRequest(AsyncWebServerRequest *request) {
         }
         break;
 #endif
+#ifdef USE_MQTT_CONFIG
+      case RouteId::MQTT:
+        if (request->method() == HTTP_POST) {
+          this->handle_mqtt_set_(request);
+        } else {
+          this->handle_mqtt_get_(request);
+        }
+        break;
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+      case RouteId::MQTT_SUBSCRIPTIONS:
+        if (request->method() == HTTP_POST) {
+          this->handle_mqtt_subscriptions_set_(request);
+        } else {
+          this->handle_mqtt_subscriptions_get_(request);
+        }
+        break;
+#endif
       case RouteId::CAPABILITIES:
         this->handle_capabilities_(request);
         break;
@@ -252,6 +283,17 @@ void WebDeviceDashboard::handleRequest(AsyncWebServerRequest *request) {
         this->handle_virtual_inputs_delete_(request);
         break;
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+      case RouteId::METER:
+        this->handle_meter_(request);
+        break;
+      case RouteId::METER_SAVE:
+        this->handle_meter_save_(request);
+        break;
+      case RouteId::METER_RESET:
+        this->handle_meter_reset_(request);
+        break;
+#endif
     }
   }
   this->reset_body_();
@@ -305,6 +347,38 @@ void WebDeviceDashboard::send_error_(AsyncWebServerRequest *request, int code, c
     return;
   }
   this->send_status_(request, status, nullptr, body.c_str());
+}
+
+ArduinoJson::Allocator *WebDeviceDashboard::json_allocator_() const {
+#ifdef USE_PSRAM
+  static json::SpiRamAllocator allocator;
+  return &allocator;
+#else
+  return ArduinoJson::detail::DefaultAllocator::instance();
+#endif
+}
+
+// How much of such an answer goes out at a time.
+static const size_t CHUNK_BYTES = 512;
+
+// A chunk at a time: such an answer needs no block of its own size, and is never cut where
+// build_json cuts one, at 5 119 bytes. A failed allocation leaves members out and the rest would
+// still serialize: that answer is a 503, and the call can be made again, sent from a literal as
+// the heap just ran out. The chunk's buffer comes from the document's allocator for as long as the
+// answer takes, so no RAM is held between answers.
+void WebDeviceDashboard::send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc) {
+  ArduinoJson::Allocator *allocator = this->json_allocator_();
+  char *buffer = doc.overflowed() ? nullptr : static_cast<char *>(allocator->allocate(CHUNK_BYTES));
+  if (buffer == nullptr) {
+    ESP_LOGW(TAG, "An answer did not fit the heap");
+    this->send_status_(request, "503 Service Unavailable", nullptr,
+                       R"({"success":false,"error":"Device is low on memory; try again"})");
+    return;
+  }
+  chunk_writer::ChunkWriter writer(request, buffer, CHUNK_BYTES);
+  serializeJson(doc, writer);
+  writer.finish();
+  allocator->deallocate(buffer);
 }
 
 void WebDeviceDashboard::send_success_(AsyncWebServerRequest *request, const char *message) {
@@ -386,8 +460,6 @@ void WebDeviceDashboard::write_board_(JsonObject root) {
     identity["model"] = board->get_device_model();
     identity["serial"] = board->get_device_serial();
     identity["hw_revision"] = board->get_hw_revision();
-    if (board->has_serial_check())
-      identity["serial_matches_usid"] = board->serial_matches_usid();
   } else {
     out["identity"] = nullptr;
   }
@@ -510,6 +582,31 @@ void WebDeviceDashboard::handle_status_(AsyncWebServerRequest *request) {
     if (this->temperature_slots_ != nullptr && this->temperature_slots_->reboot_required())
       reasons.add("temperature_slots");
 #endif
+    bool mqtt_waits = false;
+#ifdef USE_MQTT_CONFIG
+    // One snapshot, so the state, the error and the reboot flag never disagree.
+    if (auto *mqtt = mqtt_config::global_mqtt_config; mqtt != nullptr) {
+      const mqtt_config::MqttConfig::LiveStatus live = mqtt->live_status();
+      JsonObject out = root["mqtt"].to<JsonObject>();
+      out["available"] = true;
+      out["enabled"] = live.running;
+      out["connected"] = live.connected;
+      out["state"] = mqtt_config::MqttConfig::state_key(live.state);
+      if (const char *error = mqtt_config::MqttConfig::error_key(live.last_error); error != nullptr) {
+        out["last_error"] = error;
+      } else {
+        out["last_error"] = nullptr;
+      }
+      mqtt_waits = live.reboot_required;
+    }
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+    // Saved slots that differ from what runs, under the same reason: one notice covers both.
+    if (auto *subs = mqtt_subscriptions::global_mqtt_subscriptions; subs != nullptr)
+      mqtt_waits = mqtt_waits || subs->reboot_required();
+#endif
+    if (mqtt_waits)
+      reasons.add("mqtt");
     root["reboot_required"] = reasons.size() != 0;
     if (reasons.size() == 0)
       root.remove("reboot_reasons");
@@ -570,23 +667,6 @@ void WebDeviceDashboard::handle_network_(AsyncWebServerRequest *request) {
   request->send(200, "application/json", body.c_str());
 }
 
-#ifdef USE_WEB_AUTH
-// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
-void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
-  auto *auth = web_auth::global_web_auth;
-  if (auth == nullptr) {
-    this->send_error_(request, 503, "Web auth not available");
-    return;
-  }
-  const web_auth::WebAuth::Status status = auth->status();
-  auto body = json::build_json([&status](JsonObject root) {
-    root["username"] = status.username;
-    root["password_length"] = status.password_length;
-    root["is_default"] = status.is_default;
-  });
-  request->send(200, "application/json", body.c_str());
-}
-
 // The media type on its own: parameters dropped, surrounding space gone, case ignored. The
 // one type, not anything that merely contains it.
 static bool says_json(const optional<std::string> &content_type) {
@@ -607,6 +687,23 @@ bool WebDeviceDashboard::require_json_(AsyncWebServerRequest *request) {
     return true;
   this->send_error_(request, 415, "Expected Content-Type: application/json");
   return false;
+}
+
+#ifdef USE_WEB_AUTH
+// GET /api/device/auth: who the server lets in, and whether that is still the factory pair.
+void WebDeviceDashboard::handle_auth_get_(AsyncWebServerRequest *request) {
+  auto *auth = web_auth::global_web_auth;
+  if (auth == nullptr) {
+    this->send_error_(request, 503, "Web auth not available");
+    return;
+  }
+  const web_auth::WebAuth::Status status = auth->status();
+  auto body = json::build_json([&status](JsonObject root) {
+    root["username"] = status.username;
+    root["password_length"] = status.password_length;
+    root["is_default"] = status.is_default;
+  });
+  request->send(200, "application/json", body.c_str());
 }
 
 // POST {"username", "password"}. The new pair is checked here and applied from the loop task,
@@ -650,6 +747,142 @@ void WebDeviceDashboard::handle_auth_set_(AsyncWebServerRequest *request) {
   this->send_success_(request, "Credentials updated");
 }
 #endif  // USE_WEB_AUTH
+
+#ifdef USE_MQTT_CONFIG
+// GET /api/device/mqtt: the stored settings, never the password, and what runs this boot.
+// Built on the loop task, which owns the record and the strings.
+void WebDeviceDashboard::handle_mqtt_get_(AsyncWebServerRequest *request) {
+  auto *mqtt = mqtt_config::global_mqtt_config;
+  if (mqtt == nullptr) {
+    this->send_error_(request, 503, "MQTT not available");
+    return;
+  }
+  std::string json;
+  const bool read = this->run_on_loop_([&]() {
+    JsonDocument doc;
+    mqtt->write_settings_json(doc.to<JsonObject>());
+    serializeJson(doc, json);
+    return true;
+  });
+  if (!read) {
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  request->send(200, "application/json", json.c_str());
+}
+
+// POST /api/device/mqtt: a partial update. The types are read here; the values are judged,
+// stored and applied on the loop task, in one job, so the answer describes what was done.
+void WebDeviceDashboard::handle_mqtt_set_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  if (!this->read_json_body_(request, doc))
+    return;
+  auto *mqtt = mqtt_config::global_mqtt_config;
+  if (mqtt == nullptr) {
+    this->send_error_(request, 503, "MQTT not available");
+    return;
+  }
+  mqtt_config::MqttPatch patch;
+  if (const std::string error = mqtt_config::parse_patch(doc.as<JsonObjectConst>(), patch); !error.empty()) {
+    this->send_error_(request, 400, error.c_str());
+    return;
+  }
+  mqtt_config::MqttConfig::UpdateResult result{};
+  const bool ran = this->run_on_loop_([&]() {
+    result = mqtt->update(patch);
+    return true;
+  });
+  if (!ran) {
+    // The loop task never took the job: nothing was stored and nothing will be.
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  if (result.code != 200) {
+    this->send_error_(request, result.code, result.message);
+    return;
+  }
+  auto body = json::build_json([&result](JsonObject root) {
+    root["success"] = true;
+    root["message"] = result.message;
+    root["reboot_required"] = result.reboot_required;
+    root["started"] = result.started;
+    root["discovery_cleanup"] = mqtt_config::MqttConfig::cleanup_key(result.cleanup);
+  });
+  request->send(200, "application/json", body.c_str());
+}
+#endif  // USE_MQTT_CONFIG
+
+#ifdef USE_MQTT_SUBSCRIPTIONS
+// GET /api/device/mqtt/subscriptions: every slot as saved, with what runs. Built on the loop
+// task, which reads the file and owns the slots.
+void WebDeviceDashboard::handle_mqtt_subscriptions_get_(AsyncWebServerRequest *request) {
+  auto *subs = mqtt_subscriptions::global_mqtt_subscriptions;
+  if (subs == nullptr) {
+    this->send_error_(request, 503, "MQTT subscriptions not available");
+    return;
+  }
+  // Refused, not started, when it would leave the rest of the device too little internal RAM.
+  if (!subs->room_to_answer()) {
+    this->send_error_(request, 503, "Device is low on memory; try again");
+    return;
+  }
+  // Built on the loop task, which owns the slots, and sent from here a chunk at a time: with 16
+  // slots the answer reaches some 41 KB, and as one string it would need one block of twice that.
+  mqtt_subscriptions::Document document;
+  const bool read = this->run_on_loop_([&]() {
+    subs->write_api_json(document.doc.to<JsonObject>());
+    return true;
+  });
+  if (!read) {
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  // A failed allocation drops members silently; what is left would still serialize.
+  if (document.doc.overflowed()) {
+    ESP_LOGW(TAG, "The subscriptions answer did not fit the heap");
+    this->send_error_(request, 503, "Device is low on memory; try again");
+    return;
+  }
+  chunk_writer::ChunkWriter writer(request, this->chunk_, sizeof(this->chunk_));
+  serializeJson(document.doc, writer);
+  writer.finish();
+}
+
+// POST /api/device/mqtt/subscriptions: saves or clears one slot. Read, judge and write are one
+// job on the loop task, so a file restored meanwhile is what the change applies to.
+void WebDeviceDashboard::handle_mqtt_subscriptions_set_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  if (!this->read_json_body_(request, doc))
+    return;
+  auto *subs = mqtt_subscriptions::global_mqtt_subscriptions;
+  if (subs == nullptr) {
+    this->send_error_(request, 503, "MQTT subscriptions not available");
+    return;
+  }
+  using Result = mqtt_subscriptions::MqttSubscriptions::Result;
+  Result result = Result::OK;
+  std::string message;
+  bool reboot_required = false;
+  const bool ran = this->run_on_loop_([&]() {
+    result = subs->post(doc.as<JsonObjectConst>(), &message, &reboot_required);
+    return true;
+  });
+  if (!ran) {
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  if (const int code = mqtt_subscriptions::MqttSubscriptions::http_status(result); code != 200) {
+    this->send_error_(request, code, message.c_str());
+    return;
+  }
+  auto body = json::build_json([&](JsonObject root) {
+    root["success"] = true;
+    root["message"] = message;
+    root["reboot_required"] = reboot_required;
+  });
+  request->send(200, "application/json", body.c_str());
+}
+#endif  // USE_MQTT_SUBSCRIPTIONS
 
 // GET /api/device/capabilities: what this firmware has, so the page knows which screens to
 // draw and which routes exist. A key is present only when the capability is; one that has no
@@ -725,6 +958,18 @@ void WebDeviceDashboard::handle_capabilities_(AsyncWebServerRequest *request) {
 #ifdef USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
     if (this->virtual_inputs_ != nullptr)
       root["virtual_inputs"] = true;
+#endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+    if (this->meter_settings_ != nullptr)
+      root["meter"] = true;
+#endif
+#ifdef USE_MQTT_CONFIG
+    if (mqtt_config::global_mqtt_config != nullptr)
+      root["mqtt"] = true;
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+    if (auto *subs = mqtt_subscriptions::global_mqtt_subscriptions; subs != nullptr)
+      root["mqtt_subscriptions"]["max_slots"] = subs->max_slots();
 #endif
   });
   request->send(200, "application/json", body.c_str());
@@ -899,22 +1144,41 @@ bool WebDeviceDashboard::run_on_loop_(std::function<bool()> &&job) {
 }
 
 // Both wait the answer out on the loop task: the server task is still holding the socket this
-// was asked on.
+// was asked on. With mqtt_config they also wait for its Home Assistant cleanup: the client
+// shuts down first in a reboot, so a removal still going out would be cut short.
 void WebDeviceDashboard::reboot_() {
-  this->set_timeout(this->action_delay_ms_, [this]() { this->restart_(); });
-}
-
-// The steps the display menu's Factory reset takes, in that order: the preferences erase
-// takes all of NVS with it, so the record asking for the wipe has to be written after it.
-// The partition itself is wiped at the next boot, before anything mounts it.
-void WebDeviceDashboard::factory_reset_() {
   this->set_timeout(this->action_delay_ms_, [this]() {
-    global_preferences->reset();
-#ifdef USE_WEB_DEVICE_DASHBOARD_STORAGE
-    if (this->storage_ != nullptr && !this->storage_->request_format())
-      ESP_LOGE(TAG, "The user partition was not wiped and will not be");
+#ifdef USE_MQTT_CONFIG
+    if (auto *mqtt = mqtt_config::global_mqtt_config; mqtt != nullptr) {
+      mqtt->after_cleanup(mqtt_config::CLEANUP_WAIT_MS, [this]() { this->restart_(); });
+      return;
+    }
 #endif
     this->restart_();
+  });
+}
+
+// The steps the display menu's Factory reset takes, in that order: the entries leave the
+// broker while the settings that name it still exist, and the preferences erase takes all of
+// NVS with it, so the record asking for the wipe has to be written after it. The partition
+// itself is wiped at the next boot, before anything mounts it.
+void WebDeviceDashboard::factory_reset_() {
+  this->set_timeout(this->action_delay_ms_, [this]() {
+    auto wipe = [this]() {
+      global_preferences->reset();
+#ifdef USE_WEB_DEVICE_DASHBOARD_STORAGE
+      if (this->storage_ != nullptr && !this->storage_->request_format())
+        ESP_LOGE(TAG, "The user partition was not wiped and will not be");
+#endif
+      this->restart_();
+    };
+#ifdef USE_MQTT_CONFIG
+    if (auto *mqtt = mqtt_config::global_mqtt_config; mqtt != nullptr) {
+      mqtt->before_factory_reset(std::move(wipe));
+      return;
+    }
+#endif
+    wipe();
   });
 }
 
@@ -938,62 +1202,61 @@ void WebDeviceDashboard::handle_temperature_slots_(AsyncWebServerRequest *reques
     this->send_error_(request, 404, "No temperature slots");
     return;
   }
-  std::string body;
+  // Up to 64 slots with their labels: past what build_json takes, so it goes out a chunk at a time.
+  JsonDocument doc(this->json_allocator_());
   const bool read = this->run_on_loop_([&]() {
-    body = this->temperature_slots_json_(scan);
+    write_temperature_slots_(doc.to<JsonObject>(), scan);
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  request->send(200, "application/json", body.c_str());
+  this->send_doc_(request, doc);
 }
 
 // What a forget or an assign edits is the saved table, so that is what a row describes; `name`
 // and `running_address` are what this boot's sensor is until the reboot.
-std::string WebDeviceDashboard::temperature_slots_json_(dallas_scan::DallasScan *scan) {
-  return json::build_json([scan](JsonObject root) {
-    const bool writable = scan->can_save();
-    root["max_slots"] = scan->max_sensors();
-    root["reboot_required"] = scan->reboot_required();
-    // Not the rows' can_forget: offsets and labels alone are something to forget for every slot.
-    root["can_forget_all"] = writable && scan->can_forget(-1);
-    // Floats, which print to their own precision: 0.1f as a double would print 0.100000001.
-    root["max_offset"] = dallas_scan::DallasScan::MAX_OFFSET;
-    root["offset_step"] = dallas_scan::DallasScan::OFFSET_STEP;
-    // Its presence tells the page this firmware keeps labels.
-    const bool labels = scan->labels_supported();
-    if (labels)
-      root["max_label_length"] = panel_text::LABEL_MAX_LENGTH;
-    JsonArray slots = root["slots"].to<JsonArray>();
-    size_t rows = std::max(scan->used_slots(), scan->saved_slots());
-    // A free slot past them may hold an offset or a label for the sensor that takes it.
-    for (size_t slot = rows; slot < scan->max_sensors(); slot++) {
-      if (scan->offset(slot) != 0.0f || !scan->label(slot).empty())
-        rows = slot + 1;
+void WebDeviceDashboard::write_temperature_slots_(JsonObject root, dallas_scan::DallasScan *scan) {
+  const bool writable = scan->can_save();
+  root["max_slots"] = scan->max_sensors();
+  root["reboot_required"] = scan->reboot_required();
+  // Not the rows' can_forget: offsets and labels alone are something to forget for every slot.
+  root["can_forget_all"] = writable && scan->can_forget(-1);
+  // Floats, which print to their own precision: 0.1f as a double would print 0.100000001.
+  root["max_offset"] = dallas_scan::DallasScan::MAX_OFFSET;
+  root["offset_step"] = dallas_scan::DallasScan::OFFSET_STEP;
+  // Its presence tells the page this firmware keeps labels.
+  const bool labels = scan->labels_supported();
+  if (labels)
+    root["max_label_length"] = panel_text::LABEL_MAX_LENGTH;
+  JsonArray slots = root["slots"].to<JsonArray>();
+  size_t rows = std::max(scan->used_slots(), scan->saved_slots());
+  // A free slot past them may hold an offset or a label for the sensor that takes it.
+  for (size_t slot = rows; slot < scan->max_sensors(); slot++) {
+    if (scan->offset(slot) != 0.0f || !scan->label(slot).empty())
+      rows = slot + 1;
+  }
+  for (size_t slot = 0; slot < rows; slot++) {
+    JsonObject entry = slots.add<JsonObject>();
+    entry["slot"] = slot + 1;
+    entry["name"] = scan->slot_name(slot);
+    const uint64_t saved = scan->saved_address(slot);
+    entry["free"] = saved == 0 && !scan->pinned(slot);
+    entry["listed"] = scan->pinned(slot);
+    if (saved != 0)
+      entry["address"] = rom_text(saved);
+    entry["can_forget"] = writable && scan->can_forget(slot);
+    const bool pending = scan->slot_pending(slot);
+    entry["pending"] = pending;
+    if (const uint64_t running = scan->address(slot); pending && running != 0)
+      entry["running_address"] = rom_text(running);
+    if (!scan->pinned(slot)) {
+      entry["offset"] = scan->offset(slot);
+      if (labels)
+        entry["label"] = scan->label(slot);
     }
-    for (size_t slot = 0; slot < rows; slot++) {
-      JsonObject entry = slots.add<JsonObject>();
-      entry["slot"] = slot + 1;
-      entry["name"] = scan->slot_name(slot);
-      const uint64_t saved = scan->saved_address(slot);
-      entry["free"] = saved == 0 && !scan->pinned(slot);
-      entry["listed"] = scan->pinned(slot);
-      if (saved != 0)
-        entry["address"] = rom_text(saved);
-      entry["can_forget"] = writable && scan->can_forget(slot);
-      const bool pending = scan->slot_pending(slot);
-      entry["pending"] = pending;
-      if (const uint64_t running = scan->address(slot); pending && running != 0)
-        entry["running_address"] = rom_text(running);
-      if (!scan->pinned(slot)) {
-        entry["offset"] = scan->offset(slot);
-        if (labels)
-          entry["label"] = scan->label(slot);
-      }
-    }
-  });
+  }
 }
 
 // What a forget or an assign answers once the saved table is written: whether it now waits for a
@@ -1660,33 +1923,34 @@ void WebDeviceDashboard::handle_virtual_inputs_(AsyncWebServerRequest *request) 
     this->send_error_(request, 404, "No virtual inputs");
     return;
   }
-  std::string body;
+  // Every input with its label and the rules on it, which nothing bounds: past what build_json
+  // takes, so it goes out a chunk at a time.
+  JsonDocument doc(this->json_allocator_());
   const bool read = this->run_on_loop_([&]() {
-    body = json::build_json([inputs](JsonObject root) {
-      root["max_inputs"] = inputs->max_inputs();
-      root["max_delay"] = virtual_inputs::MAX_DELAY_S;
-      root["can_save"] = inputs->can_save() && inputs->file_loaded();
-      JsonArray rows = root["inputs"].to<JsonArray>();
-      for (size_t slot = 0; slot < inputs->max_inputs(); slot++) {
-        if (inputs->configured(slot))
-          write_virtual_input_(rows.add<JsonObject>(), inputs, slot);
-      }
-      JsonArray sources = root["sources"].to<JsonArray>();
-      for (const auto *sensor : inputs->sources()) {
-        JsonObject entry = sources.add<JsonObject>();
-        char buf[OBJECT_ID_MAX_LEN];
-        entry["object_id"] = sensor->get_object_id_to(buf).str();
-        entry["name"] = sensor->get_name_progmem().ram_ref().str();
-        entry["label"] = input_label(*sensor);
-      }
-    });
+    JsonObject root = doc.to<JsonObject>();
+    root["max_inputs"] = inputs->max_inputs();
+    root["max_delay"] = virtual_inputs::MAX_DELAY_S;
+    root["can_save"] = inputs->can_save() && inputs->file_loaded();
+    JsonArray rows = root["inputs"].to<JsonArray>();
+    for (size_t slot = 0; slot < inputs->max_inputs(); slot++) {
+      if (inputs->configured(slot))
+        write_virtual_input_(rows.add<JsonObject>(), inputs, slot);
+    }
+    JsonArray sources = root["sources"].to<JsonArray>();
+    for (const auto *sensor : inputs->sources()) {
+      JsonObject entry = sources.add<JsonObject>();
+      char buf[OBJECT_ID_MAX_LEN];
+      entry["object_id"] = sensor->get_object_id_to(buf).str();
+      entry["name"] = sensor->get_name_progmem().ram_ref().str();
+      entry["label"] = input_label(*sensor);
+    }
     return true;
   });
   if (!read) {
     this->send_error_(request, 503, "Device busy");
     return;
   }
-  request->send(200, "application/json", body.c_str());
+  this->send_doc_(request, doc);
 }
 
 // POST /api/device/virtual-inputs/save: {"slot": N, "source": "input_1", "on_delay": s, "off_delay": s}.
@@ -1744,7 +2008,7 @@ void WebDeviceDashboard::handle_virtual_inputs_save_(AsyncWebServerRequest *requ
         return false;
       case virtual_inputs::SourceCheck::VIRTUAL:
         code = 400;
-        why = str_sprintf("'%s' is a virtual input; the source must be a physical one", source.c_str());
+        why = str_sprintf("'%s' is a virtual input, which cannot be a source", source.c_str());
         return false;
     }
     if (!has_slot) {
@@ -1849,6 +2113,173 @@ bool WebDeviceDashboard::read_virtual_slot_(AsyncWebServerRequest *request, Json
   return true;
 }
 #endif  // USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
+
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+static void write_transformer(JsonObject out, const meter_settings::MeterSettings::Setting &setting) {
+  out["turns"] = setting.turns;
+  out["phase_shift"] = setting.phase_shift;
+  out["pga"] = meter_settings::pga_name(setting.pga);
+}
+
+// What GET answers, and a save or a reset after it. Loop task: the settings are its.
+static std::string meter_json(meter_settings::MeterSettings *meter) {
+  return json::build_json([meter](JsonObject root) {
+    JsonArray phases = root["phases"].to<JsonArray>();
+    for (uint8_t phase = 0; phase < meter_settings::PHASES; phase++) {
+      if (!meter->has_phase(phase))
+        continue;
+      JsonObject entry = phases.add<JsonObject>();
+      entry["phase"] = std::string(1, meter_settings::phase_letter(phase));
+      write_transformer(entry, meter->active(phase));
+      write_transformer(entry["defaults"].to<JsonObject>(), meter->defaults(phase));
+      entry["stored"] = meter->stored(phase);
+      entry["applied"] = meter->applied(phase);
+    }
+    JsonObject limits = root["limits"].to<JsonObject>();
+    limits["turns_max"] = static_cast<uint32_t>(meter_settings::MAX_TURNS);
+    limits["phase_shift_max"] = meter->max_phase_shift();
+    root["can_save"] = meter->can_save() && meter->file_loaded();
+  });
+}
+
+// A setting the chip cannot run is the request's fault; a meter that failed or a write that did not
+// take is the device's.
+static int meter_status(meter_settings::MeterSettings::Result result) {
+  using Result = meter_settings::MeterSettings::Result;
+  switch (result) {
+    case Result::OK:
+      return 200;
+    case Result::REFUSED:
+      return 400;
+    case Result::UNAVAILABLE:
+      return 503;
+    case Result::FAILED:
+    default:
+      return 500;
+  }
+}
+
+// GET /api/device/meter: every phase of the meter with a current transformer, as in force and as
+// the YAML has it.
+void WebDeviceDashboard::handle_meter_(AsyncWebServerRequest *request) {
+  auto *meter = this->meter_settings_;
+  if (meter == nullptr) {
+    this->send_error_(request, 404, "No meter settings");
+    return;
+  }
+  std::string body;
+  if (!this->run_on_loop_([&]() {
+        body = meter_json(meter);
+        return true;
+      })) {
+    this->send_error_(request, 503, "Device busy");
+    return;
+  }
+  request->send(200, "application/json", body.c_str());
+}
+
+bool WebDeviceDashboard::read_meter_request_(AsyncWebServerRequest *request, JsonDocument &doc, uint8_t &phase) {
+  if (this->meter_settings_ == nullptr) {
+    this->send_error_(request, 404, "No meter settings");
+    return false;
+  }
+  if (!this->read_json_body_(request, doc))
+    return false;
+  // A change that could not be kept is refused up front, as a virtual input's is.
+  if (!this->meter_settings_->can_save()) {
+    this->send_error_(request, 503, "Meter settings storage unavailable");
+    return false;
+  }
+  // Left for a person to fix: a write would replace the calibration it holds.
+  if (!this->meter_settings_->file_loaded()) {
+    this->send_error_(request, 503, "meter.json did not load whole; fix it and reboot");
+    return false;
+  }
+  if (!meter_settings::parse_phase(doc["phase"].as<const char *>(), phase)) {
+    this->send_error_(request, 400, "'phase' must be A, B or C");
+    return false;
+  }
+  return true;
+}
+
+// POST /api/device/meter/save: {"phase": "A", "turns": 2500, "phase_shift": 0.1, "pga": "4x"}, any of
+// the three. Written to the chip, and kept only once the chip took it; the answer is GET's.
+void WebDeviceDashboard::handle_meter_save_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  uint8_t phase;
+  if (!this->read_meter_request_(request, doc, phase))
+    return;
+  // isUnbound(), not isNull(): an explicit null is a key the caller wrote, and a bad one.
+  meter_settings::PhaseRecord update;
+  if (!doc["turns"].isUnbound()) {
+    if (!doc["turns"].is<float>()) {
+      this->send_error_(request, 400,
+                        str_sprintf("'turns' must be above 0 and at most %.0f", meter_settings::MAX_TURNS).c_str());
+      return;
+    }
+    update.turns = doc["turns"].as<float>();
+  }
+  if (!doc["phase_shift"].isUnbound()) {
+    if (!doc["phase_shift"].is<float>()) {
+      this->send_error_(request, 400, "'phase_shift' must be a number of degrees");
+      return;
+    }
+    update.phase_shift = doc["phase_shift"].as<float>();
+  }
+  if (!doc["pga"].isUnbound()) {
+    uint8_t pga;
+    if (!meter_settings::parse_pga(doc["pga"].as<const char *>(), pga)) {
+      this->send_error_(request, 400, "'pga' must be auto, 1x, 2x or 4x");
+      return;
+    }
+    update.pga = pga;
+  }
+  auto *meter = this->meter_settings_;
+  std::string why;
+  std::string body;
+  int code = 0;
+  const bool saved = this->run_on_loop_([&]() {
+    code = meter_status(meter->change(phase, update, &why));
+    if (code != 200)
+      return false;
+    body = meter_json(meter);
+    return true;
+  });
+  if (!saved) {
+    // No code means the loop task never took the job: nothing was changed.
+    this->send_error_(request, code == 0 ? 503 : code, code == 0 ? "Device busy" : why.c_str());
+    return;
+  }
+  ESP_LOGI(TAG, "Saved meter phase %c over the API", meter_settings::phase_letter(phase));
+  request->send(200, "application/json", body.c_str());
+}
+
+// POST /api/device/meter/reset: {"phase": "A"}. The phase's record goes, and its YAML values are
+// written to the chip; the answer is GET's.
+void WebDeviceDashboard::handle_meter_reset_(AsyncWebServerRequest *request) {
+  JsonDocument doc;
+  uint8_t phase;
+  if (!this->read_meter_request_(request, doc, phase))
+    return;
+  auto *meter = this->meter_settings_;
+  std::string why;
+  std::string body;
+  int code = 0;
+  const bool reset = this->run_on_loop_([&]() {
+    code = meter_status(meter->reset(phase, &why));
+    if (code != 200)
+      return false;
+    body = meter_json(meter);
+    return true;
+  });
+  if (!reset) {
+    this->send_error_(request, code == 0 ? 503 : code, code == 0 ? "Device busy" : why.c_str());
+    return;
+  }
+  ESP_LOGI(TAG, "Reset meter phase %c over the API", meter_settings::phase_letter(phase));
+  request->send(200, "application/json", body.c_str());
+}
+#endif  // USE_WEB_DEVICE_DASHBOARD_METER
 
 #ifdef USE_CONFIG_JSON
 // @p extra adds what one kind of entity has besides, given the entry and the entity.
@@ -2024,6 +2455,12 @@ void WebDeviceDashboard::handle_entity_settings_set_(AsyncWebServerRequest *requ
     if (!keeper->can_save()) {
       code = 503;
       message = "Settings storage unavailable";
+      return false;
+    }
+    // Its file was there at boot and did not load: writing it would drop every record it holds.
+    if (!keeper->file_loaded(settings)) {
+      code = 503;
+      message = "The settings file did not load at boot";
       return false;
     }
     if (action != nullptr) {

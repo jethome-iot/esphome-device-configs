@@ -167,6 +167,49 @@ TEST_F(Editor, SaveRefusesABodyOverEightKiB) {
   EXPECT_EQ(this->create(LIVING_ROOM), "living-room");
 }
 
+// The body is taken whole or not at all: on a heap that cannot hold it, a save or an import is
+// refused as a moment's shortage, and nothing changes.
+TEST_F(Editor, ABodyTheHeapCannotHoldIsRefused) {
+  BudgetAllocator none(0);
+  this->editor->allocator = &none;
+  for (const char *route : {"save", "import"}) {
+    Reply reply = this->post(route, with(LIVING_ROOM, R"("id":"living-room")"));
+    EXPECT_EQ(reply.code, 503) << route;
+    EXPECT_EQ(reply.error(), "Device is low on memory; try again") << route;
+  }
+  this->editor->allocator = nullptr;
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(hub().store().size(), 0u);
+  // The refusal leaves nothing behind for the next request.
+  EXPECT_EQ(this->create(LIVING_ROOM), "living-room");
+}
+
+TEST_F(Editor, ABodyTheParserRunsOutOfHeapOnIsRefused) {
+  const std::string body = LIVING_ROOM;
+  BudgetAllocator tight(body.size() + 64);
+  this->editor->allocator = &tight;
+  Reply reply = this->post("save", body);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(hub().store().size(), 0u);
+}
+
+// A gain set's name comes in a body of its own, read on the server's task: the same refusal.
+TEST_F(Editor, AGainSetNameTheHeapCannotHoldIsRefused) {
+  const std::string body = R"({"name":"x"})";
+  BudgetAllocator none(0);
+  BudgetAllocator tight(body.size() + 64);
+  for (BudgetAllocator *allocator : {&none, &tight}) {
+    this->editor->allocator = allocator;
+    Reply reply = this->post("gains/rename?id=living-room&set=1", body);
+    this->editor->allocator = nullptr;
+    EXPECT_EQ(reply.code, 503) << reply.body;
+    EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  }
+}
+
 // The cap is the document's size, counted over every chunk the server hands over: 8 KiB is
 // read, a byte more is not.
 TEST_F(Editor, EightKiBIsTheLargestBodySaveReads) {

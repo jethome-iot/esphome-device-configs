@@ -1,6 +1,7 @@
 #include "runtime_automation.h"
 #include <cmath>
 #include "automation_storage.h"
+#include "quoted.h"
 #include "esphome/components/switch_hold/switch_hold.h"
 #include "esphome/core/log.h"
 #ifdef USE_CLIMATE_HUB
@@ -10,6 +11,11 @@
 namespace esphome::automations {
 
 static const char *const TAG = "automations";
+
+#ifdef USE_CLIMATE_HUB
+// The parser refuses a thermostat id or a preset key past what the hub can have.
+static_assert(CLIMATE_ID_MAX_BYTES == climate_hub::ID_MAX_LENGTH, "a thermostat id and a preset key are hub slugs");
+#endif
 
 // Same window the core click trigger was given in the previous engine.
 static const uint32_t CLICK_MIN_MS = 200;
@@ -28,6 +34,12 @@ bool CompiledCondition::check() const {
     case ConditionType::INPUT:
 #ifdef USE_BINARY_SENSOR
       return this->binary_sensor->get_state_default(false) == this->expected;
+#else
+      return false;
+#endif
+    case ConditionType::SWITCH:
+#ifdef USE_SWITCH
+      return this->sw->state == this->expected;
 #else
       return false;
 #endif
@@ -79,6 +91,13 @@ bool compile_condition(const ConditionConfig &config, CompiledCondition &out, st
         return true;
       ESP_LOGE(TAG, "Condition: binary sensor 0x%08X not found", static_cast<unsigned>(config.sensor_id));
       return fail(error, "input not found");
+    case ConditionType::SWITCH:
+      out.sw = find_switch(config.sensor_id);
+      out.expected = config.state == InputConditionState::TRUE;
+      if (out.sw != nullptr)
+        return true;
+      ESP_LOGE(TAG, "Condition: switch 0x%08X not found", static_cast<unsigned>(config.sensor_id));
+      return fail(error, "switch not found");
     case ConditionType::TEMPERATURE:
       out.sensor = find_sensor(config.sensor_id);
       if (out.sensor == nullptr) {
@@ -108,6 +127,8 @@ bool compile_condition(const ConditionConfig &config, CompiledCondition &out, st
       // Fail closed: a group missing one member would silently change its meaning.
       if (config.sub_conditions.empty())
         return fail(error, "a group without members");
+      // One block of the size counted, as the config's: the parser's limits bound them both.
+      out.subs.reserve(config.sub_conditions.size());
       for (const auto &sub_config : config.sub_conditions) {
         CompiledCondition sub;
         if (!sub_config.is_valid())
@@ -180,6 +201,7 @@ bool compile_trigger(AutomationStorage *engine, const TriggerConfig &config, Com
       set_bits(out.days_of_week, config.cron_days_of_week);
       return true;
     case SourceTrigger::STARTUP:
+    case SourceTrigger::CONDITION:
       return true;
     default:
       return fail(error, "no source");
@@ -209,7 +231,7 @@ static bool check_climate(const ClimateActionConfig &config, std::string *error)
   if (config.step.type == TypeClimateAction::FOLLOW &&
       (!check_step(config.on, true, error) || !check_step(config.off, true, error)))
     return false;
-  const std::string who = "thermostat \"" + config.climate + "\"";
+  const std::string who = "thermostat " + quoted(config.climate);
 #ifdef USE_CLIMATE_HUB
   const climate_hub::ClimateConfig *thermostat =
       global_climate_hub != nullptr ? global_climate_hub->store().get(config.climate) : nullptr;
@@ -222,7 +244,7 @@ static bool check_climate(const ClimateActionConfig &config, std::string *error)
   for (const ClimateStep *step : {follow ? &config.on : &config.step, follow ? &config.off : &config.step}) {
     if (step->type == TypeClimateAction::SET_PRESET && thermostat->find_preset(step->preset) == nullptr) {
       ESP_LOGE(TAG, "Action: thermostat '%s' has no preset '%s'", config.climate.c_str(), step->preset.c_str());
-      return fail(error, who + " has no preset \"" + step->preset + "\"");
+      return fail(error, who + " has no preset " + quoted(step->preset));
     }
   }
   return true;
@@ -260,6 +282,7 @@ bool compile_action(const ActionConfig &config, CompiledAction &out, std::string
 
 static bool compile_actions(const std::vector<ActionConfig> &configs, std::vector<CompiledAction> &out,
                             const char *label, std::string *error) {
+  out.reserve(configs.size());
   for (size_t i = 0; i < configs.size(); i++) {
     CompiledAction action;
     std::string why;
@@ -295,6 +318,7 @@ std::unique_ptr<RuntimeAutomation> RuntimeAutomation::build(AutomationStorage *e
     return nullptr;
   }
   std::unique_ptr<RuntimeAutomation> automation(new RuntimeAutomation(engine, config));
+  automation->triggers_.reserve(config.triggers.size());
   for (size_t i = 0; i < config.triggers.size(); i++) {
     CompiledTrigger trigger;
     std::string why;
@@ -303,6 +327,12 @@ std::unique_ptr<RuntimeAutomation> RuntimeAutomation::build(AutomationStorage *e
       fail(error, "Trigger " + std::to_string(i + 1) + ": " + why);
       return nullptr;
     }
+    if (trigger.source == SourceTrigger::CONDITION && !config.condition.is_valid()) {
+      ESP_LOGE(TAG, "Automation '%s': a condition trigger needs a condition", config.name.c_str());
+      fail(error, "Trigger " + std::to_string(i + 1) + ": no condition to watch");
+      return nullptr;
+    }
+    automation->watches_condition_ = automation->watches_condition_ || trigger.source == SourceTrigger::CONDITION;
     automation->triggers_.push_back(trigger);
   }
   if (config.condition.is_valid()) {
@@ -324,9 +354,88 @@ std::unique_ptr<RuntimeAutomation> RuntimeAutomation::build(AutomationStorage *e
 }
 
 void RuntimeAutomation::set_enabled(bool enabled) {
-  if (!enabled)
+  if (!enabled) {
     this->stop();
+    this->result_.reset();
+  }
   this->enabled_ = enabled;
+}
+
+void RuntimeAutomation::watch_condition() {
+  if (!this->watches_condition_ || !this->enabled_)
+    return;
+  const bool result = this->condition_->check();
+  this->result_ = result;
+  this->fire_(true, result);
+}
+
+// Runs on every event the rule is handed: each state an entity the condition reads takes, an
+// input's first one and its loss included, but for an event dropped at the nesting bound.
+void RuntimeAutomation::recheck_condition() {
+  if (!this->result_.has_value())
+    return;
+  const bool result = this->condition_->check();
+  if (result == *this->result_)
+    return;
+  // Before the actions: one that drives a switch the condition reads calls back in here, and
+  // must find the result already moved.
+  this->result_ = result;
+  this->fire_(true, result);
+}
+
+void RuntimeAutomation::resync_condition() {
+  if (this->result_.has_value())
+    this->result_ = this->condition_->check();
+}
+
+// Where a switch step leaves its relay, after the steps before it left it at `on`: a toggle turns
+// a known state over and leaves an unknown one unknown; a follow with no state sets nothing.
+static optional<bool> after_step(optional<bool> on, const CompiledAction &action, bool has_state, bool state) {
+  switch (action.type) {
+    case TypeSwitchAction::TURN_ON:
+      return true;
+    case TypeSwitchAction::TURN_OFF:
+      return false;
+    case TypeSwitchAction::TOGGLE:
+      if (on.has_value())
+        return !*on;
+      return on;
+    case TypeSwitchAction::FOLLOW:
+      if (has_state)
+        return state != action.invert;
+      return on;
+    default:
+      return on;
+  }
+}
+
+void RuntimeAutomation::on_released(switch_::Switch *sw) {
+  // A change of the result still on its way plays the whole branch when it arrives.
+  if (!this->result_.has_value() || this->condition_->check() != *this->result_)
+    return;
+  // Where the rule has left the relay: while the run started last is under way, where its steps
+  // so far left it, its later steps setting it when it gets to them; otherwise the branch for the
+  // result played through, a follow copying the result. An older run still in a delay, as in
+  // parallel, does not count. With nothing to go by, the relay is left alone.
+  optional<bool> on;
+  if (!this->runs_.empty() && this->runs_.back()->token == this->next_token_) {
+    for (const auto &reached : this->runs_.back()->reached) {
+      if (reached.first == sw)
+        on = reached.second;
+    }
+  } else {
+    for (const CompiledAction &action : *this->result_ ? this->then_ : this->else_) {
+      if (action.source == SourceAction::SWITCH && action.target == sw)
+        on = after_step(on, action, true, *this->result_);
+    }
+  }
+  if (!on.has_value())
+    return;
+  CompiledAction set;
+  set.source = SourceAction::SWITCH;
+  set.target = sw;
+  set.type = *on ? TypeSwitchAction::TURN_ON : TypeSwitchAction::TURN_OFF;
+  this->play_switch_(set, Run{});
 }
 
 void RuntimeAutomation::stop() {
@@ -371,6 +480,8 @@ void RuntimeAutomation::on_binary_sensor(binary_sensor::BinarySensor *entity, bo
         break;
     }
   }
+  // A level too: the condition reads the state, whatever brought it.
+  this->recheck_condition();
 }
 
 void RuntimeAutomation::on_switch(switch_::Switch *entity, bool state) {
@@ -382,13 +493,13 @@ void RuntimeAutomation::on_switch(switch_::Switch *entity, bool state) {
       continue;
     this->fire_(true, state);
   }
+  this->recheck_condition();
 }
 
 void RuntimeAutomation::on_sensor(sensor::Sensor *entity, float value) {
-  if (std::isnan(value))
-    return;
   for (auto &trigger : this->triggers_) {
-    if (trigger.source != SourceTrigger::TEMPERATURE || trigger.sensor != entity)
+    // A lost reading is no crossing; a condition still sees it, as false.
+    if (std::isnan(value) || trigger.source != SourceTrigger::TEMPERATURE || trigger.sensor != entity)
       continue;
     bool crossed = false;
     bool rearm = false;
@@ -415,6 +526,7 @@ void RuntimeAutomation::on_sensor(sensor::Sensor *entity, float value) {
       trigger.armed = true;
     }
   }
+  this->recheck_condition();
 }
 
 bool RuntimeAutomation::on_time(const ESPTime &time, CronTriggers which) {
@@ -437,6 +549,8 @@ void RuntimeAutomation::on_startup() {
     if (trigger.source == SourceTrigger::STARTUP)
       this->fire_(false, false);
   }
+  if (!this->result_.has_value())
+    this->watch_condition();
 }
 
 void RuntimeAutomation::fire_(bool has_state, bool state) {
@@ -444,7 +558,11 @@ void RuntimeAutomation::fire_(bool has_state, bool state) {
     this->start_(has_state, state, false);
 }
 
-bool RuntimeAutomation::run_now() { return this->start_(false, false, true); }
+bool RuntimeAutomation::run_now() {
+  if (!this->watches_condition_)
+    return this->start_(false, false, true);
+  return this->start_(true, this->condition_->check(), true);
+}
 
 bool RuntimeAutomation::start_(bool has_state, bool state, bool forced) {
   if (!this->runs_.empty()) {
@@ -452,7 +570,8 @@ bool RuntimeAutomation::start_(bool has_state, bool state, bool forced) {
       case AutomationMode::SINGLE:
         // The edge is ignored, its state is not: a follow still to play lands where the trigger
         // is now. A climate step waits for the loop pass, so a second edge in one pass is common.
-        if (has_state) {
+        // A refused run now is no edge: it leaves the run under way as it was.
+        if (has_state && !forced) {
           for (const auto &run : this->runs_) {
             run->has_state = true;
             run->state = state;
@@ -475,7 +594,9 @@ bool RuntimeAutomation::start_(bool has_state, bool state, bool forced) {
   run->has_state = has_state;
   run->state = state;
   run->branch = &this->then_;
-  if (!forced && this->condition_ != nullptr && !this->condition_->check())
+  // A run now skips the condition, unless the condition is what the rule follows.
+  const bool gated = !forced || this->watches_condition_;
+  if (gated && this->condition_ != nullptr && !this->condition_->check())
     run->branch = &this->else_;
   const uint32_t token = run->token;
   // Only a run that plays something has run. Before the first step: a run that ends inside it
@@ -507,6 +628,9 @@ void RuntimeAutomation::step_(uint32_t token, bool scheduled) {
     if (action.source == SourceAction::CLIMATE) {
       this->play_climate_(action, *run);
     } else {
+      // Noted before it plays: its callbacks may restart this run.
+      if (action.source == SourceAction::SWITCH)
+        note_reached_(*run, action);
       this->play_switch_(action, *run);
     }
     // The switch callback may have restarted or stopped this automation: then this run is gone
@@ -515,6 +639,18 @@ void RuntimeAutomation::step_(uint32_t token, bool scheduled) {
   }
   if (run != nullptr)
     this->finish_run_(token);
+}
+
+void RuntimeAutomation::note_reached_(Run &run, const CompiledAction &action) {
+  for (auto &reached : run.reached) {
+    if (reached.first == action.target) {
+      if (auto on = after_step(reached.second, action, run.has_state, run.state))
+        reached.second = *on;
+      return;
+    }
+  }
+  if (auto on = after_step(nullopt, action, run.has_state, run.state))
+    run.reached.emplace_back(action.target, *on);
 }
 
 void RuntimeAutomation::play_switch_(const CompiledAction &action, const Run &run) {

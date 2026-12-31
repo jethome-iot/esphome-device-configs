@@ -2,6 +2,9 @@
 # tests/run.py. The harness main.cpp replaces the generated one, so nothing declared
 # here is ever set up: the sections exist to get the sources compiled and the USE_*
 # defines set. The tests drive their own report over a stand-in for the crash handler.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: crash-report-test
   # The header's firmware line, as a device config names it.
@@ -9,7 +12,6 @@ esphome:
     name: jethome.crash_report_test
     version: "1.2.3"
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

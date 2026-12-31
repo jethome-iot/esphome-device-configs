@@ -17,13 +17,14 @@ info:
     `0`: ESP-IDF's server answers `411` without one. A rule's shape is the file
     format of the `automations` component, documented in its README.
 
-    A request whose `Origin` header is not the `Host` it was sent to is answered
-    `403` before it reaches a route: the credentials a browser has cached for
-    this device cannot be steered here from a page on another site. That refusal
-    is `text/plain`, not one of the JSON envelopes below — it is the server
-    turning the request away, not a route answering it. Clients that send no
-    `Origin` — `curl`, a script, a Home Assistant `rest_command` — are
-    unaffected.
+    A request whose `Host` header does not name the device, or whose `Origin`
+    header is not that `Host`, is answered `403` before it reaches a route: the
+    credentials a browser has cached for this device cannot be steered here from
+    a page on another site. That refusal is `text/plain`, not one of the JSON
+    envelopes below — it is the server turning the request away, not a route
+    answering it. Clients that send no `Origin` and reach the device by its IP,
+    its name or a name under it — `curl`, a script, a Home Assistant
+    `rest_command` — are unaffected.
 
 servers:
   - url: http://{host}:{port}{prefix}/api
@@ -57,6 +58,13 @@ paths:
       tags: [read]
       operationId: listAutomations
       summary: Every rule, summarized.
+      description: >-
+        The rule ids are read first, then the rules a few at a time, sent as
+        they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed read.
       responses:
         "200":
           description: The rules.
@@ -70,6 +78,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/AutomationSummary"
+                  not_loaded:
+                    $ref: "#/components/schemas/NotLoaded"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "405":
@@ -112,16 +122,28 @@ paths:
         existing `id` replaces that rule, renamed or not, and answers without one.
         The body is read raw, so the request needs a `Content-Type` that is not a
         form: a form-encoded body is parsed into fields by the server and answered
-        `Empty request body`. A name is any text without control characters.
-        Names collide by the file name they spell before it is cut to fit
+        `Empty request body`. A name is text of at most 48 characters, counted
+        as characters, without control characters; a longer one is refused
+        before the rest of the body (`Name is longer than 48 characters`). A
+        rule past the engine's limits, 64 triggers, 128 actions and 128 else
+        actions, 64 conditions, is refused before it is built, with the limit it
+        passes (`More than 64 triggers`). Condition groups nested more than 4
+        deep are refused as the body is parsed (`JSON parse error: TooDeep`). A
+        string longer than its key takes
+        (an object id past 127 bytes, a thermostat id or a preset key past 48,
+        an enum word past its enum's longest), or a value there that is not a
+        string, is refused before it is copied, with the reason
+        (`"object_id" is longer than 127 bytes`). Names collide by the file name they spell before it is cut to fit
         (`Porch light` and `porch-LIGHT` are one, and so are `Свет` and
         `СВЕТ`), and a name another rule owns,
         or one with a control character, is refused with the reason. So is a
         rule that names what the device does not have: an
         entity, a thermostat, or a preset key the thermostat lacks
-        (`Action 1: thermostat "attic" not found`). The engine's other refusals
-        — the rule limit, a file the loader had refused under that name, a call
-        from inside a running rule — come back as `Failed to create automation`
+        (`Action 1: thermostat "attic" not found`), and one with a `condition`
+        trigger and no condition (`Trigger 1: no condition to watch`). The
+        engine's other refusals
+        — a file the loader had refused under that name, a call from inside a
+        running rule — come back as `Failed to create automation`
         / `Failed to update automation`.
       requestBody:
         required: true
@@ -155,6 +177,58 @@ paths:
               example:
                 success: false
                 error: Request body over 16 KiB
+        "507":
+          description: >-
+            The save would leave the device too little memory, or the memory has
+            no block that holds the lists the rule builds together, or too little
+            free to read the rule, or it is an
+            add, or an update that moves the rule to another file, while files the
+            boot left on flash for lack of memory wait: the next boot might load
+            one of them in its place; or it is an add and the device has 32
+            rules. `not_loaded` in `/list` names the files that wait with the
+            files past the rule limits, which do not wait but count toward the 32 rules: the
+            reason counts the former, and deleting one of the latter frees a
+            place. Nothing changed. An update that holds no more
+            than the rule it replaces takes no room, but still needs that block and
+            the memory to read it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              examples:
+                memory:
+                  value:
+                    success: false
+                    error: Not enough free memory on the device to save this rule
+                waiting:
+                  value:
+                    success: false
+                    error: >-
+                      2 saved rules were not loaded for lack of memory; delete
+                      them, or make room and restart, before adding or renaming a
+                      rule
+                waiting_one:
+                  value:
+                    success: false
+                    error: >-
+                      1 saved rule was not loaded for lack of memory; delete it,
+                      or make room and restart, before adding or renaming a rule
+                too_many:
+                  value:
+                    success: false
+                    error: This device allows 32 automations; delete one to add another
+        "500":
+          description: >-
+            The rule's file could not be written, the partition refusing it or
+            the memory unable to hold its document; nothing changed. The file
+            is written before the rule is put in place.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                success: false
+                error: The automation's file could not be written
 
   /delete:
     post:
@@ -165,7 +239,13 @@ paths:
         - $ref: "#/components/parameters/IdQuery"
       responses:
         "200":
-          $ref: "#/components/responses/Success"
+          description: >-
+            Removed. `persisted` is false when the rule's file could be neither
+            removed nor blanked: the rule comes back at the next boot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -186,7 +266,9 @@ paths:
         Runs the rule's `actions` at once, skipping its triggers and its
         condition, whether the rule is enabled or not. The run starts with no
         trigger state, so a `follow` action has none to copy unless a trigger
-        arrives while it plays. The rule's mode
+        arrives while it plays. A rule with a `condition` trigger plays the
+        branch its condition gives now instead, `actions` or `else_actions`,
+        carrying that result as the trigger does. The rule's mode
         decides as it does for a trigger: `single` refuses while a run is under
         way, `restart` starts over, `parallel` adds a copy up to 8. The answer
         comes once the run has started; a delay in it plays on afterwards, and
@@ -242,7 +324,17 @@ paths:
       summary: Every rule in full, as a backup file.
       description: >-
         Each entry is what `/get` returns for that rule; a client re-imports the
-        file rule by rule through `/save`, with the `id` dropped so each is created.
+        file rule by rule through `/save`, with the `id` dropped so each is created;
+        `/save` takes them up to 32 rules, so a device that kept more exports more
+        than it takes back.
+        A rule the boot left on flash, for lack of memory or past the engine's
+        limits, is not in it: its file stays on the device, and `not_loaded`
+        names it. The rule ids are read
+        first, then the rules a few at a time, sent as they are read. A loop task that does not take the ids is `503`; once
+        they are read the status is `200`, and a loop task that stops taking
+        the reads or a part that does not fit the free memory ends the body
+        short of valid JSON, the first part included, which a client treats
+        as a failed export.
       responses:
         "200":
           description: The rules.
@@ -287,8 +379,9 @@ paths:
       operationId: getSchema
       summary: What an editor may offer.
       description: >-
-        The trigger, condition and action types with their subtypes, and the
-        cron presets, as the engine parses them. A static catalog for menus.
+        The trigger, condition and action types with their subtypes, the cron
+        presets, as the engine parses them, and the longest name a save takes.
+        A static catalog for menus.
         The `climate` action is offered only on a firmware with thermostats.
       responses:
         "200":
@@ -381,7 +474,8 @@ components:
     BadRequest:
       description: >-
         Bad request — a missing `id`, a body that is empty, not JSON or not a
-        rule, a name another rule owns, or a refusal from the engine.
+        rule, a rule past the engine's limits, a name past 48 characters or one
+        another rule owns, or a refusal from the engine.
       content:
         application/json:
           schema:
@@ -413,15 +507,23 @@ components:
     Busy:
       description: >-
         The loop task, which owns the rules and the thermostats, did not take
-        the request within five seconds. Nothing was read or written; the call
-        can be made again.
+        the request within five seconds (`Device busy`), or a get's answer, or a
+        save's body or the parse of it, did not fit the free memory (`Device is
+        low on memory; try again`). Nothing was changed; the call can be made
+        again.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
-          example:
-            success: false
-            error: Device busy
+          examples:
+            busy:
+              value:
+                success: false
+                error: Device busy
+            lowMemory:
+              value:
+                success: false
+                error: Device is low on memory; try again
 
   schemas:
     AutomationSummary:
@@ -496,6 +598,11 @@ components:
           description: Assigned by the device; absent or `0` on create.
         name:
           type: string
+          description: >-
+            At most 48 characters, counted as characters, not bytes; a longer
+            one is `400` `Name is longer than 48 characters`. A rule an older
+            firmware saved with a longer name has it cut to 48 characters at
+            boot.
         enabled:
           type: boolean
           default: true
@@ -503,6 +610,7 @@ components:
           $ref: "#/components/schemas/Mode"
         triggers:
           type: array
+          maxItems: 64
           description: Any of them fires the rule.
           items:
             $ref: "#/components/schemas/Trigger"
@@ -510,10 +618,12 @@ components:
           $ref: "#/components/schemas/Condition"
         actions:
           type: array
+          maxItems: 128
           items:
             $ref: "#/components/schemas/Action"
         else_actions:
           type: array
+          maxItems: 128
           description: Run instead of `actions` when the condition is false.
           items:
             $ref: "#/components/schemas/Action"
@@ -546,7 +656,11 @@ components:
       properties:
         source:
           type: string
-          enum: [input, switch, temperature, cron, startup]
+          enum: [input, switch, temperature, cron, startup, condition]
+          description: >-
+            `condition` takes no other field: it fires when the result of the
+            rule's `condition` changes, and once when the rule starts watching,
+            carrying the result. A rule with it and no `condition` is refused.
         type:
           type: string
           description: >-
@@ -578,14 +692,16 @@ components:
       properties:
         type:
           type: string
-          enum: [input, temperature, and, or, xor]
-          description: "`temperature` compares any sensor in `/entities`, in its unit."
+          enum: [input, switch, temperature, and, or, xor]
+          description: >-
+            `switch` reads a switch in `/entities`, the one the rule drives included.
+            `temperature` compares any sensor in `/entities`, in its unit.
         object_id:
           type: string
         state:
           type: string
           enum: ["true", "false"]
-          description: For `input`.
+          description: For `input` and `switch`; absent is `"true"`.
         temperature_type:
           type: string
           enum: [above, below, range]
@@ -597,7 +713,9 @@ components:
           type: number
         conditions:
           type: array
-          description: For `and`, `or`, `xor`; nested freely.
+          description: >-
+            For `and`, `or`, `xor`, and nested up to 4 groups deep: 64 conditions
+            in a rule's condition at most, every group and member counted.
           items:
             $ref: "#/components/schemas/Condition"
 
@@ -675,10 +793,19 @@ components:
           enum: [true]
         message:
           type: string
-          enum: [Automation created, Automation updated]
+          enum:
+            - Automation created
+            - Automation updated
+            - Automation updated; its old file could not be removed, so it comes back under its old name at the next boot
         id:
           type: integer
           description: The assigned id; present on create only.
+        persisted:
+          type: boolean
+          description: >-
+            On update only: false when a rename left the old file neither
+            removed nor blanked, so the rule comes back under its old name at
+            the next boot.
       example:
         success: true
         message: Automation created
@@ -695,6 +822,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AutomationConfig"
+        not_loaded:
+          $ref: "#/components/schemas/NotLoaded"
+
+    NotLoaded:
+      type: array
+      description: >-
+        The files the boot left on flash, for lack of memory or because their
+        rule is past the engine's limits, less those deleted or moved out of the
+        folder since: their rules do not run, and an add or a rename is refused
+        while any waits for memory. `[]` when none; absent from older firmware.
+      items:
+        type: string
+      example: [030.json]
 
     EntityRef:
       type: object
@@ -770,7 +910,7 @@ components:
 
     Schema:
       type: object
-      required: [triggers, conditions, actions, cron_presets]
+      required: [triggers, conditions, actions, cron_presets, name_max_length]
       properties:
         triggers:
           type: array
@@ -788,6 +928,10 @@ components:
           type: array
           items:
             type: string
+        name_max_length:
+          type: integer
+          description: The most characters a rule's name may have, counted as characters.
+          example: 48
 
     TypeEntry:
       type: object
@@ -800,6 +944,26 @@ components:
           items:
             type: string
 
+    DeleteResult:
+      type: object
+      required: [success, message, persisted]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        message:
+          type: string
+          enum:
+            - Automation deleted
+            - Automation deleted; its file could not be removed, so it comes back at the next boot
+        persisted:
+          type: boolean
+          description: Whether the rule stays deleted after a reboot.
+      example:
+        success: true
+        message: Automation deleted
+        persisted: true
+
     SuccessEnvelope:
       type: object
       required: [success, message]
@@ -811,7 +975,7 @@ components:
           type: string
       example:
         success: true
-        message: Automation deleted
+        message: Automation started
 
     ErrorEnvelope:
       type: object

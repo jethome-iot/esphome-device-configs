@@ -1,6 +1,6 @@
 // Wire contract of the JetHome device API under /api/device, as the dashboard knows it:
-// device identity and status, network, and per-entity settings. A firmware implements a
-// subset — this one's is openapi.yaml. The app reaches these via the @da alias.
+// device identity and status, network, MQTT, and per-entity settings. A firmware
+// implements a subset — this one's is openapi.yaml. The app reaches these via the @da alias.
 
 // --- Device identity / runtime status ---
 
@@ -27,8 +27,6 @@ export interface BoardInfo {
     model: string
     serial: string
     hw_revision: string
-    /** Absent when there was nothing to compare, so false always means a real mismatch. */
-    serial_matches_usid?: boolean
   } | null
   /** The chip's eFuses, in the two formats above. Null when the eFuse could not be read. */
   efuse?: { factory_mac: string | null; custom_mac: string | null }
@@ -228,18 +226,14 @@ export interface DeviceStatus {
   connection_type: 'wifi' | 'ethernet' | 'none'
   ip_address: string | null
   rssi: number | null
-  /** Persisted but not yet applied; no config endpoint restarts on its own. */
+  /** A saved change waits for a restart, or MQTT or its subscriptions are held back and a
+   *  restart retries them; `reboot_reasons` names what. Modbus and Network mode, which also
+   *  apply on restart, are not tracked. */
   reboot_required: boolean
-  /** Omitted when nothing is waiting. This firmware names only `temperature_slots`. */
+  /** Omitted when nothing is waiting. This firmware names `temperature_slots` and `mqtt`. */
   reboot_reasons?: RebootReason[]
-  /** Live MQTT client state. Lives here (not only in /network) so the frequently
-   *  polled status endpoint carries the dynamic connection flags and the Overview
-   *  need not also poll /network. Absent on builds without MQTT settings support. */
-  mqtt?: {
-    available: boolean
-    enabled: boolean
-    connected: boolean
-  }
+  /** The MQTT client as it runs this boot. Absent on a build without MQTT. */
+  mqtt?: MqttLiveStatus
   /** `available` = the API can be turned off here. No `connected`: see ha_connected. */
   api?: {
     available: boolean
@@ -251,8 +245,8 @@ export interface DeviceStatus {
 export interface MutationResponse {
   success: boolean
   message?: string
-  /** Set by a route whose change waits for a restart: /temperature-slots/forget and
-   *  /assign. */
+  /** Set by a route whose change can wait for a restart: /temperature-slots/forget and
+   *  /assign, and POST /mqtt and /mqtt/subscriptions. */
   reboot_required?: boolean
 }
 
@@ -340,6 +334,13 @@ export interface Capabilities {
   /** A `virtual_inputs` is wired in: GET /virtual-inputs and POST /virtual-inputs/save and /delete
    *  answer. Without it all three are `404`. */
   virtual_inputs?: true
+  /** A `meter_settings` is wired in: GET /meter and POST /meter/save and /reset answer. Without it
+   *  all three are `404`. */
+  meter?: true
+  /** GET/POST /mqtt are served. */
+  mqtt?: true
+  /** GET/POST /mqtt/subscriptions are served, with this many slots. */
+  mqtt_subscriptions?: { max_slots: number }
 }
 
 // --- Time ---
@@ -575,8 +576,8 @@ export interface TemperatureSlotLabelResult extends Omit<MutationResponse, 'rebo
 
 // --- Virtual inputs ---
 
-/** One virtual input in use: a `binary_sensor` that follows a physical input through an on and an
- *  off delay. `slot` numbers from 1, as its name does. */
+/** One virtual input in use: a `binary_sensor` that follows a physical input or an On/Off MQTT
+ *  subscription through an on and an off delay. `slot` numbers from 1, as its name does. */
 export interface VirtualInput {
   slot: number
   /** `virtual_input_<slot>`, whatever the label: what rules, bindings and the entity settings name
@@ -586,7 +587,7 @@ export interface VirtualInput {
   name: string
   /** What the panel and the page show in place of `name`, `''` for none: the entity settings'. */
   label: string
-  /** The physical input it follows, by object id. */
+  /** The physical input or On/Off MQTT subscription it follows, by object id. */
   source: string
   /** Seconds the source has to stay on before it turns on. */
   on_delay: number
@@ -636,8 +637,8 @@ export interface VirtualInputs {
  *  lowest free one nothing names (no rule, no relay's binding), else the lowest free one, and
  *  `409` when none is free. A delay left out is `0` on a new slot and kept on one in
  *  use. Written and in force at once, no confirmation: the delays count from the save. `400` for a
- *  slot out of range, a `source` that is not a physical input's object id (a virtual input, a
- *  relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
+ *  slot out of range, a `source` that is not the object id of a physical input or of an On/Off
+ *  MQTT subscription that runs this boot (a virtual input, a relay or nothing at all), or a delay that is not a whole number of seconds up to `max_delay`;
  *  `503` when `can_save` is false or the loop task is busy, `500` when the write fails. */
 export interface VirtualInputSavePayload {
   slot?: number
@@ -661,6 +662,74 @@ export interface VirtualInputDeletePayload {
   slot: number
 }
 
+// --- Meter (current transformers) ---
+
+/** A meter phase, as the chip names it. */
+export type MeterPhaseName = 'A' | 'B' | 'C'
+
+/** The PGA of a phase's current input: `auto` takes the highest one the transformer's
+ *  `pga_design_current` fits. */
+export type MeterPga = 'auto' | '1x' | '2x' | '4x'
+
+/** One phase's current transformer. */
+export interface MeterTransformer {
+  /** Turns, fractions included: a calibration measures them. Above 0, at most `turns_max`. */
+  turns: number
+  /** Degrees; the board's own phase adds to it: the factory calibration's, else the YAML's
+   *  compensation. */
+  phase_shift: number
+  pga: MeterPga
+}
+
+/** A phase with a current transformer: what is in force, and what the YAML gives it. */
+export interface MeterPhase extends MeterTransformer {
+  phase: MeterPhaseName
+  /** The YAML's values, which a reset goes back to and a field the user never set follows. */
+  defaults: MeterTransformer
+  /** The user set something on the phase: it has a record in `meter.json`. */
+  stored: boolean
+  /** The chip runs that record, or there is none. False while a stored record waits — the chip
+   *  did not take it at boot, or the meter failed its setup — and the values above are then the
+   *  ones that run; a change or a reset settles it. */
+  applied: boolean
+}
+
+/** GET /meter — the phases with a current transformer, phase order. A save and a reset answer the
+ *  same. */
+export interface MeterSettings {
+  phases: MeterPhase[]
+  limits: {
+    /** The most turns a transformer may have. */
+    turns_max: number
+    /** The most the chip can shift a phase, in degrees at the line frequency (2.241 at 50 Hz);
+     *  the board's own phase counts against it too. */
+    phase_shift_max: number
+  }
+  /** A save or a reset can be kept: false when the user partition did not mount or `meter.json`
+   *  is there but did not load whole at boot, and then both are `503`. */
+  can_save: boolean
+}
+
+/** POST /meter/save — change a phase's transformer: any of the three fields, the rest kept (over the
+ *  values shown while `applied` is false). Written to the chip and, once it took it, to `meter.json`.
+ *  Anything but `200` leaves the record and the file as they were, except a `500` for a file that was
+ *  not written: the chip then runs the change until the next reboot, unless a later save writes it.
+ *  `400` for a phase without a transformer, a field out of range or a setting the chip cannot run
+ *  (the error says which); `500` for a meter that failed its setup, a write the chip did not read
+ *  back or that file; `503` when `can_save` is false or the loop task is busy. */
+export interface MeterSavePayload {
+  phase: MeterPhaseName
+  turns?: number
+  phase_shift?: number
+  pga?: MeterPga
+}
+
+/** POST /meter/reset — run a phase's YAML values and, once the chip took them, drop what the user set.
+ *  `400`, `500` and `503` as for a save. */
+export interface MeterResetPayload {
+  phase: MeterPhaseName
+}
+
 // --- Network (live status + saved config) ---
 
 export interface NetworkLiveStatus {
@@ -674,11 +743,6 @@ export interface NetworkLiveStatus {
   ssid: string | null
   rssi: number | null
   ethernet_connected: boolean
-  mqtt?: {
-    available: boolean
-    enabled: boolean
-    connected: boolean
-  }
 }
 
 export interface ManualIPConfig {
@@ -743,22 +807,78 @@ export interface NetworkConfigUpdate {
   api_enabled?: boolean
 }
 
-// --- MQTT ---
+// --- MQTT (mqtt_config) ---
 
-export interface MqttSavedConfig {
+export type MqttState = 'not_configured' | 'off' | 'connecting' | 'connected' | 'disconnected'
+/** Why the client is not connected, as far as the firmware can tell. */
+export type MqttError =
+  | 'dns'
+  | 'unreachable'
+  | 'connection_lost'
+  | 'protocol'
+  | 'identifier_rejected'
+  | 'server_unavailable'
+  | 'bad_credentials'
+  | 'not_authorized'
+  | 'crash_guard'
+/** Removing this device's retained Home Assistant entries from the broker: `running` while
+ *  they go out, `pending` while one is due but the broker is not connected. */
+export type MqttDiscoveryCleanup = 'none' | 'running' | 'pending'
+
+/** GET /status `mqtt`: the client as it runs this boot. */
+export interface MqttLiveStatus {
+  available: true
+  /** The client was started this boot. */
+  enabled: boolean
+  connected: boolean
+  state: MqttState
+  last_error: MqttError | null
+}
+
+/** What runs this boot, with the defaults filled in. */
+export interface MqttRunning {
+  broker: string
+  port: number
+  client_id: string
+  topic_prefix: string
+  /** `<topic_prefix>/status`: `online` / `offline`. */
+  status_topic: string
+  discovery: boolean
+}
+
+/** GET /mqtt: the stored settings (never the password), and what runs this boot. */
+export interface MqttSettings {
   enabled: boolean
   broker: string
   port: number
   username: string
   password_set: boolean
+  /** '' = `client_id_default`. */
   client_id: string
-  /** Effective prefix: the device name when nothing is stored, never empty. */
+  client_id_default: string
+  /** '' = `topic_prefix_default`. */
   topic_prefix: string
-  /** Publish Home Assistant discovery topics. Applies live — no reboot. */
+  topic_prefix_default: string
+  /** Home Assistant discovery. */
   discovery: boolean
+  state: MqttState
+  last_error: MqttError | null
+  /** Null while the client was not started this boot. */
+  running: MqttRunning | null
+  /** A save that turns MQTT on connects at once: the client has not started this boot, is not
+   *  held back, and the effective topic prefix is still the one this boot started with. A save
+   *  that changes that prefix waits for a reboot all the same. */
+  apply_now: boolean
+  /** A saved change waits for a restart, or MQTT is held back and a restart retries it. */
+  reboot_required: boolean
+  discovery_cleanup: MqttDiscoveryCleanup
+  /** `newer_firmware`: the stored fields show the defaults and MQTT is off. `invalid: …`: the
+   *  stored record breaks a rule of this firmware, runs anyway, and the next save must fix it. */
+  stored_notice: 'newer_firmware' | `invalid: ${string}` | null
 }
 
-export interface MqttConfigUpdate {
+/** POST /mqtt: an absent key is unchanged; `password: ''` clears the stored one. */
+export interface MqttSettingsUpdate {
   enabled?: boolean
   broker?: string
   port?: number
@@ -767,6 +887,137 @@ export interface MqttConfigUpdate {
   client_id?: string
   topic_prefix?: string
   discovery?: boolean
+}
+
+/** POST /mqtt's 200. `message` is one of MQTT_SAVE_MESSAGES (mqttRules.ts). */
+export interface MqttSaveResult extends MutationResponse {
+  reboot_required: boolean
+  /** This save started the client: it is connecting now, no reboot needed. */
+  started: boolean
+  discovery_cleanup: MqttDiscoveryCleanup
+}
+
+// --- MQTT subscription slots (mqtt_subscriptions) ---
+
+/** The entity a slot runs as, by its domain: Number, On/Off and Text in the dashboard. */
+export type MqttSlotKind = 'sensor' | 'binary_sensor' | 'text_sensor'
+/** `off`: runs nothing this boot (disabled, empty, breaking a rule, no room). `suspended`: its
+ *  entity runs but nothing is subscribed after repeated crashes. `waiting`: MQTT is not
+ *  connected or no message came yet. `error`: the last message could not be read. */
+export type MqttSlotState = 'off' | 'waiting' | 'ok' | 'error' | 'suspended'
+
+/** A slot's settings. `unit` and `decimals` are a sensor's, the payloads a binary_sensor's;
+ *  for the other kinds they hold their defaults. An empty slot has `topic: ''`. The limits below
+ *  hold for what a save takes. A slot read from a restored or hand-edited file may break the
+ *  others: a boot that finds it enabled and breaking one runs nothing for it, with
+ *  `status.error` naming the rule. An entry with a string longer than its limit is dropped as the
+ *  file is read, and its slot reads as empty. */
+export interface MqttSlotFields {
+  enabled: boolean
+  /** The entity's name: at most 32 bytes, no `/`, trimmed. */
+  name: string
+  /** One exact topic: at most 128 bytes, no `+` or `#`. */
+  topic: string
+  kind: MqttSlotKind
+  /** Up to 6 keys separated by `.`; a number picks a list element. '' reads the whole message. */
+  json_path: string
+  /** One of `MqttSubscriptions.units`, or ''. */
+  unit: string
+  /** 0–4. */
+  decimals: number
+  payload_on: string
+  payload_off: string
+}
+
+/** What a slot runs as this boot. */
+export interface MqttSlotEntity {
+  domain: MqttSlotKind
+  /** The name web_server serves it under: join entities on it, not on the saved name. */
+  name: string
+}
+
+export interface MqttSlotStatus {
+  state: MqttSlotState
+  /** As the device shows it: `21.5 °C`, `On`, the text; '' while unknown. */
+  value: string
+  /** The start of the last message, at most 64 bytes of whole characters once cleaned: a tab, LF
+   *  or CR as a space, stray bytes and other control characters as `?`. */
+  raw: string
+  /** Why the slot does not run (`invalid: …`, `no room in the entity table`) or why the last
+   *  message could not be read (`not JSON`, `key 'a.b' not found`, `not a number`, `neither ON
+   *  nor OFF`, `not UTF-8`), or that it was not read for too little memory (`low on memory`: the
+   *  value, the last message and its age stay). A message over 2 KiB never reaches a slot: it
+   *  changes none of these, and only the device's log says so. */
+  error: string | null
+  /** Seconds since the last message; null before one. */
+  age_s: number | null
+}
+
+/** One slot of GET /mqtt/subscriptions: the saved fields, and what runs. */
+export interface MqttSlot extends MqttSlotFields {
+  /** 1-based. */
+  slot: number
+  /** The next restart changes what the slot runs: it is saved enabled and differs from what
+   *  runs, or it runs and the saved slot differs. One that runs nothing and is saved disabled is
+   *  never pending. */
+  pending: boolean
+  entity: MqttSlotEntity | null
+  status: MqttSlotStatus
+}
+
+/** `newer_firmware`: saves are refused; a boot that finds it runs no slot, while slots that ran
+ *  when it appeared run on until the restart. `unreadable`: the file was read and is broken; the
+ *  next save or restart sets it aside, or, when it cannot be renamed, leaves it and refuses every
+ *  save until it is moved or replaced: a boot that finds it runs no slot, while slots that ran
+ *  when it broke run on until the restart. The renamed form: set aside, at boot or by a save whatever
+ *  that save answered; a save that writes the file clears it. `unavailable`: the storage is not
+ *  mounted, or the file could not be read just now and is left as it is; the slots are those of
+ *  the last read (empty when there was none), so read them again before sending one back. */
+export type MqttSlotFileError =
+  | 'newer_firmware'
+  | 'unreadable'
+  | 'unreadable: renamed to subscriptions.json.bad'
+  | 'unavailable'
+
+/** The names temperature probes take, `<prefix> 1` … `<prefix> <count>`, which a Number slot
+ *  cannot have. */
+export interface MqttReservedNames {
+  prefix: string
+  count: number
+}
+
+/** GET /mqtt/subscriptions. */
+export interface MqttSubscriptions {
+  max_slots: number
+  /** A slot is pending, or the slots are suspended and a restart retries them. */
+  reboot_required: boolean
+  /** After two crashes in a row, each after an MQTT connect and before a connection lasted a
+   *  minute, nothing is subscribed this boot. */
+  suspended: boolean
+  file_error: MqttSlotFileError | null
+  /** The units a sensor slot may take. */
+  units: string[]
+  /** Null on a firmware without temperature probes. */
+  reserved_names: MqttReservedNames | null
+  /** Always `max_slots` entries, slot 1 first. */
+  slots: MqttSlot[]
+}
+
+/** POST /mqtt/subscriptions: one slot, whole. Left-out optional fields take their defaults. */
+export type MqttSlotSave = Pick<MqttSlotFields, 'enabled' | 'name' | 'topic' | 'kind'> &
+  Partial<Pick<MqttSlotFields, 'json_path' | 'unit' | 'decimals' | 'payload_on' | 'payload_off'>> & {
+    slot: number
+  }
+
+/** POST /mqtt/subscriptions: empty one slot. */
+export interface MqttSlotClear {
+  slot: number
+  action: 'clear'
+}
+
+/** POST /mqtt/subscriptions's 200. `message` is one of SLOT_SAVE_MESSAGES (mqttRules.ts). */
+export interface MqttSlotSaveResult extends MutationResponse {
+  reboot_required: boolean
 }
 
 // --- Auth (web_auth) ---

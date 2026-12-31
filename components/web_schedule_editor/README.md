@@ -13,7 +13,7 @@ external_components:
       url: https://github.com/jethome-iot/esphome-device-configs
       ref: master
       path: components
-    components: [filesystem_storage_abstract, littlefs_storage, case_fold, schedules, loop_job, switch_hold, web_origin_guard, web_schedule_editor]
+    components: [filesystem_storage_abstract, littlefs_storage, case_fold, schedules, loop_job, switch_hold, web_origin_guard, chunk_writer, web_schedule_editor]
 
 web_server:
   port: 80
@@ -47,7 +47,8 @@ the port can rewrite every schedule and, through them, switch the relays and the
 actions drive. The configs in this repository set them, and [`web_auth`](../web_auth/README.md) lets the
 device replace the pair. Every route is also behind
 [`web_origin_guard`](../web_origin_guard/README.md), which answers `403` to a request whose
-`Origin` is not the `Host` it was sent to. Clients that send no `Origin`, `curl` among them, are
+`Host` does not name the device or whose `Origin` is not that `Host`. Clients that send no
+`Origin` and reach the device by its IP, its name or a name under it, `curl` among them, are
 unaffected.
 
 ## REST

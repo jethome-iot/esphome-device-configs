@@ -3,10 +3,12 @@
 # is ever set up: the sections exist to get the sources compiled and the defines set
 # (ENTITY_CONFIG_*, USE_BINARY_SENSOR_FILTER), and the entities size App's lists. The
 # tests register their own.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: entity-config-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

@@ -16,6 +16,12 @@
 #ifdef USE_WEB_AUTH
 #include "esphome/components/web_auth/web_auth.h"
 #endif
+#ifdef USE_MQTT_CONFIG
+#include "esphome/components/mqtt_config/mqtt_config.h"
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+#include "esphome/components/mqtt_subscriptions/mqtt_subscriptions.h"
+#endif
 #ifdef USE_WEB_DEVICE_DASHBOARD_STORAGE
 #include "esphome/components/filesystem_storage_abstract/filesystem_storage_abstract.h"
 #endif
@@ -34,6 +40,9 @@
 #ifdef USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
 #include "esphome/components/virtual_inputs/virtual_inputs.h"
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+#include "esphome/components/meter_settings/meter_settings.h"
+#endif
 // The key Home Assistant stores can be cleared; one from the YAML is compiled in.
 #if defined(USE_API_NOISE) && !defined(USE_API_NOISE_PSK_FROM_YAML)
 #define USE_WEB_DEVICE_DASHBOARD_FORGET_API_KEY
@@ -47,6 +56,12 @@ enum class RouteId : uint8_t {
   NETWORK,
 #ifdef USE_WEB_AUTH
   AUTH,
+#endif
+#ifdef USE_MQTT_CONFIG
+  MQTT,
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+  MQTT_SUBSCRIPTIONS,
 #endif
   CAPABILITIES,
   SYSTEM_REBOOT,
@@ -75,12 +90,18 @@ enum class RouteId : uint8_t {
   VIRTUAL_INPUTS_SAVE,
   VIRTUAL_INPUTS_DELETE,
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+  METER,
+  METER_SAVE,
+  METER_RESET,
+#endif
 };
 
 struct Route {
   const char *name;
   RouteId id;
-  /// Reads answer GET, writes POST; entity-settings and time read on GET and write on POST.
+  /// Reads answer GET, writes POST; auth, entity-settings, time, mqtt and mqtt/subscriptions read
+  /// on GET and write on POST.
   bool get;
   bool post;
 };
@@ -89,10 +110,12 @@ using firmware_rollback::RollbackTarget;
 
 // The dashboard page at / and the device API under /api/device/: info (with the board's
 // EEPROM identity when jethome_board_info is wired in), status, network, what the firmware
-// can do, the system actions, with web_auth the HTTP credentials, with dallas_scan the
-// temperature slots, forgetting and assigning them, their offsets and labels, with config_json the
-// entity index, the entity settings and their form fields, with timezone_settings the clock
-// and the zone, and with virtual_inputs the virtual inputs. A modbus_map is reported in
+// can do, the system actions, with web_auth the HTTP credentials, with mqtt_config the MQTT
+// client's settings, with mqtt_subscriptions its subscription slots, with dallas_scan the
+// temperature slots, forgetting and assigning them, their offsets and labels, with config_json
+// the entity index, the entity settings and their form fields, with timezone_settings the clock
+// and the zone, with virtual_inputs the virtual inputs, and with meter_settings the meter's
+// current transformers. A modbus_map is reported in
 // /capabilities.
 class WebDeviceDashboard : public AsyncWebHandler, public Component {
  public:
@@ -124,6 +147,9 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #ifdef USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
   void set_virtual_inputs(virtual_inputs::VirtualInputs *inputs) { this->virtual_inputs_ = inputs; }
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+  void set_meter_settings(meter_settings::MeterSettings *meter) { this->meter_settings_ = meter; }
+#endif
   // Where the other web components serve, as this firmware configured them; nullptr when it
   // has none. Only /capabilities reads them.
   void set_files_url_prefix(const char *prefix) { this->files_url_prefix_ = prefix; }
@@ -150,6 +176,14 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #ifdef USE_WEB_AUTH
   void handle_auth_get_(AsyncWebServerRequest *request);
   void handle_auth_set_(AsyncWebServerRequest *request);
+#endif
+#ifdef USE_MQTT_CONFIG
+  void handle_mqtt_get_(AsyncWebServerRequest *request);
+  void handle_mqtt_set_(AsyncWebServerRequest *request);
+#endif
+#ifdef USE_MQTT_SUBSCRIPTIONS
+  void handle_mqtt_subscriptions_get_(AsyncWebServerRequest *request);
+  void handle_mqtt_subscriptions_set_(AsyncWebServerRequest *request);
 #endif
   void handle_capabilities_(AsyncWebServerRequest *request);
   void handle_reboot_(AsyncWebServerRequest *request);
@@ -186,6 +220,9 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   /// Virtual for the same reason: a host build has one task, so nothing crosses on its own
   /// and only a stand-in can refuse a job or count what was handed over.
   virtual bool run_on_loop_(std::function<bool()> &&job);
+  /// Where an answer that grows with the device's config is built, and its chunks: PSRAM when the
+  /// board has it. A seam: the tests stand in one that runs out.
+  virtual ArduinoJson::Allocator *json_allocator_() const;
 #ifdef USE_WEB_DEVICE_DASHBOARD_BOARD_INFO
   void write_board_(JsonObject root);
 #endif
@@ -198,7 +235,7 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   void handle_temperature_slots_assign_(AsyncWebServerRequest *request);
   void handle_temperature_slots_offset_(AsyncWebServerRequest *request);
   void handle_temperature_slots_label_(AsyncWebServerRequest *request);
-  static std::string temperature_slots_json_(dallas_scan::DallasScan *scan);
+  static void write_temperature_slots_(JsonObject root, dallas_scan::DallasScan *scan);
   void send_slot_change_(AsyncWebServerRequest *request, std::string message, bool reboot_required,
                          const char *waits = "; applies after a reboot");
   bool check_slots_writable_(AsyncWebServerRequest *request, dallas_scan::DallasScan *scan);
@@ -224,6 +261,14 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   bool read_virtual_slot_(AsyncWebServerRequest *request, JsonVariant value, size_t &slot);
   static void write_virtual_input_(JsonObject entry, virtual_inputs::VirtualInputs *inputs, size_t slot);
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+  void handle_meter_(AsyncWebServerRequest *request);
+  void handle_meter_save_(AsyncWebServerRequest *request);
+  void handle_meter_reset_(AsyncWebServerRequest *request);
+  /// Answers 400, 404, 413, 415 or 503 itself unless the body names a phase and a change can be
+  /// kept; the parsed body is left in @p doc.
+  bool read_meter_request_(AsyncWebServerRequest *request, JsonDocument &doc, uint8_t &phase);
+#endif
 #ifdef USE_CONFIG_JSON
   void handle_entities_(AsyncWebServerRequest *request);
   void handle_entity_settings_get_(AsyncWebServerRequest *request);
@@ -232,6 +277,8 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #endif
   void send_error_(AsyncWebServerRequest *request, int code, const char *message);
   void send_success_(AsyncWebServerRequest *request, const char *message);
+  /// 200 with `doc`, a chunk at a time; 503 when a failed allocation cut it short.
+  void send_doc_(AsyncWebServerRequest *request, const JsonDocument &doc);
   void send_status_(AsyncWebServerRequest *request, const char *status, const char *allow, const char *body);
 
   web_server_base::WebServerBase *base_;
@@ -260,6 +307,9 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
 #ifdef USE_WEB_DEVICE_DASHBOARD_VIRTUAL_INPUTS
   virtual_inputs::VirtualInputs *virtual_inputs_{nullptr};
 #endif
+#ifdef USE_WEB_DEVICE_DASHBOARD_METER
+  meter_settings::MeterSettings *meter_settings_{nullptr};
+#endif
   const char *files_url_prefix_{nullptr};
   const char *automations_url_prefix_{nullptr};
   const char *climates_url_prefix_{nullptr};
@@ -273,6 +323,11 @@ class WebDeviceDashboard : public AsyncWebHandler, public Component {
   size_t body_total_{0};
   size_t body_received_{0};
   bool body_too_large_{false};
+#ifdef USE_MQTT_SUBSCRIPTIONS
+  // The subscriptions answer leaves through this a chunk at a time; one request at a time, so
+  // one buffer serves.
+  char chunk_[512];
+#endif
 };
 
 }  // namespace esphome::web_device_dashboard

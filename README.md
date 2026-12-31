@@ -1,6 +1,6 @@
 # ESPHome Device Configurations made by JetHome
 
-![ESPHome](https://img.shields.io/badge/ESPHome-2026.11.0-blue)
+![ESPHome](https://img.shields.io/badge/ESPHome-2026.11.3-blue)
 
 Open-source ESPHome firmware for the JetHome JXD DIN-rail controllers, to build, change and flash
 yourself. For JetHome's proprietary firmware, with more features and support, see the
@@ -14,6 +14,7 @@ no recompile.
 | --- | --- |
 | **JXD-R6-E1ETH-LCD**, with a 128x64 OLED, a menu and front-panel buttons | `devices/JXD/jxd-r6-e1eth-lcd.yaml` |
 | **JXD-R6-E1ETH**, the same controller without the display | `devices/JXD/jxd-r6-e1eth.yaml` |
+| **JXD-PM380-E1ETH**, a three-phase power meter with a 128x64 OLED. Its gains are set for ZEMCTK05 3000:1 current transformers; others need another `meter_gain_ct`, with no setting for it yet, and past about 4000:1 do not fit. See [Power meter](doc/METER.md) | `devices/JXD/jxd-pm380-e1eth.yaml` |
 
 ## Hardware
 
@@ -43,6 +44,10 @@ no recompile.
 - **Dallas sensors**: found at boot, numbered once and kept across reboots, with an offset and a
   label per slot ([1-Wire sensors](doc/ONEWIRE_WORKFLOW.md))
 - **Modbus RTU server**: relays, inputs and temperatures for a PLC or SCADA ([Modbus](doc/MODBUS.md))
+- **MQTT**: a client set up from the dashboard, idle until then, with Home Assistant discovery
+  off by default; what cuts the device off its network or installs firmware stays off MQTT.
+  Up to 16 subscribed topics show as entities of the device, for automations and relay bindings
+  too ([MQTT](doc/MQTT.md))
 - **Time**: the RTC set from Home Assistant, NTP or by hand ([Time](doc/TIME.md))
 - **Display**: status, clock and a settings menu on the LCD variant ([Display](doc/DISPLAY.md))
 - **Firmware updates**: the firmware checks fw.jethome.com for a newer build and installs it on
@@ -56,7 +61,7 @@ no recompile.
 ### Build and flash
 
 You need Python 3.12, 3.13, 3.14 or 3.15 and, for the first flash, a USB cable or a serial
-adapter. The setup script installs ESPHome 2026.11.0, the version these configs are pinned to. On
+adapter. The setup script installs ESPHome 2026.11.3, the version these configs are pinned to. On
 Windows run `scripts\setup.bat`, then `.venv\Scripts\activate`.
 
 ```bash
@@ -115,6 +120,8 @@ Using the device:
 - [Display](doc/DISPLAY.md): pages, menu and buttons
 - [Time](doc/TIME.md): timezone, NTP and setting the clock
 - [Modbus](doc/MODBUS.md): connecting a PLC or SCADA
+- [Power meter](doc/METER.md): the JXD-PM380-E1ETH and what it measures
+- [MQTT](doc/MQTT.md): connecting to a broker, Home Assistant discovery, what applies when
 - [Entity Settings](doc/ENTITY_SETTINGS.md): what a relay and an input remember, and virtual inputs
 - [OneWire Temperature Sensors](doc/ONEWIRE_WORKFLOW.md): how DS18B20 sensors get their slots
 - [Runtime Automations](doc/AUTOMATIONS.md), [Thermostats](doc/CLIMATE.md), [Schedules](doc/SCHEDULES.md)

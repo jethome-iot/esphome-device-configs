@@ -1,5 +1,9 @@
 #include "common.h"
+#include <sys/stat.h>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include "esphome/components/automations/automation_config.h"
 
 namespace esphome::web_automation_editor::testing {
@@ -42,8 +46,8 @@ TEST_F(Editor, MutatingRoutesArePostOnlyAndTheRestGetOnly) {
 }
 
 TEST_F(Editor, AnEmptyEngineListsNothing) {
-  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
-  EXPECT_EQ(this->get("export").body, R"({"version":1,"automations":[]})");
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+  EXPECT_EQ(this->get("export").body, R"({"version":1,"automations":[],"not_loaded":[]})");
 }
 
 TEST_F(Editor, SaveCreatesARuleTheOtherRoutesThenSee) {
@@ -82,6 +86,72 @@ TEST_F(Editor, SaveCreatesARuleTheOtherRoutesThenSee) {
   EXPECT_EQ(this->files(), std::vector<std::string>{"fan_on_when_hot.json"});
 }
 
+// As the other stores answer it: a save whose file the folder refuses is a 500 and changes nothing,
+// a create or an update alike.
+TEST_F(Editor, ASaveTheFolderRefusesIs500AndChangesNothing) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  std::string other = PORCH_LIGHT;
+  other.replace(other.find("Porch light"), 11, "Hall light");
+  std::string renamed = other;
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  chmod(this->rules().c_str(), 0500);
+  for (const std::string &body : {other, renamed}) {
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, 500) << reply.body;
+    EXPECT_EQ(reply.error(), "The automation's file could not be written");
+  }
+  chmod(this->rules().c_str(), 0755);
+  Reply list = this->get("list");
+  ASSERT_EQ(list["automations"].size(), 1u);
+  EXPECT_EQ(list["automations"][0]["name"].as<std::string>(), "Porch light");
+  EXPECT_EQ(this->files(), std::vector<std::string>{"porch_light.json"});
+}
+
+// A delete is done whatever the flash does; the answer says whether it lasts, as the thermostats'
+// and the schedules' do.
+TEST_F(Editor, ADeleteThatCannotReachItsFileSaysItComesBack) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  chmod(this->rules().c_str(), 0500);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0444);
+  Reply reply = this->post("delete?id=" + std::to_string(id));
+  chmod(this->rules().c_str(), 0755);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0644);
+  EXPECT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(reply.message(), "Automation deleted; its file could not be removed, so it comes back at the next boot");
+  ASSERT_TRUE(reply.json["persisted"].is<bool>()) << reply.body;
+  EXPECT_FALSE(reply.json["persisted"].as<bool>()) << reply.body;
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+}
+
+// A rename whose old file can be neither removed nor blanked is saved, and says the rule comes back
+// under its old name at the next boot, as a delete says it.
+TEST_F(Editor, ARenameThatCannotDropTheOldFileSaysItComesBack) {
+  if (geteuid() == 0)
+    GTEST_SKIP() << "root writes anywhere";
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  this->engine->undeletable.push_back("porch_light.json");
+  chmod((this->rules() + "/porch_light.json").c_str(), 0444);
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  renamed.replace(renamed.find("Porch light"), 11, "Hall light");
+  Reply reply = this->post("save", renamed);
+  chmod((this->rules() + "/porch_light.json").c_str(), 0644);
+  this->engine->undeletable.clear();
+  ASSERT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(reply.message(),
+            "Automation updated; its old file could not be removed, so it comes back under its old name at the next "
+            "boot");
+  ASSERT_TRUE(reply.json["persisted"].is<bool>()) << reply.body;
+  EXPECT_FALSE(reply.json["persisted"].as<bool>());
+}
+
 TEST_F(Editor, SaveWithAnIdUpdatesThatRule) {
   const uint32_t id = this->create(PORCH_LIGHT);
   ASSERT_GT(id, 0u);
@@ -93,6 +163,7 @@ TEST_F(Editor, SaveWithAnIdUpdatesThatRule) {
   ASSERT_EQ(reply.code, 200) << reply.body;
   EXPECT_EQ(reply.message(), "Automation updated");
   EXPECT_FALSE(reply.json["id"].is<uint32_t>());
+  EXPECT_TRUE(reply.json["persisted"].as<bool>()) << reply.body;
 
   Reply list = this->get("list");
   ASSERT_EQ(list["automations"].size(), 1u);
@@ -109,6 +180,19 @@ TEST_F(Editor, SaveRefusesANameAnotherRuleOwns) {
   EXPECT_EQ(reply.code, 400);
   EXPECT_EQ(reply.error(), "An automation named \"porch-LIGHT\" already exists");
   EXPECT_EQ(this->get("list")["automations"].size(), 1u);
+
+  // A name within the limit is quoted whole, however many bytes its letters take.
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string first = PORCH_LIGHT;
+  first.replace(first.find("Porch light"), 11, cyrillic);
+  ASSERT_GT(this->create(first.c_str()), 0u);
+  std::string second = PORCH_LIGHT;
+  second.replace(second.find("Porch light"), 11, "Ж" + cyrillic.substr(2));
+  reply = this->post("save", second);
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "An automation named \"Ж" + cyrillic.substr(2) + "\" already exists");
 }
 
 // The two agree in their first 48 bytes, all a file name on the device holds.
@@ -152,6 +236,23 @@ TEST_F(Editor, SaveRefusesWhatItCannotRead) {
   EXPECT_TRUE(this->files().empty());
 }
 
+// Condition groups nest as deep as a rule's file reads them back, 4: a body one group deeper is
+// refused as it is parsed (#472).
+TEST_F(Editor, SaveTakesGroupsFourDeepAndRefusesAFifth) {
+  auto nested = [](size_t depth) {
+    std::string condition = R"({"type":"input","object_id":"in_1"})";
+    for (size_t i = 0; i < depth; i++)
+      condition = R"({"type":"or","conditions":[)" + condition + "]}";
+    return R"({"name":"Deep","triggers":[{"source":"input","type":"press","object_id":"in_1"}],"condition":)" +
+           condition + R"(,"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  };
+  Reply deep = this->post("save", nested(5));
+  EXPECT_EQ(deep.code, 400);
+  EXPECT_EQ(deep.error(), "JSON parse error: TooDeep");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_GT(this->create(nested(4).c_str()), 0u);
+}
+
 TEST_F(Editor, SaveRefusesABodyOverTheFileLimit) {
   std::string padded = PORCH_LIGHT;
   padded.replace(1, 0, "\"note\":\"" + std::string(16384, 'x') + "\",");
@@ -161,6 +262,405 @@ TEST_F(Editor, SaveRefusesABodyOverTheFileLimit) {
   EXPECT_TRUE(this->files().empty());
   // The refusal leaves nothing behind for the next request.
   EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+// A heap that hands out `left` bytes in all, then refuses.
+struct BudgetAllocator : ArduinoJson::Allocator {
+  explicit BudgetAllocator(size_t budget) : left(budget) {}
+  void *allocate(size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return malloc(size);
+  }
+  void deallocate(void *ptr) override { free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    if (size > this->left)
+      return nullptr;
+    this->left -= size;
+    return realloc(ptr, size);
+  }
+  size_t left;
+};
+
+// The body is taken whole or not at all: on a heap that cannot hold it, the save is refused as a
+// moment's shortage, and nothing changes.
+TEST_F(Editor, ABodyTheHeapCannotHoldIsRefused) {
+  BudgetAllocator none(0);
+  this->editor->allocator = &none;
+  Reply reply = this->post("save", PORCH_LIGHT);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+  // The refusal leaves nothing behind for the next request.
+  EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+}
+
+TEST_F(Editor, ABodyTheParserRunsOutOfHeapOnIsRefused) {
+  const std::string body = PORCH_LIGHT;
+  BudgetAllocator tight(body.size() + 64);
+  this->editor->allocator = &tight;
+  Reply reply = this->post("save", body);
+  this->editor->allocator = nullptr;
+  EXPECT_EQ(reply.code, 503);
+  EXPECT_EQ(reply.error(), "Device is low on memory; try again");
+  EXPECT_TRUE(this->files().empty());
+}
+
+// A name is at most 48 characters, counted as characters: 48 Cyrillic letters pass. A longer one
+// is refused from the parsed body, before the engine sees it.
+TEST_F(Editor, ANameIsAtMost48Characters) {
+  std::string cyrillic;
+  for (int i = 0; i < 48; i++)
+    cyrillic += "ж";
+  std::string fits = PORCH_LIGHT;
+  fits.replace(fits.find("Porch light"), 11, cyrillic);
+  EXPECT_EQ(this->post("save", fits).code, 200);
+
+  for (const std::string &name : {cyrillic + "ы", std::string(49, 'n')}) {
+    std::string body = PORCH_LIGHT;
+    body.replace(body.find("Porch light"), 11, name);
+    this->engine->jobs = 0;
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, 400) << name;
+    EXPECT_EQ(reply.error(), "Name is longer than 48 characters") << name;
+    EXPECT_EQ(this->engine->jobs, 0) << name;
+  }
+  EXPECT_EQ(this->files().size(), 1u);
+}
+
+// A rule an older firmware saved with a longer name is cut to the limit at boot (#440); an export
+// taken before still carries the long name, and an import of it is refused until it is shortened.
+TEST_F(Editor, AnImportOfANameFromBeforeTheLimitIsRefused) {
+  std::string old = PORCH_LIGHT;
+  old.replace(old.find("Porch light"), 11, std::string(60, 'p'));
+  Reply saved = this->post("save", old);
+  EXPECT_EQ(saved.code, 400);
+  EXPECT_EQ(saved.error(), "Name is longer than 48 characters");
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->post("save", PORCH_LIGHT).code, 200);
+}
+
+// A save the heap cannot take leaves the room the rest of the device needs: refused before the
+// names are compared, which copies the name twice, and nothing written.
+TEST_F(Editor, ASaveTheHeapCannotTakeIsRefused) {
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  Reply reply = this->post("save", PORCH_LIGHT);
+  EXPECT_EQ(reply.code, 507);
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+  EXPECT_TRUE(this->files().empty());
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
+  this->engine->heap = nullptr;
+  EXPECT_GT(this->create(PORCH_LIGHT), 0u);
+  // Before the names are compared: a name another rule owns is not what a short heap answers.
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  reply = this->post("save", PORCH_LIGHT);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+}
+
+// Rule `number` as a body for save, with `id` when it updates one.
+static std::string numbered(size_t number, uint32_t id = 0) {
+  return "{" + (id > 0 ? "\"id\":" + std::to_string(id) + "," : std::string()) + R"("name":"Rule )" +
+         std::to_string(number) + R"(","triggers":[{"source":"startup"}]})";
+}
+
+// The editor with as many rules as an add takes, numbered from 1 as their ids.
+class FullEditor : public Editor {
+ protected:
+  void SetUp() override {
+    Editor::SetUp();
+    for (size_t i = 1; i <= automations::MAX_RULES_TO_ADD; i++)
+      ASSERT_EQ(this->create(numbered(i).c_str()), i);
+  }
+
+  static constexpr const char *LIMIT = "This device allows 32 automations; delete one to add another";
+};
+
+// An add past the rule limit is 507 with the limit, as for schedules and thermostats; the rules
+// there are still saved.
+TEST_F(FullEditor, AnAddIs507WithTheLimit) {
+  Reply refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+  EXPECT_EQ(this->files().size(), automations::MAX_RULES_TO_ADD);
+  Reply updated = this->post("save", numbered(1, 1));
+  EXPECT_EQ(updated.code, 200) << updated.body;
+}
+
+// The limit answers before the files that wait on flash, as in the engine; once a delete frees a
+// place, they answer.
+TEST_F(FullEditor, TheLimitAnswersBeforeTheFilesThatWait) {
+  std::ofstream(this->rules() + "/waits.json") << PORCH_LIGHT;
+  this->engine->leave_on_flash("waits.json");
+  Reply refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+  ASSERT_EQ(this->post("delete?id=1").code, 200);
+  refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), this->engine->files_wait_reason());
+}
+
+// Nor does a heap without the room to store the rule answer for the limit: more would not let the
+// rule in, so no memory warning is logged either. The memory to read the rule is weighed before.
+TEST_F(FullEditor, TheLimitAnswersBeforeAShortHeap) {
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  warnings().clear();
+  Reply refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+  EXPECT_TRUE(warnings().empty()) << warnings().front();
+  ASSERT_EQ(this->post("delete?id=1").code, 200);
+  refused = this->post("save", numbered(33));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), automations::NO_MEMORY_TO_SAVE);
+  EXPECT_EQ(warnings().size(), 1u);
+}
+
+// A name another rule owns is the second thing wrong with an add at the limit.
+TEST_F(FullEditor, TheLimitAnswersBeforeATakenName) {
+  Reply refused = this->post("save", numbered(7));
+  EXPECT_EQ(refused.code, 507) << refused.body;
+  EXPECT_EQ(refused.error(), LIMIT);
+}
+
+// An update that holds no more than the rule it replaces takes no room: a device at its floor can
+// still switch a rule off or rename it short, as for a schedule. One that grows is refused.
+TEST_F(Editor, AnUpdateThatDoesNotGrowNeedsNoRoom) {
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  this->engine->heap = []() { return automations::HeapRoom{automations::SAVE_HEAP_KEEP_BYTES, SIZE_MAX}; };
+  std::string off = PORCH_LIGHT;
+  off.replace(off.find("\"enabled\":true"), 14, "\"enabled\":false");
+  off.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  Reply reply = this->post("save", off);
+  EXPECT_EQ(reply.code, 200) << reply.body;
+  const Reply before = this->get("get?id=" + std::to_string(id));
+  ASSERT_EQ(before.code, 200);
+  std::string grown = off;
+  grown.replace(grown.find("\"actions\":["), 11,
+                R"("actions":[{"source":"delay","delay_ms":1000},{"source":"delay","delay_ms":2000},)");
+  reply = this->post("save", grown);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+  this->engine->heap = nullptr;
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, before.body);
+}
+
+// A rule with these many triggers, actions, else actions and members of an `and`.
+static std::string many(size_t triggers, size_t actions, size_t else_actions, size_t members) {
+  auto list = [](const char *item, size_t count) {
+    std::string out = "[";
+    for (size_t i = 0; i < count; i++)
+      out += std::string(i > 0 ? "," : "") + item;
+    return out + "]";
+  };
+  return R"({"name":"Many","triggers":)" + list(R"({"source":"startup"})", triggers) +
+         R"(,"condition":{"type":"and","conditions":)" + list(R"({"type":"input","object_id":"in_1"})", members) +
+         R"(},"actions":)" + list(R"({"source":"delay","delay_ms":1000})", actions) + R"(,"else_actions":)" +
+         list(R"({"source":"delay","delay_ms":1000})", else_actions) + "}";
+}
+
+// A rule past the engine's limits is refused with the limit it passes, and nothing is written; one
+// at every limit is saved.
+TEST_F(Editor, ARulePastTheLimitsIs400WithTheLimit) {
+  using automations::MAX_ACTIONS;
+  using automations::MAX_CONDITIONS;
+  using automations::MAX_TRIGGERS;
+  struct Case {
+    std::string body;
+    const char *error;
+  };
+  const std::vector<Case> cases = {
+      {many(MAX_TRIGGERS + 1, 1, 1, 1), "More than 64 triggers"},
+      {many(1, MAX_ACTIONS + 1, 1, 1), "More than 128 actions"},
+      {many(1, 1, MAX_ACTIONS + 1, 1), "More than 128 else actions"},
+      {many(1, 1, 1, MAX_CONDITIONS), "More than 64 conditions"},
+  };
+  for (const Case &c : cases) {
+    Reply refused = this->post("save", c.body);
+    EXPECT_EQ(refused.code, 400) << c.error;
+    EXPECT_EQ(refused.error(), c.error);
+  }
+  EXPECT_TRUE(this->files().empty());
+  Reply saved = this->post("save", many(MAX_TRIGGERS, MAX_ACTIONS, MAX_ACTIONS, MAX_CONDITIONS - 1));
+  EXPECT_EQ(saved.code, 200) << saved.body;
+  EXPECT_EQ(this->files(), std::vector<std::string>{"many.json"});
+}
+
+// A body within the limits builds its lists only where one block holds them all: asked on the
+// counts before the config is built, so a heap without one answers 507 rather than abort. A body
+// past the limits is refused with the limit whatever the heap.
+TEST_F(Editor, ASaveNeedsABlockForTheListsItsConfigBuilds) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  std::string body = many(automations::MAX_TRIGGERS, 1, 1, 1);
+  const size_t last = body.rfind(R"({"source":"startup"})");
+  body.replace(last, 20, R"({"source":"inupt"})");
+  // 64 triggers, an action in each branch, an `and` of one member.
+  const size_t block = automations::MAX_TRIGGERS * sizeof(automations::TriggerConfig) +
+                       2 * sizeof(automations::ActionConfig) + sizeof(automations::ConditionConfig);
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block - 1}; };
+  Reply reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 507) << reply.body;
+  EXPECT_EQ(reply.error(), automations::NO_MEMORY_TO_SAVE);
+
+  this->engine->heap = [block]() { return automations::HeapRoom{SIZE_MAX, block}; };
+  reply = this->post("save", body);
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "Failed to parse automation config");
+
+  this->engine->heap = []() { return automations::HeapRoom{SIZE_MAX, 0}; };
+  reply = this->post("save", many(automations::MAX_TRIGGERS + 1, 1, 1, 1));
+  EXPECT_EQ(reply.code, 400) << reply.body;
+  EXPECT_EQ(reply.error(), "More than 64 triggers");
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
+// The cron triggers' fields and the climate configs are small allocations of their own: they need
+// free memory, not room in the lists' block.
+TEST_F(Editor, ASaveNeedsFreeMemoryForWhatItsListsHold) {
+  // Its last trigger refuses it once it is built, so the answer says which check came first.
+  const std::string every_second = R"({"source":"cron","cron":"* * * * * *"})";
+  const std::string body =
+      R"({"name":"Cron","triggers":[)" + every_second + "," + every_second +
+      R"(,{"source":"inupt"}],"actions":[{"source":"climate","type":"turn_on","climate":"living-room"}]})";
+  const size_t lists = 3 * sizeof(automations::TriggerConfig) + sizeof(automations::ActionConfig);
+  const size_t all = lists + 2 * automations::CRON_VALUES_MAX + automations::CLIMATE_ACTION_BYTES;
+
+  struct Case {
+    automations::HeapRoom heap;
+    int code;
+  };
+  const std::vector<Case> cases = {
+      {{all, lists - 1}, 507},     // no block for the lists
+      {{all - 1, SIZE_MAX}, 507},  // too little free for all of it
+      {{all, lists}, 400},         // the block for the lists alone, and the room for the rest
+  };
+  for (const Case &c : cases) {
+    this->engine->heap = [heap = c.heap]() { return heap; };
+    Reply reply = this->post("save", body);
+    EXPECT_EQ(reply.code, c.code) << c.heap.free << " " << c.heap.largest_block << " " << reply.body;
+    EXPECT_EQ(reply.error(), c.code == 507 ? automations::NO_MEMORY_TO_SAVE : "Failed to parse automation config");
+  }
+  this->engine->heap = nullptr;
+  EXPECT_TRUE(this->files().empty());
+}
+
+// A string longer than its key takes, or a value there that is not a string, is 400 with the reason,
+// and nothing is written (#466).
+TEST_F(Editor, AStringPastItsLongestIs400WithTheReason) {
+  struct Case {
+    std::string body;
+    const char *error;
+  };
+  const std::string startup = R"({"name":"Long","triggers":[{"source":"startup"}],)";
+  const std::vector<Case> cases = {
+      {startup + R"("actions":[{"source":"switch","type":"toggle","object_id":")" + std::string(128, 'a') + R"("}]})",
+       "\"object_id\" is longer than 127 bytes"},
+      {startup + R"("actions":[{"source":"climate","type":"turn_on","climate":")" + std::string(49, 'a') + R"("}]})",
+       "\"climate\" is longer than 48 bytes"},
+      {startup + R"("mode":"parallels","actions":[]})", "\"mode\" is longer than 8 bytes"},
+      {startup + R"("mode":5,"actions":[]})", "\"mode\" is not a string"},
+  };
+  for (const Case &c : cases) {
+    Reply refused = this->post("save", c.body);
+    EXPECT_EQ(refused.code, 400) << c.error;
+    EXPECT_EQ(refused.error(), c.error);
+  }
+  EXPECT_TRUE(this->files().empty());
+}
+
+// The files the boot left because their rule is past the limits are listed with those it left for
+// lack of memory, in name order, and hold no add back.
+TEST_F(Editor, TheFilesPastTheLimitsAreListedAndHoldNoAddBack) {
+  ASSERT_GT(this->create(PORCH_LIGHT), 0u);
+  for (const char *name : {"a_past.json", "c_past.json"}) {
+    std::ofstream file(this->rules() + "/" + name);
+    file << PORCH_LIGHT;
+    this->engine->leave_past_the_limits(name);
+  }
+  for (const char *route : {"list", "export"}) {
+    Reply reply = this->get(route);
+    ASSERT_EQ(reply.code, 200) << route;
+    ASSERT_EQ(reply.json["not_loaded"].size(), 2u) << reply.body;
+    EXPECT_EQ(reply.json["not_loaded"][0].as<std::string>(), "a_past.json");
+    EXPECT_EQ(reply.json["not_loaded"][1].as<std::string>(), "c_past.json");
+  }
+  Reply saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 200) << saved.body;
+
+  {
+    std::ofstream file(this->rules() + "/b_waits.json");
+    file << PORCH_LIGHT;
+  }
+  this->engine->leave_on_flash("b_waits.json");
+  Reply listed = this->get("list");
+  ASSERT_EQ(listed.json["not_loaded"].size(), 3u) << listed.body;
+  EXPECT_EQ(listed.json["not_loaded"][1].as<std::string>(), "b_waits.json");
+  saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before adding or "
+            "renaming a rule");
+}
+
+// The files the boot left on flash are named in the list and the export, so a client shows them
+// without the log; while any waits an add or a rename is refused, as the engine refuses it, and
+// nothing is written. The file API drops them without the editor: the names follow the folder.
+TEST_F(Editor, TheFilesLeftOnFlashAreListedAndHoldAddsBack) {
+  const uint32_t id = this->create(PORCH_LIGHT);
+  ASSERT_GT(id, 0u);
+  // Names a person wrote over the file API, escaped as any other string.
+  const std::vector<std::string> waiting{"hall \"x\\y\".json", "свет.json"};
+  for (const std::string &name : waiting) {
+    std::ofstream file(this->rules() + "/" + name);
+    file << PORCH_LIGHT;
+    this->engine->leave_on_flash(name);
+  }
+  for (const char *route : {"list", "export"}) {
+    Reply reply = this->get(route);
+    ASSERT_EQ(reply.code, 200) << route;
+    EXPECT_EQ(reply.json["automations"].size(), 1u) << route;
+    ASSERT_EQ(reply.json["not_loaded"].size(), 2u) << reply.body;
+    EXPECT_EQ(reply.json["not_loaded"][0].as<std::string>(), waiting[0]);
+    EXPECT_EQ(reply.json["not_loaded"][1].as<std::string>(), waiting[1]);
+  }
+  const std::vector<std::string> files = this->files();
+
+  Reply saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "2 saved rules were not loaded for lack of memory; delete them, or make room and restart, before "
+            "adding or renaming a rule");
+  // A rename moves the rule to another file, which the next boot could leave on flash in its stead.
+  std::string renamed = PORCH_LIGHT;
+  renamed.replace(renamed.find("Porch light"), 11, "Zone light");
+  renamed.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  saved = this->post("save", renamed);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(), this->engine->files_wait_reason());
+  EXPECT_EQ(this->files(), files);
+  // One that keeps its file goes through.
+  std::string off = PORCH_LIGHT;
+  off.replace(off.find("\"enabled\":true"), 14, "\"enabled\":false");
+  off.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  EXPECT_EQ(this->post("save", off).code, 200);
+
+  ASSERT_EQ(remove((this->rules() + "/" + waiting[0]).c_str()), 0);
+  EXPECT_EQ(this->get("list").json["not_loaded"].size(), 1u);
+  saved = this->post("save", FAN);
+  EXPECT_EQ(saved.code, 507);
+  EXPECT_EQ(saved.error(),
+            "1 saved rule was not loaded for lack of memory; delete it, or make room and restart, before "
+            "adding or renaming a rule");
+  ASSERT_EQ(remove((this->rules() + "/" + waiting[1]).c_str()), 0);
+  EXPECT_EQ(this->post("save", FAN).code, 200);
+  EXPECT_EQ(this->post("save", renamed).code, 200);
 }
 
 // web_server_idf never reaches handleRequest when the receive fails midway, so the buffer
@@ -188,8 +688,9 @@ TEST_F(Editor, DeleteRemovesTheRuleAndItsFile) {
   Reply reply = this->post("delete?id=" + std::to_string(id));
   EXPECT_EQ(reply.code, 200) << reply.body;
   EXPECT_EQ(reply.message(), "Automation deleted");
+  EXPECT_TRUE(reply.json["persisted"].as<bool>()) << reply.body;
   EXPECT_TRUE(this->files().empty());
-  EXPECT_EQ(this->get("list").body, R"({"automations":[]})");
+  EXPECT_EQ(this->get("list").body, R"({"automations":[],"not_loaded":[]})");
 
   reply = this->post("delete?id=" + std::to_string(id));
   EXPECT_EQ(reply.code, 404);
@@ -264,7 +765,37 @@ TEST_F(Editor, AConfigSwitchIsNeitherListedNorTaken) {
       R"({"name":"Unlock","triggers":[{"source":"startup"}],"actions":[{"source":"switch","type":"turn_on","object_id":"config_switch"}]})");
   EXPECT_EQ(reply.code, 400);
   EXPECT_EQ(reply.error(), "Action 1: switch not found");
+  reply = this->post(
+      "save",
+      R"({"name":"Peek","triggers":[{"source":"startup"}],"condition":{"type":"switch","object_id":"config_switch"},"actions":[]})");
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "Condition: switch not found");
+  // An internal switch is neither listed nor readable either.
+  reply = this->post(
+      "save",
+      R"({"name":"Hidden","triggers":[{"source":"startup"}],"condition":{"type":"switch","object_id":"hidden"},"actions":[]})");
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "Condition: switch not found");
   EXPECT_TRUE(this->files().empty());
+}
+
+// The state comes back as the device writes it: a string, "true" when the request left it out.
+TEST_F(Editor, SaveRoundTripsASwitchCondition) {
+  static const char *const GATE =
+      R"({"name":"Gate","enabled":true,"mode":"single","triggers":[{"source":"input","type":"press","object_id":"in_1"}],)"
+      R"("condition":{"type":"switch","object_id":"relay_1","state":"false"},)"
+      R"("actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  const uint32_t id = this->create(GATE);
+  ASSERT_GT(id, 0u);
+  std::string expected = GATE;
+  expected.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, expected);
+
+  std::string bare = expected;
+  bare.replace(bare.find(R"(,"state":"false")"), 16, "");
+  Reply reply = this->post("save", bare);
+  ASSERT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id))["condition"]["state"].as<std::string>(), "true");
 }
 
 // By the hub's id, which a rule names, running or not; the presets by the key a rule names.
@@ -387,6 +918,8 @@ TEST_F(Editor, SchemaOffersOnlyWhatTheEngineParses) {
     const std::string type = entry["type"];
     if (type == "input") {
       EXPECT_TRUE(condition(R"({"type":"input","object_id":"in_1","state":"true"})"));
+    } else if (type == "switch") {
+      EXPECT_TRUE(condition(R"({"type":"switch","object_id":"relay_1","state":"false"})"));
     } else if (type == "temperature") {
       for (std::string subtype : entry["subtypes"].as<JsonArray>()) {
         EXPECT_TRUE(condition(R"({"type":"temperature","object_id":"temp","temperature_type":")" + subtype + "\"" +
@@ -422,7 +955,60 @@ TEST_F(Editor, SchemaOffersOnlyWhatTheEngineParses) {
     words++;
   }
   // Every word above was checked, not an empty schema.
-  EXPECT_EQ(words, 36);
+  EXPECT_EQ(words, 38);
+  EXPECT_EQ(reply["name_max_length"].as<size_t>(), automations::NAME_MAX_LENGTH);
+}
+
+// The issue's pump, with a switch in its condition: what goes in comes back, created and replaced,
+// and each save starts it with what its condition says.
+static const char *const PUMP =
+    R"({"name":"Pump","enabled":true,"mode":"restart","triggers":[{"source":"condition"}],)"
+    R"("condition":{"type":"or","conditions":[{"type":"input","object_id":"in_1","state":"true"},)"
+    R"({"type":"switch","object_id":"relay_1","state":"true"}]},)"
+    R"("actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}],)"
+    R"("else_actions":[{"source":"switch","type":"turn_off","object_id":"relay_1"}]})";
+
+TEST_F(Editor, SaveRoundTripsAConditionTrigger) {
+  entities().relay1.publish_state(false);
+  entities().in1.publish_state(false);
+  const uint32_t id = this->create(PUMP);
+  ASSERT_GT(id, 0u);
+  std::string expected = PUMP;
+  expected.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, expected);
+  EXPECT_FALSE(entities().relay1.state);
+
+  // NOT in_1 OR NOT relay_1: in_1 stays off, so the result holds at true and the update's start
+  // turns relay_1 on once. Flipping the switch alone would make relay_1 = NOT relay_1.
+  std::string flipped = expected;
+  flipped.replace(flipped.find(R"("object_id":"in_1","state":"true")"), 33, R"("object_id":"in_1","state":"false")");
+  flipped.replace(flipped.find(R"("object_id":"relay_1","state":"true")"), 36,
+                  R"("object_id":"relay_1","state":"false")");
+  Reply reply = this->post("save", flipped);
+  ASSERT_EQ(reply.code, 200) << reply.body;
+  EXPECT_EQ(reply.message(), "Automation updated");
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id)).body, flipped);
+  EXPECT_TRUE(entities().relay1.state);
+  entities().relay1.publish_state(false);
+}
+
+TEST_F(Editor, SaveRefusesAConditionTriggerWithNoCondition) {
+  static const char *const BARE =
+      R"({"name":"Bare","triggers":[{"source":"condition"}],"actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}]})";
+  Reply reply = this->post("save", BARE);
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "Trigger 1: no condition to watch");
+  EXPECT_TRUE(this->files().empty());
+
+  const uint32_t id = this->create(PUMP);
+  ASSERT_GT(id, 0u);
+  std::string stripped = BARE;
+  stripped.replace(1, 0, "\"id\":" + std::to_string(id) + ",");
+  reply = this->post("save", stripped);
+  EXPECT_EQ(reply.code, 400);
+  EXPECT_EQ(reply.error(), "Trigger 1: no condition to watch");
+  EXPECT_EQ(this->get("get?id=" + std::to_string(id))["name"].as<std::string>(), "Pump");
+  entities().relay1.publish_state(false);
 }
 
 // --- run now ---
@@ -467,6 +1053,28 @@ TEST_F(Editor, RunPlaysTheActionsWhateverTheConditionAndTheListSaysSo) {
   EXPECT_EQ(reply.code, 409);
   EXPECT_EQ(reply.error(), "Automation is already running");
   EXPECT_EQ(this->get("list")["automations"][0]["last_run_s"].as<int>(), 65);
+}
+
+// A rule that follows its condition runs the branch the condition gives now, not its actions.
+TEST_F(Editor, RunPlaysTheBranchAConditionRuleFollows) {
+  entities().in1.publish_state(false);
+  const uint32_t id = this->create(
+      R"({"name":"Follow In 1","triggers":[{"source":"condition"}],"condition":{"type":"input","object_id":"in_1"},)"
+      R"("actions":[{"source":"switch","type":"turn_on","object_id":"relay_1"}],)"
+      R"("else_actions":[{"source":"switch","type":"turn_off","object_id":"relay_1"}]})");
+  ASSERT_GT(id, 0u);
+  const std::string run = "run?id=" + std::to_string(id);
+  entities().relay1.publish_state(true);  // moved from elsewhere
+  ASSERT_EQ(this->post(run).code, 200);
+  EXPECT_FALSE(entities().relay1.state);
+
+  entities().in1.publish_state(true);
+  EXPECT_TRUE(entities().relay1.state);
+  entities().relay1.publish_state(false);
+  ASSERT_EQ(this->post(run).code, 200);
+  EXPECT_TRUE(entities().relay1.state);
+  entities().in1.publish_state(false);
+  entities().relay1.publish_state(false);
 }
 
 TEST_F(Editor, ARunThatEndsAtOnceIsNotRunningButHasRun) {

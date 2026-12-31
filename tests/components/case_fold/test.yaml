@@ -2,10 +2,12 @@
 # The harness main.cpp replaces the generated one, so nothing declared here is ever set up:
 # the block exists to get the sources compiled. The cases hold the table to fold_cases.tsv,
 # which the dashboard holds its own copy to as well.
+packages:
+  googletest: !include ../../harness/googletest.yaml
+
 esphome:
   name: case-fold-test
   includes: [../../harness/main.cpp, ../../harness/environment.cpp, cases]
-  libraries: ["google/googletest@^1.15.2"]
   platformio_options:
     build_type: debug
     build_unflags: [-Os]

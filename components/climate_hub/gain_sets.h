@@ -110,7 +110,10 @@ class LineReader {
 
 /// The highest `n` in the file, of a set or of any line that carries one, 0 for none: the next
 /// set takes the one after.
-uint32_t max_gain_set_n(const std::string &path);
+/// False when the file is there and will not open, or a line could not be read, the heap having no
+/// room for it or the read failing: `max` is then no number to count on. No file is true with 0.
+bool max_gain_set_n(const std::string &path, uint32_t *max,
+                    ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 
 /// The first set with `n`; false when there is none.
 bool find_gain_set(const std::string &path, uint32_t n, GainSet *out);
@@ -123,7 +126,10 @@ enum class GainSetRewrite : uint8_t { DONE, NOT_FOUND, FAILED };
 /// Writes the file again beside itself and renames it over the old one, without the set `n`, or
 /// with `name` as its name: every other line as it was, one that is no set too. A removed set
 /// whose number was the highest leaves a line that keeps it. `changed` gets the set as it is now.
-GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed);
+/// FAILED leaves the file as it was: a write that fails, a heap with no room to read a line or to
+/// take the name, or a name that would take its line past GAIN_SET_LINE_MAX_BYTES.
+GainSetRewrite rewrite_gain_sets(const std::string &path, uint32_t n, const std::string *name, GainSet *changed,
+                                 ArduinoJson::Allocator *allocator = ArduinoJson::detail::DefaultAllocator::instance());
 
 /// A thermostat's sets, one at a time in file order, for a listing on the web server's task. The
 /// hub counts the open ones in `open` and writes nothing to the file while there are any.

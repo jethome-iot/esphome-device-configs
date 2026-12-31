@@ -11,6 +11,9 @@ esp32:
       CONFIG_COMPILER_OPTIMIZATION_SPEED: y
       CONFIG_D0WD_PSRAM_CLK_IO: '6'
       CONFIG_LWIP_SNTP_MAX_SERVERS: '3'
+      CONFIG_MQTT_USE_CUSTOM_CONFIG: y
+      CONFIG_MQTT_BUFFER_SIZE: '2304'
+      CONFIG_MBEDTLS_DYNAMIC_BUFFER: y
     advanced:
       loop_task_stack_size: 12288
 psram:
@@ -49,11 +52,21 @@ script:
       - lambda: |-
           // The partition is wiped at the next boot; the record has to outlive
           // the preferences erase, which takes all of NVS.
-          global_preferences->reset();
-          if (!id(user_storage)->request_format()) {
-            ESP_LOGE("factory_reset", "The user partition was not wiped and will not be");
+          auto wipe = []() {
+            global_preferences->reset();
+            if (!id(user_storage)->request_format()) {
+              ESP_LOGE("factory_reset", "The user partition was not wiped and will not be");
+            }
+            App.safe_reboot();
+          };
+          #ifdef USE_MQTT_CONFIG
+          // Its Home Assistant entries leave the broker while the settings naming it exist.
+          if (mqtt_config::global_mqtt_config != nullptr) {
+            mqtt_config::global_mqtt_config->before_factory_reset(wipe);
+            return;
           }
-          App.safe_reboot();
+          #endif
+          wipe();
   - id: fn_factory_reset
     then:
       - logger.log:
@@ -142,6 +155,41 @@ script:
           id(display_off_s) = 0;
           if (id(display1).get_active_page() == id(blank_page)) {
             id(display1).show_page(id(main_page));
+          }
+  - id: board_page_show
+    then:
+      - lambda: |-
+          id(status_relay_sel) = 0;
+          id(status_temp_scroll) = 0;
+          id(display1).show_page(id(status_page));
+  - id: board_page_key
+    parameters:
+      button: string
+    then:
+      - lambda: |-
+          if (id(display1).get_active_page() != id(status_page))
+            return;
+          const int n = id(relays).size();
+          if (button == "up" || button == "down") {
+            id(status_temp_scroll) += button == "up" ? -1 : 1;
+            id(display1).update();
+          } else if ((button == "left" || button == "right") && n > 0) {
+            id(status_relay_sel) = (id(status_relay_sel) + (button == "left" ? n - 1 : 1)) % n;
+            id(display1).update();
+          } else if (button == "center") {
+            const int sel = id(status_relay_sel);
+            if (sel >= 0 && sel < n) {
+              // A relay a thermostat drives is the thermostat's: the press only logs whose it is.
+              auto *relay = id(relays)[sel];
+              const std::string holder = switch_hold::holder(relay);
+              if (holder.empty()) {
+                relay->toggle();
+              } else {
+                ESP_LOGI("status_page", "'%s' left alone: thermostat '%s' drives it", LOG_STR_ARG(relay->get_log_name()),
+                         holder.c_str());
+              }
+              id(display1).update();
+            }
           }
 esphome:
   on_boot:
@@ -854,6 +902,42 @@ esphome:
           id(esphome_ota_allowed).turn_off();
         }
         #endif
+    - lambda: |-
+        const uint32_t bit = 1u << 1;
+        bool stale = false;
+        for (const auto &doc : id(climates)->store().all()) {
+          const auto *runtime = id(climates)->runtime(doc->id);
+          if (runtime != nullptr && runtime->fault() == climate_hub::HubFault::SENSOR_STALE) {
+            stale = true;
+            break;
+          }
+        }
+        if (stale)
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+    - lambda: |-
+        const uint32_t bit = 1u << 1;
+        if (id(mqtt_settings)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
+    - lambda: |-
+        const uint32_t bit = 1u << 2;
+        if (id(mqtt_subs)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
+    - lambda: |-
+        const uint32_t bit = 1u << 0;
+        if (id(temps)->status_has_warning())
+          id(sensor_fault_bits) |= bit;
+        else
+          id(sensor_fault_bits) &= ~bit;
+        if (id(temps)->reboot_required())
+          id(reboot_reason_bits) |= bit;
+        else
+          id(reboot_reason_bits) &= ~bit;
   name: ${name}
   name_add_mac_suffix: true
   friendly_name: ${friendly_name}
@@ -952,8 +1036,57 @@ switch:
       number: 5
       mode:
         output: true
+  - platform: template
+    name: Modbus TCP
+    id: modbus_tcp_enabled
+    icon: mdi:lan-connect
+    web_server:
+      sorting_group_id: group_modbus_tcp
+      sorting_weight: 1
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: id(modbus_tcp_server).set_enabled(true);
+    turn_off_action:
+      - lambda: id(modbus_tcp_server).set_enabled(false);
+  - id: !extend 'esphome_ota_allowed'
+    state_topic: null
 preferences:
   flash_write_interval: 5s
+globals:
+  - id: sensor_fault_bits
+    type: uint32_t
+    initial_value: '0'
+  - id: reboot_reason_bits
+    type: uint32_t
+    initial_value: '0'
+  - id: relays
+    type: std::vector<switch_::Switch *>
+  - id: inputs
+    type: std::vector<binary_sensor::BinarySensor *>
+  - id: display_off_threshold_s
+    type: uint32_t
+  - id: display_off_s
+    type: uint32_t
+  - id: modbus_bus_applied
+    type: bool
+    initial_value: 'false'
+  - id: network_mode_applied
+    type: bool
+    initial_value: 'false'
+  - id: ap_was_active
+    type: bool
+    initial_value: 'false'
+  - id: stored_timezone
+    type: esphome::time::ParsedTimezone
+    restore_value: true
+  - id: status_relay_sel
+    type: int
+    initial_value: '0'
+  - id: status_temp_scroll
+    type: int
+    initial_value: '0'
 external_components:
   - source:
       type: git
@@ -979,6 +1112,7 @@ external_components:
     components:
       - web_automation_editor
       - web_origin_guard
+      - chunk_writer
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
@@ -998,6 +1132,7 @@ external_components:
       - web_climate_editor
       - web_origin_guard
       - loop_job
+      - chunk_writer
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
@@ -1038,6 +1173,29 @@ external_components:
       ref: master
       path: components
     components:
+      - modbus_tcp
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs.git
+      ref: master
+      path: components
+    components:
+      - mqtt
+      - mqtt_config
+      - switch_hold
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs.git
+      ref: master
+      path: components
+    components:
+      - mqtt_subscriptions
+  - source:
+      type: git
+      url: https://github.com/jethome-iot/esphome-device-configs.git
+      ref: master
+      path: components
+    components:
       - ntp_servers
       - timezone_settings
   - source:
@@ -1049,6 +1207,7 @@ external_components:
       - web_schedule_editor
       - web_origin_guard
       - loop_job
+      - chunk_writer
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
@@ -1101,6 +1260,7 @@ external_components:
       - web_origin_guard
       - loop_job
       - firmware_rollback
+      - chunk_writer
   - source:
       type: git
       url: https://github.com/jethome-iot/esphome-device-configs.git
@@ -1123,35 +1283,41 @@ i2c_eeprom:
     size: 64KB
     address: 84
 jethome_board_info:
-  id: board_info
-  eeprom_id: eeprom_cpu
+  - id: board_info
+    eeprom_id: eeprom_cpu
 logger:
   level: debug
 web_server:
   port: 80
   version: 3
   sorting_groups:
-    - id: group_relays
-      name: Relays
-      sorting_weight: 10
-    - id: group_inputs
-      name: Inputs
-      sorting_weight: 20
-    - id: group_temperature
-      name: Temperature
-      sorting_weight: 30
-    - id: group_climate
-      name: Climate
-      sorting_weight: 35
-    - id: group_modbus
-      name: Modbus
-      sorting_weight: 40
     - id: group_network
       name: Network
       sorting_weight: 50
     - id: group_system
       name: System
       sorting_weight: 60
+    - id: group_relays
+      name: Relays
+      sorting_weight: 10
+    - id: group_inputs
+      name: Inputs
+      sorting_weight: 20
+    - id: group_climate
+      name: Climate
+      sorting_weight: 35
+    - id: group_modbus
+      name: Modbus
+      sorting_weight: 40
+    - id: group_modbus_tcp
+      name: Modbus TCP
+      sorting_weight: 45
+    - id: group_mqtt
+      name: MQTT
+      sorting_weight: 37
+    - id: group_temperature
+      name: Temperature
+      sorting_weight: 30
   auth:
     type: digest
     username: admin
@@ -1310,7 +1476,7 @@ binary_sensor:
   - platform: template
     id: reboot_required
     internal: true
-    lambda: return id(temps)->reboot_required();
+    lambda: return id(reboot_reason_bits) != 0;
   - platform: gpio
     name: UP
     id: up_button_id
@@ -1324,9 +1490,8 @@ binary_sensor:
       - lambda: |-
           if (id(display_menu).is_active()) {
             id(display_menu).up();
-          } else if (id(display1).get_active_page() == id(status_page)) {
-            id(status_temp_scroll)--;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("up");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1342,9 +1507,8 @@ binary_sensor:
       - lambda: |-
           if (id(display_menu).is_active()) {
             id(display_menu).down();
-          } else if (id(display1).get_active_page() == id(status_page)) {
-            id(status_temp_scroll)++;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("down");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1362,13 +1526,9 @@ binary_sensor:
           if (id(display_menu).is_active()) {
             id(display_menu).left();
           } else if (page == id(main_page) || page == id(blank_page)) {
-            id(status_relay_sel) = 0;
-            id(status_temp_scroll) = 0;
-            id(display1).show_page(id(status_page));
-          } else if (page == id(status_page) && !id(relays).empty()) {
-            int n = id(relays).size();
-            id(status_relay_sel) = (id(status_relay_sel) + n - 1) % n;
-            id(display1).update();
+            id(board_page_show)->execute();
+          } else {
+            id(board_page_key)->execute("left");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1387,10 +1547,8 @@ binary_sensor:
             id(display_menu).right();
           } else if (page == id(main_page) || page == id(blank_page)) {
             id(display1).show_page(id(time_page));
-          } else if (page == id(status_page) && !id(relays).empty()) {
-            int n = id(relays).size();
-            id(status_relay_sel) = (id(status_relay_sel) + 1) % n;
-            id(display1).update();
+          } else {
+            id(board_page_key)->execute("right");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1409,20 +1567,8 @@ binary_sensor:
             id(display_menu).enter();
           } else if (page == id(main_page)) {
             id(display_menu).show_main();
-          } else if (page == id(status_page)) {
-            int sel = id(status_relay_sel);
-            if (sel >= 0 && sel < (int) id(relays).size()) {
-              // A relay a thermostat drives is the thermostat's: the press only logs whose it is.
-              auto *relay = id(relays)[sel];
-              const std::string holder = switch_hold::holder(relay);
-              if (holder.empty()) {
-                relay->toggle();
-              } else {
-                ESP_LOGI("status_page", "'%s' left alone: thermostat '%s' drives it", LOG_STR_ARG(relay->get_log_name()),
-                         holder.c_str());
-              }
-              id(display1).update();
-            }
+          } else {
+            id(board_page_key)->execute("center");
           }
       - script.execute: check_blank_page
   - platform: gpio
@@ -1503,14 +1649,8 @@ status_indicator:
           time: 1min
           condition:
             lambda: |-
-              if (id(temps)->status_has_warning() || id(pcb_temp)->status_has_warning())
-                return true;
-              for (const auto &doc : id(climates)->store().all()) {
-                const auto *runtime = id(climates)->runtime(doc->id);
-                if (runtime != nullptr && runtime->fault() == climate_hub::HubFault::SENSOR_STALE)
-                  return true;
-              }
-              return false;
+              // The features' sensors through their bits in the CPU package's flags.
+              return id(sensor_fault_bits) != 0 || id(pcb_temp)->status_has_warning();
       count: 3
       on_time: 250ms
       off_time: 350ms
@@ -1585,33 +1725,6 @@ one_wire:
     id: one_wire_bus
     address: 24
     active_pullup: true
-globals:
-  - id: relays
-    type: std::vector<switch_::Switch *>
-  - id: inputs
-    type: std::vector<binary_sensor::BinarySensor *>
-  - id: display_off_threshold_s
-    type: uint32_t
-  - id: display_off_s
-    type: uint32_t
-  - id: modbus_bus_applied
-    type: bool
-    initial_value: 'false'
-  - id: network_mode_applied
-    type: bool
-    initial_value: 'false'
-  - id: ap_was_active
-    type: bool
-    initial_value: 'false'
-  - id: stored_timezone
-    type: esphome::time::ParsedTimezone
-    restore_value: true
-  - id: status_relay_sel
-    type: int
-    initial_value: '0'
-  - id: status_temp_scroll
-    type: int
-    initial_value: '0'
 web_automation_editor: null
 automations:
   id: automations_engine
@@ -1708,6 +1821,14 @@ select:
             lambda: return id(modbus_bus_applied);
           then:
             - script.execute: apply_modbus_bus
+  - id: !extend 'network_mode'
+    state_topic: null
+  - id: !extend 'modbus_baud_rate'
+    state_topic: null
+  - id: !extend 'modbus_parity'
+    state_topic: null
+  - id: !extend 'modbus_stop_bits'
+    state_topic: null
   - platform: template
     name: Network mode
     id: network_mode
@@ -1783,6 +1904,40 @@ number:
     step: 1
     on_value:
       - lambda: id(modbus_server1).set_address((uint8_t) x);
+  - platform: template
+    name: Modbus TCP port
+    id: modbus_tcp_port
+    web_server:
+      sorting_group_id: group_modbus_tcp
+      sorting_weight: 2
+    entity_category: config
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 502
+    min_value: 1
+    max_value: 65535
+    step: 1
+    on_value:
+      - lambda: id(modbus_tcp_server).set_port((uint16_t) x);
+  - platform: template
+    name: Modbus TCP unit ID
+    id: modbus_tcp_unit_id
+    web_server:
+      sorting_group_id: group_modbus_tcp
+      sorting_weight: 3
+    entity_category: config
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 1
+    min_value: 1
+    max_value: 247
+    step: 1
+    on_value:
+      - lambda: id(modbus_tcp_server).set_unit_id((uint8_t) x);
+  - id: !extend 'modbus_address'
+    state_topic: null
 modbus_server:
   - id: modbus_server1
     modbus_id: modbus_bus
@@ -1980,6 +2135,31 @@ modbus_map:
       scale: 0.1
       unit: °C
       no_value: 32768
+modbus_tcp:
+  id: modbus_tcp_server
+  modbus_server_id: modbus_server1
+mqtt:
+  id: mqtt_client
+  broker: ''
+  enable_on_boot: false
+  reboot_timeout: 0s
+  clean_session: true
+  discovery: true
+  discovery_retain: true
+  discovery_unique_id_generator: mac
+  discover_ip: false
+  log_topic: null
+  idf_send_async: true
+  max_payload_size: 2048
+mqtt_config:
+  id: mqtt_settings
+mqtt_subscriptions:
+  id: mqtt_subs
+  storage: user_storage
+  max_slots: 16
+  web_server:
+    sorting_group_id: group_mqtt
+    sorting_weight: 1
 network:
   priority:
     - ethernet
@@ -2066,6 +2246,10 @@ dallas_scan:
   web_server:
     sorting_group_id: group_temperature
     sorting_weight: 1
+web_device_dashboard:
+  dallas_scan_id: temps
+  board_info_id: board_info
+  storage_id: user_storage
 uart:
   - id: jxm_uart1
     tx_pin: GPIO33
@@ -2085,10 +2269,6 @@ virtual_inputs:
     sorting_weight: 7
 web_auth:
   id: web_auth_credentials
-web_device_dashboard:
-  board_info_id: board_info
-  storage_id: user_storage
-  dallas_scan_id: temps
 web_file_browser:
   storage_id: user_storage
 display:
@@ -2099,7 +2279,7 @@ display:
         lambda: return;
   - platform: ssd1306_i2c
     id: display1
-    model: SH1106_128X64
+    model: ${display_model}
     address: 60
     update_interval: 200ms
     pages:
@@ -2261,37 +2441,14 @@ graphical_display_menu:
       - component.update: display1
   items:
     - type: menu
-      text: Relays
-      id: relays_menu
-    - type: menu
-      text: Inputs
-      id: inputs_menu
-    - type: menu
-      text: Temperatures
-      id: temperatures_menu
-      items:
-        - type: label
-          text: !lambda |-
-            auto *s = id(pcb_temp);
-            if (std::isnan(s->state))
-              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
-            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
-    - type: menu
-      text: Automations
-      id: automations_menu
-    - type: menu
-      text: Thermostats
-      id: thermostats_menu
-    - type: menu
-      text: Schedules
-      id: schedules_menu
-    - type: menu
       text: Info
       id: info_submenu
+      weight: 100
       items: null
     - type: menu
       text: Settings
       id: menu_settings_id
+      weight: 110
       items:
         - type: select
           text: Display off
@@ -2301,39 +2458,8 @@ graphical_display_menu:
           switch: esphome_ota_allowed
           weight: 10
         - type: menu
-          text: Modbus
-          weight: 10
-          items:
-            - type: number
-              text: Address
-              number: modbus_address
-              format: '%.0f'
-            - type: select
-              text: Baud rate
-              select: modbus_baud_rate
-            - type: select
-              text: Parity
-              select: modbus_parity
-            - type: select
-              text: Stop bits
-              select: modbus_stop_bits
-        - type: menu
-          text: Temp sensors
-          weight: 20
-          items:
-            - type: label
-              text: Forget all?
-            - type: command
-              text: Confirm
-              id: forget_temps_yes
-              on_value:
-                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
-                - script.execute:
-                    id: forget_temperatures
-                    slot: -1
-        - type: menu
           text: Forget HA
-          weight: 20
+          weight: 21
           on_leave:
             - lambda: id(forget_ha_yes)->set_text("Confirm");
           items:
@@ -2352,6 +2478,13 @@ graphical_display_menu:
                     // on the old key, so they go first.
                     if (id(api_server)->clear_noise_psk(false)) {
                       id(drop_api_clients).execute("Forget HA");
+                      #ifdef USE_MQTT_CONFIG
+                      // A running Home Assistant cleanup gets to finish first, as on Reboot device.
+                      if (mqtt_config::global_mqtt_config != nullptr) {
+                        mqtt_config::global_mqtt_config->after_cleanup(mqtt_config::CLEANUP_WAIT_MS, []() { App.safe_reboot(); });
+                        return;
+                      }
+                      #endif
                       App.safe_reboot();
                       return;
                     }
@@ -2375,7 +2508,15 @@ graphical_display_menu:
           text: Reboot device
           weight: 30
           on_value:
-            - lambda: App.safe_reboot();
+            - lambda: |-
+                #ifdef USE_MQTT_CONFIG
+                // A running Home Assistant cleanup gets to finish first.
+                if (mqtt_config::global_mqtt_config != nullptr) {
+                  mqtt_config::global_mqtt_config->after_cleanup(mqtt_config::CLEANUP_WAIT_MS, []() { App.safe_reboot(); });
+                  return;
+                }
+                #endif
+                App.safe_reboot();
     - id: !extend 'info_submenu'
       items:
         - type: label
@@ -2416,7 +2557,7 @@ graphical_display_menu:
           select: network_mode
         - type: menu
           text: Reset WiFi creds
-          weight: 20
+          weight: 22
           items:
             - type: label
               text: Reset?
@@ -2452,6 +2593,72 @@ graphical_display_menu:
             const panel_text::HasGlyph has = [font](uint32_t code_point) { return font->find_glyph(code_point) != nullptr; };
             const std::string zone = panel_text::panel_safe(id(device_timezone).zone_label(), 4 * ROW, has);
             return " " + panel_text::panel_fit(zone, ROW - 1);
+    - type: menu
+      text: Relays
+      id: relays_menu
+      weight: 10
+    - type: menu
+      text: Inputs
+      id: inputs_menu
+      weight: 20
+    - type: menu
+      text: Temperatures
+      id: temperatures_menu
+      weight: 30
+      items:
+        - type: label
+          text: !lambda |-
+            auto *s = id(pcb_temp);
+            if (std::isnan(s->state))
+              return str_sprintf("%s: --", s->get_name_progmem().ram_ref().c_str());
+            return str_sprintf("%s: %.1f°C", s->get_name_progmem().ram_ref().c_str(), s->state);
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Temp sensors
+          weight: 20
+          items:
+            - type: label
+              text: Forget all?
+            - type: command
+              text: Confirm
+              id: forget_temps_yes
+              on_value:
+                - lambda: id(forget_temps_yes)->set_text("Confirm - OK");
+                - script.execute:
+                    id: forget_temperatures
+                    slot: -1
+    - type: menu
+      text: Automations
+      id: automations_menu
+      weight: 40
+    - type: menu
+      text: Thermostats
+      id: thermostats_menu
+      weight: 50
+    - type: menu
+      text: Schedules
+      id: schedules_menu
+      weight: 60
+    - id: !extend 'menu_settings_id'
+      items:
+        - type: menu
+          text: Modbus
+          weight: 11
+          items:
+            - type: number
+              text: Address
+              number: modbus_address
+              format: '%.0f'
+            - type: select
+              text: Baud rate
+              select: modbus_baud_rate
+            - type: select
+              text: Parity
+              select: modbus_parity
+            - type: select
+              text: Stop bits
+              select: modbus_stop_bits
 dashboard_import:
   package_import_url: github://jethome-iot/esphome-device-configs/dist/jxd-r6-e1eth-lcd.yaml@master
   import_full_config: true
@@ -2460,6 +2667,7 @@ substitutions:
   link_icon: 'id(ethernet_id).is_connected() ? id(icon_eth) : id(wifi_id).is_connected()
     || id(wifi_id).is_ap_active() ? id(icon_wifi) : (id(network_mode).active_index().value_or(0)
     == 2 ? id(icon_wifi_off) : id(icon_eth_off))'
+  display_model: SH1106_128X64
   name: jxd-r6-e1eth-lcd
   friendly_name: JXD-R6-E1ETH-LCD
   version: 1.0.0

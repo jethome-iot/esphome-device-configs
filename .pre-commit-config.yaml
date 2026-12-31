@@ -14,11 +14,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
-      # Generated files are the generators' business; the BDF fonts are upstream.
+      # Generated files are the generators' business; the BDF fonts are upstream, and so are the
+      # meter.cal vectors, whose bytes are what the suite tests.
       - id: end-of-file-fixer
-        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$)
+        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$|tests/components/meter_calibration/vectors/)
       - id: trailing-whitespace
-        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$)
+        exclude: ^(dist/|assets/|components/web_device_dashboard/dashboard_index\.h$|tests/components/meter_calibration/vectors/)
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.20.0
     hooks:
@@ -59,7 +60,7 @@ repos:
         name: regenerate dist/
         entry: python scripts/build-dist.py
         language: python
-        additional_dependencies: [esphome==2026.11.0]
+        additional_dependencies: [esphome==2026.11.3]
         pass_filenames: false
         files: ^(devices/|scripts/build-dist\.py)
 
@@ -69,7 +70,7 @@ repos:
         name: regenerate the dashboard's timezone table
         entry: python scripts/build-timezones.py
         language: python
-        additional_dependencies: [esphome==2026.11.0, tzdata==2026.6]
+        additional_dependencies: [esphome==2026.11.3, tzdata==2026.6]
         pass_filenames: false
         files: ^(scripts/build-timezones\.py|components/web_device_dashboard/client/device/timezones\.ts)$
 
@@ -89,6 +90,6 @@ repos:
         name: vendored components match the ESPHome pin
         entry: python scripts/vendored-diff.py --check
         language: python
-        additional_dependencies: [esphome==2026.11.0]
+        additional_dependencies: [esphome==2026.11.3]
         pass_filenames: false
         files: ^(components/|requirements\.txt$|scripts/vendored-diff\.py$)

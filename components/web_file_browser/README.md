@@ -49,8 +49,9 @@ that can reach the port. The configs in this repository set them, and
 [`web_auth`](../web_auth/README.md) lets the device replace the pair. Credentials alone do not
 settle it: a browser attaches them to whatever a page on another site makes it fetch, so every
 route here is also behind [`web_origin_guard`](../web_origin_guard/README.md), which answers
-`403` to a request whose `Origin` is not the `Host` it was sent to. Clients that send no
-`Origin` — `curl`, `scripts/device-files.py` — are unaffected.
+`403` to a request whose `Host` does not name the device or whose `Origin` is not that `Host`.
+Clients that send no `Origin` and reach the device by its IP, its name or a name under it —
+`curl`, `scripts/device-files.py` — are unaffected.
 
 ## REST
 
@@ -72,8 +73,9 @@ Fields are read from an urlencoded body first and from the query string second, 
 to a space. `list` and `info` answer bare JSON, `read` `{"success": true, "content"}` and
 `download` the file; every other success is `{"success": true, "message"}`, and every failure
 `{"success": false, "error"}` with a 400 — 404 when the path to read, download, delete, rename or
-copy does not exist, 405 with an `Allow` header for the wrong method. The same contract,
-machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
+copy does not exist, 405 with an `Allow` header for the wrong method, and 500 `Out of memory`
+when the device has no memory to answer a `list`, `read` or `download` (nothing was sent; a retry
+may work). The same contract, machine-readable: [openapi.yaml](openapi.yaml) (OpenAPI 3.1).
 
 `list`, `read` and `download` stream through a fixed 4 KB buffer and never hold a
 response-sized one, so `read`'s 1 MB ceiling is about the editor on the other end, not about the
@@ -83,7 +85,9 @@ the connection (`download`), so an incomplete answer cannot pass for a complete 
 the request. `delete` measures the tree first, so an over-deep tree is an error rather than a
 partial delete; `copy` does not measure it, so it copies down to the limit, fails there, and
 rolls the partial copy back — the destination is removed and the source is untouched. `mkdir` has
-no such limit, so a deeper tree can exist: it has to be removed in parts, deepest first.
+no such limit, so a deeper tree can exist: it has to be removed in parts, deepest first. A `copy`
+the device has no memory for answers 400 `Failed to copy`, with nothing left behind; a retry may
+work.
 
 JSON is UTF-8, so `read` and `list` answer U+FFFD for bytes of a file or a name that are not:
 what comes back is a valid JSON text, but not what is on the device, and saving it back through

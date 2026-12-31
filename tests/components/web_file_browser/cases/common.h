@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "esphome/core/application.h"
 #include "esphome/components/dir_storage/dir_storage.h"
 #include "esphome/components/web_file_browser/web_file_browser.h"
 
@@ -20,6 +21,22 @@ class TestStorage : public dir_storage::DirStorage {
   const char *get_filesystem_type() const override { return "TestFS"; }
 
   filesystem_storage_abstract::StorageInfo info{131072, 4096, 126976, true};
+};
+
+// The browser with its buffer seam taken: a short heap hands back no buffer, as RAMAllocator does.
+class TestBrowser : public WebFileBrowser {
+ public:
+  using WebFileBrowser::WebFileBrowser;
+  // The file copy alone: its route is the ESP-IDF server's, the copy itself runs on the host too.
+  using WebFileBrowser::copy_file_;
+  bool short_heap{false};
+
+ protected:
+  RAMUniquePtr<char[]> buffer_(size_t size) override {
+    if (this->short_heap)
+      return {};
+    return WebFileBrowser::buffer_(size);
+  }
 };
 
 // One answered request: whether a handler claimed it, and what it said.
@@ -36,6 +53,9 @@ struct Reply {
 class Browser : public ::testing::Test {
  protected:
   void SetUp() override {
+    // web_origin_guard serves a Host only when it names this device, as device.local does (#107).
+    static const bool named = (App.pre_setup("device", 6, "", 0), true);
+    (void) named;
     mkdir(".storage", 0755);
     char folder[] = ".storage/XXXXXX";
     ASSERT_NE(mkdtemp(folder), nullptr);
@@ -46,7 +66,7 @@ class Browser : public ::testing::Test {
     this->storage.set_base_path(std::string(cwd) + "/" + folder);
     this->storage.setup();
     ASSERT_TRUE(this->storage.is_mounted());
-    this->browser = std::make_unique<WebFileBrowser>(&this->base, &this->storage);
+    this->browser = std::make_unique<TestBrowser>(&this->base, &this->storage);
     this->browser->set_url_prefix("/files");
     this->browser->setup();
   }
@@ -137,7 +157,7 @@ class Browser : public ::testing::Test {
 
   TestStorage storage;
   web_server_base::WebServerBase base;
-  std::unique_ptr<WebFileBrowser> browser;
+  std::unique_ptr<TestBrowser> browser;
 };
 
 }  // namespace esphome::web_file_browser::testing

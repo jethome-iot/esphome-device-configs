@@ -22,10 +22,17 @@ export interface AutomationSummary {
 
 export interface AutomationListResponse {
   automations: AutomationSummary[]
+  /** The files the boot left on flash, for lack of memory or because their rule is past the
+   *  engine's limits, less those deleted or moved out of the folder since: their rules do not
+   *  run, and an add or a rename is refused (507) while any waits for memory. [] when none;
+   *  absent from older firmware. */
+  not_loaded?: string[]
 }
 
 export interface AutomationTrigger {
-  source?: string
+  // 'condition' carries no other field: it fires when the rule's condition
+  // changes, and a rule with it and no condition is refused.
+  source?: string // 'input' | 'switch' | 'temperature' | 'cron' | 'startup' | 'condition'
   type?: string
   object_id?: string
   threshold?: number
@@ -40,9 +47,9 @@ export interface AutomationTrigger {
 }
 
 export interface AutomationCondition {
-  type: string // 'input' | 'temperature' | 'and' | 'or' | 'xor'
+  type: string // 'input' | 'switch' | 'temperature' | 'and' | 'or' | 'xor'
   object_id?: string
-  state?: string
+  state?: string // 'true' | 'false', for 'input' and 'switch'
   temperature_type?: string
   threshold?: number
   min_threshold?: number
@@ -83,6 +90,7 @@ export interface AutomationAction {
 
 export interface AutomationConfig {
   id: number
+  /** At most 48 characters: the device cuts a longer one at boot; an export from before may hold one. */
   name: string
   enabled: boolean
   mode: string // 'single' | 'restart' | 'parallel'
@@ -100,7 +108,16 @@ export interface AutomationSaveResponse {
   success: boolean
   message?: string
   id?: number // present on create
+  /** On update: false when a rename left the old file whole, so the rule comes back under its old
+   *  name at the next boot. */
+  persisted?: boolean
   error?: string
+}
+
+/** POST /delete — `persisted` is false when the rule's file could be neither removed nor
+ *  blanked: the rule comes back at the next boot, and the message says so. */
+export interface AutomationDeleteResponse extends AutomationSaveResponse {
+  persisted: boolean
 }
 
 export interface AutomationEntityRef {
@@ -128,10 +145,14 @@ export interface AutomationSchema {
   conditions: Array<Record<string, unknown>>
   actions: Array<Record<string, unknown>>
   cron_presets: string[]
+  /** The most characters a rule's name may have, counted as characters. */
+  name_max_length: number
 }
 
 /** GET /export — every automation's full config; the file a client downloads and re-imports. */
 export interface AutomationExport {
   version: 1
   automations: AutomationConfig[]
+  /** The files the boot left on flash, whose rules are not in `automations`: as in the list. */
+  not_loaded?: string[]
 }

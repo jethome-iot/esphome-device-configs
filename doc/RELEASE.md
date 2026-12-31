@@ -114,7 +114,7 @@ slug and installs it over HTTPS. Three entities:
 
 | Entity | What it does |
 | --- | --- |
-| `Firmware update` | The version the server offers and the button that installs it; checks every 6 hours on its own |
+| `Firmware update` | The version the server offers and the button that installs it; checks on its own every 6 hours and, when the network comes up within a minute of boot, a minute after that |
 | `Firmware channel` | `release` or `nightly` — the channel the check reads, kept across reboots |
 | `Check for updates` | Checks now instead of waiting for the next poll; offline it does nothing |
 
@@ -124,7 +124,11 @@ name the device was imported under — and offers the `esp.ota` image of the sel
 channel whenever its version differs from the one the firmware was built with.
 Prereleases go to `nightly`, full releases to `release`; picking a channel the
 pipeline has never published to leaves the entity in an error state, with the
-channel the manifest lacked named in the log.
+channel the manifest lacked named in the log. A device the server has no manifest
+for at all (it answers 404), such as one whose firmware is not uploaded, reads as
+up to date with nothing to install, and its log says that nothing is published;
+ESPHome's HTTP client still logs that 404 as a failed request. Any other failure to
+fetch or read the manifest is an error.
 
 The display carries the same under **Settings → Firmware**: the running and the offered
 version, the channel, a check, an install behind a confirmation, and a rollback to the firmware

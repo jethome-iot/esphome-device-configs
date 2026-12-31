@@ -98,7 +98,7 @@ component: it would list the entities no thermostat is using.
 | `id`                 | Made from the name when the thermostat is created (`a-z`, `0-9`, single dashes, at most 48; `climate`, then `climate-2` and on, for a name with no Latin letter or digit; `New` gets `new-2`, since the dashboard opens a blank editor at `new`), or the one a restore brings, then never changes; the file is `<id>.json` |
 | `name`               | 1 to 48 characters in any script and at most 96 bytes of UTF-8, no control characters, neither `/` nor `\`, trimmed; also the climate entity's name |
 | `kind`               | `bang_bang` (the default) or `pid`                                         |
-| `sensor_id`          | The object id of a temperature sensor that reports °C, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets |
+| `sensor_id`          | The object id of a temperature sensor, `temp_1` for `Temp 1`; at most 120 characters, the longest an object id gets. An enabled thermostat runs only on one that reports °C and is no MQTT subscription |
 | `heat`, `cool`       | `relay_id`: the object id of a switch, `""` for a direction not used; at least one, not the same one twice, at most 120 characters |
 | `mode`               | `off`, `heat` or `cool`; a mode needs the relay it drives. A thermostat with both relays drives one at a time |
 | `last_on_mode`       | The mode `turn_on()` goes back to: `mode` while it is not `off`, otherwise the one it was in before, `heat` or `cool`. One the relays no longer serve, or none in the file, reads as `heat`, or `cool` for a cooling-only thermostat. The thermostat's state: `create()` starts it from `mode`, `update()` keeps it, `restore()` takes the document's |
@@ -112,7 +112,7 @@ Every number is clamped into its range, and a missing one takes its default: the
 defaults are the table in `param_table.cpp`. A document built in C++ and handed to `create()`,
 `update()` or `restore()` is clamped the same way. A document that breaks a rule above is refused
 whole with a sentence that says which. A thermostat that is to run is created, saved or enabled
-only when its sensor, if it is on the device, reports °C, and no other enabled thermostat names
+only when its sensor, if it is on the device, reports °C and is no MQTT subscription (#447), and no other enabled thermostat names
 its relays: neither a running one, which holds them, nor one that waits, which reserves them. A
 relay it holds already is never refused. One whose sensor or a relay is not on the device is
 saved or enabled all the same, and waits as it would at boot, with a `warning` that names what
@@ -270,8 +270,10 @@ held whole in RAM:
 
 - A calibration that succeeds adds one. `add_gain_set()` adds the gains a relay has,
   `derive_gain_set()` another rule's gains for a set's Ku and Pu, both refused with 507 when the
-  storage reports less than 64 KiB free; a calibration then adds none, logs why, and still writes
-  its gains into the thermostat.
+  storage reports less than 64 KiB free, and with 500 when the file is there but cannot be read to
+  its end (a heap with no room for a line, a read that fails), since the next number could be
+  one the file already gives; a calibration then adds none, logs why, and still writes its gains
+  into the thermostat.
 - `apply_gain_set()` writes a set's gains, held in their ranges, as its relay's and moves the
   `revision` on, as a calibration does: a Save read before is refused. A running PID goes on as
   after a Save, keeping what it learnt. Refused with 409 while the thermostat calibrates, for a
@@ -279,14 +281,16 @@ held whole in RAM:
 - A rename or a delete writes the file again beside itself and renames it over the old one.
   Every line that is no set, a hand edit's, one a newer firmware wrote or one a power cut tore,
   is kept as it is, and a renamed set's line keeps its other keys. A new set goes on a line of
-  its own after a torn one.
+  its own after a torn one. Either is refused with 500, the file left as it was, when a line
+  cannot be read or the new name would take its line past 1 KiB.
 - The thermostat's `remove()` deletes the file; `create()` deletes one a thermostat with that id
   left behind, and `restore()` keeps it, so a backup's sets file written back before the restore
   is the thermostat's again. The boot never reads the folder, and leaves the file of a
   thermostat it refused alone.
 - While a listing reads the file on another task, nothing is written to it: a new set waits in
-  RAM until the reader is closed, and is written at shutdown at the latest, and a rename or a
-  delete is refused with 503.
+  RAM until the reader is closed and is written then, at shutdown at the latest, and a rename or
+  a delete is refused with 503. A waiting set goes with its thermostat when that is removed
+  first, and one that cannot be written when its turn comes is logged and dropped.
 
 ## Relays
 
@@ -430,7 +434,7 @@ got to it.
 - `claimed_by(relay_object_id)`: the id of the running thermostat holding it, or `""`;
   `holder_of(sw)`: its name, which `switch_hold::holder(sw)` answers with
 - `sensor_reading(sensor_object_id)`: what a sensor reads now, `NaN` without a finite reading
-  in °C
+  in °C or for an MQTT subscription
 - `create(draft)`, `update(id, doc, revision)`, `restore(doc)`, `remove(id)`,
   `set_enabled(id, enabled, take_over)`, `set_setpoint(id, value)`, `apply_preset(id, key)`,
   `turn_off(id)`, `turn_on(id)`, `start_autotune(id, direction, rule)`, `cancel_autotune(id)`:

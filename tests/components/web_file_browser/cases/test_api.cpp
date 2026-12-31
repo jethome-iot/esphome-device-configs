@@ -116,4 +116,20 @@ TEST_F(Browser, RefusesAnUploadOutsideTheMount) {
   EXPECT_FALSE(this->exists(this->base_path() + "/../escape.txt"));
 }
 
+// A heap that cannot spare the copy's buffer fails the copy before the destination is created:
+// nothing is left behind, and the source is as it was.
+TEST_F(Browser, ACopyTheHeapCannotHoldLeavesNothingBehind) {
+  this->write_file("notes.txt", "hello");
+  const std::string src = this->base_path() + "/notes.txt";
+  const std::string dst = this->base_path() + "/copy.txt";
+  this->browser->short_heap = true;
+  EXPECT_FALSE(this->browser->copy_file_(src, dst));
+  EXPECT_FALSE(this->exists(dst));
+  EXPECT_EQ(this->contents(src), "hello");
+
+  this->browser->short_heap = false;
+  EXPECT_TRUE(this->browser->copy_file_(src, dst));
+  EXPECT_EQ(this->contents(dst), "hello");
+}
+
 }  // namespace esphome::web_file_browser::testing

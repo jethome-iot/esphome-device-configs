@@ -12,6 +12,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/climate_hub/climate_hub.h"
 #include "esphome/components/dir_storage/dir_storage.h"
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/web_automation_editor/web_automation_editor.h"
@@ -19,6 +20,20 @@
 #include "esphome/core/helpers.h"
 
 namespace esphome::web_automation_editor::testing {
+
+// The warnings the process logs. Registered once: the logger keeps its listeners.
+inline std::vector<std::string> &warnings() {
+  static std::vector<std::string> *lines = [] {
+    auto *all = new std::vector<std::string>();
+    logger::global_logger->add_log_callback(
+        all, [](void *self, uint8_t level, const char *, const char *message, size_t len) {
+          if (level == ESPHOME_LOG_LEVEL_WARN)
+            static_cast<std::vector<std::string> *>(self)->emplace_back(message, len);
+        });
+    return all;
+  }();
+  return *lines;
+}
 
 class FakeSwitch : public switch_::Switch {
  protected:
@@ -60,6 +75,26 @@ class TestEngine : public automations::AutomationStorage {
   void forget() {
     this->automations_.clear();
     this->config_storage_.clear();
+    this->left_on_flash_.clear();
+    this->past_limits_.clear();
+    this->undeletable.clear();
+    this->heap = nullptr;
+  }
+  // The internal heap the engine sees, when set; the host's has no end otherwise.
+  std::function<automations::HeapRoom()> heap;
+  automations::HeapRoom heap_() const override { return this->heap ? this->heap() : AutomationStorage::heap_(); }
+  // What a boot short of heap leaves of a file: its name, the file unread.
+  void leave_on_flash(const std::string &filename) { this->left_on_flash_.push_back(filename); }
+  // What a boot leaves of a file whose rule is past the limits: its name, the file as it was.
+  void leave_past_the_limits(const std::string &filename) { this->past_limits_.push_back(filename); }
+  // Rule files the flash refuses to unlink, by basename, as a full or failing partition does.
+  std::vector<std::string> undeletable;
+  // A rule read from its file as a boot reads it, past the checks a save makes: one an older
+  // firmware wrote.
+  void load_file(const std::string &path) {
+    ASSERT_TRUE(this->load_automation_from_file_(path)) << path;
+    automations::AutomationConfig *config = this->config_storage_.get_config(this->config_storage_.size() - 1);
+    this->automations_.push_back(automations::RuntimeAutomation::build(this, *config, &config->build_error));
   }
 
   // A host build has one task, so every job runs inline and a handler that read the list where
@@ -71,14 +106,30 @@ class TestEngine : public automations::AutomationStorage {
   bool loop_busy{false};
   // The clock a run's start is stamped on, moved by the test.
   uint64_t uptime{0};
+  // Called with the job's number before it runs: what the loop task did between two jobs.
+  std::function<void(int)> before_job;
 
   bool run_on_loop(std::function<bool()> &&job) override {
     this->jobs++;
+    if (this->before_job)
+      this->before_job(this->jobs);
     if (this->loop_busy)
       return false;
     return automations::AutomationStorage::run_on_loop(std::move(job));
   }
   uint64_t uptime_ms() const override { return this->uptime; }
+  // The startup event setup() defers.
+  void startup() { this->startup_(); }
+
+ protected:
+  bool remove_file_(const std::string &filepath) override {
+    for (const std::string &name : this->undeletable) {
+      if (filepath.size() > name.size() &&
+          filepath.compare(filepath.size() - name.size() - 1, name.size() + 1, "/" + name) == 0)
+        return false;
+    }
+    return AutomationStorage::remove_file_(filepath);
+  }
 };
 
 // The hub, its loop jobs counted and refused at will, as TestEngine's are.
@@ -137,14 +188,19 @@ inline std::string add_thermostat(const char *name) {
   return created.id;
 }
 
-// The editor with the reboot held back: App.safe_reboot() would end the process.
+// The editor with the reboot held back: App.safe_reboot() would end the process. `allocator`, when
+// set, is what the body and its parse draw on.
 class TestEditor : public WebAutomationEditor {
  public:
   using WebAutomationEditor::WebAutomationEditor;
   int reboots{0};
+  ArduinoJson::Allocator *allocator{nullptr};
 
  protected:
   void reboot_() override { this->reboots++; }
+  ArduinoJson::Allocator *json_allocator_() const override {
+    return this->allocator != nullptr ? this->allocator : WebAutomationEditor::json_allocator_();
+  }
 };
 
 // One answered request: whether a handler claimed it, and what it said.
@@ -170,6 +226,9 @@ static const char *const FAN =
 class Editor : public ::testing::Test {
  protected:
   void SetUp() override {
+    // web_origin_guard serves a Host only when it names this device, as device.local does (#107).
+    static const bool named = (App.pre_setup("device", 6, "", 0), true);
+    (void) named;
     entities();
     hub();
     hub().jobs = 0;
@@ -182,11 +241,14 @@ class Editor : public ::testing::Test {
     this->engine->set_storage(&this->backend);
     this->engine->setup();
     ASSERT_FALSE(this->engine->is_failed());
+    // The device has booted: a request arrives long after the startup event.
+    this->engine->startup();
     this->editor = std::make_unique<TestEditor>(&this->base, this->engine);
     this->editor->setup();
   }
 
   void TearDown() override {
+    chmod(this->rules().c_str(), 0755);
     this->engine->forget();
     hub().loop_busy = false;
     std::vector<std::string> ids;

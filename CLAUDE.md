@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ESPHome configurations for JetHome JXD devices. A device is a thin YAML under `devices/` that
 lists packages; the logic is C++ lambdas inside those packages and the external components
-under `components/`; `scripts/` holds the Python tooling. ESPHome is pinned to 2026.11.0. CI
+under `components/`; `scripts/` holds the Python tooling. ESPHome is pinned to 2026.11.3. CI
 compiles every firmware in `firmwares.yaml`, runs the test suites in `tests/`, checks the
 generated files and runs the pre-commit hooks.
 
@@ -27,6 +27,7 @@ generated files and runs the pre-commit hooks.
 | change what a relay or an input remembers across reboots | [doc/ENTITY_SETTINGS.md](doc/ENTITY_SETTINGS.md) |
 | touch the virtual inputs: their delays, their file or their HTTP API | [doc/ENTITY_SETTINGS.md](doc/ENTITY_SETTINGS.md#virtual-inputs), [components/virtual_inputs/README.md](components/virtual_inputs/README.md) |
 | change WiFi provisioning | [doc/WIFI_SETUP.md](doc/WIFI_SETUP.md) |
+| set up MQTT or its subscription slots, or change what an entity exposes over MQTT | [doc/MQTT.md](doc/MQTT.md), [components/mqtt_subscriptions/README.md](components/mqtt_subscriptions/README.md) |
 
 The tree itself is in the README, "Repository Layout".
 

@@ -46,13 +46,17 @@ which the script activates itself.
 `<device>` is the bare name of a config under `devices/<family>/`, e.g. `jxd-r6-e1eth-lcd`.
 
 Options: `--http-port` (default 8080), `--api-port` (6053), `--ota-port` (3232),
-`--psram 2M|4M|none`, `--eeprom <file>` (below), `--no-wdt`, `--daemon`, `--wait-http <sec>`. Exit an interactive session
-with `Ctrl-A x`. Each instance holds all three forwarded ports, so a second one needs its own
-trio — a clash is caught before QEMU starts and names the port:
+`--modbus-port` (5020, to the device's Modbus TCP port 502), `--psram 2M|4M|none`, `--eeprom <file>`
+(below), `--no-wdt`, `--daemon`, `--wait-http <sec>`. Exit an interactive session with `Ctrl-A x`.
+Each instance holds all four forwarded ports, so a second one needs its own set — a clash is caught
+before QEMU starts and names the port:
 
 ```bash
-./scripts/qemu.sh run <device> --http-port 8091 --api-port 6064 --ota-port 3243 --daemon
+./scripts/qemu.sh run <device> --http-port 8091 --api-port 6064 --ota-port 3243 --modbus-port 5031 --daemon
 ```
+
+Modbus TCP is off until the `Modbus TCP` switch is turned on, and the forward follows port 502 only:
+a device moved to another port is out of reach through it.
 
 ### Stop what you started
 
@@ -91,15 +95,19 @@ its own build directory instead of forcing a full ESP-IDF rebuild on every switc
 
 ESP-IDF's own messages are compiled out below `ERROR` by default. To see driver-level detail while
 diagnosing an emulation problem, add `esp32: framework: log_level: DEBUG` to the overlay; ESPHome's
-`logger: logs: esp-idf:` cannot bring them back on its own.
+`logger: logs: esp-idf:` cannot bring them back on its own. At that level a burst of lines can
+reset the emulated device with `Interrupt wdt timeout` in the UART interrupt, so turn it back down
+once the detail is caught; hardware has not shown this.
 
-The board overlays in `packages/qemu/` replace what hangs off the I2C expanders, pulled in per
-device by `packages/qemu/qemu-<device>.yaml`, together with a room for the thermostats:
+The board overlays in `packages/qemu/` replace what hangs off the I2C expanders. Each device's
+`packages/qemu/qemu-<device>.yaml` pulls in the ones it needs, the R6's with a room for the
+thermostats, and stands in itself for what else the emulator lacks, as the PM380's does:
 
 | Overlay | |
 |---|---|
 | `board-d6-r6.yaml` | The six relays and six inputs become `template`, keeping every id, name and automation — a relay then toggles over REST and holds. A `template` input cannot change on its own, so six `Drive input N` switches publish onto them over REST. With nothing left pointing at the expander it is removed too, which is where most of the log noise went. |
 | `panel-jxd-display.yaml` | The panel becomes a [`virtual_display`](../components/virtual_display/README.md) and the joystick becomes `template` sensors the front panel publishes into. |
+| `qemu-jxd-pm380-e1eth.yaml` | The meter's ATM90E32 has no model in the emulator: its setup fails, its entities stay unknown, it is never polled, and after a minute the status LED shows code 3. The meter page shows `--`. |
 | `climate-plant.yaml` | A room for the thermostats: the `QEMU Room Temperature` sensor warms while `Relay 1` is on and cools towards 15 °C otherwise, since no `Temp N` probe exists here. What the relay does reaches it ten seconds later, so a calibration has a delay to measure, and takes a few minutes. |
 
 The panel overlay patches the joystick sensors by id, so every button in
@@ -216,6 +224,43 @@ what the page shows follows what the header holds, down to one written for anoth
 Images come from a dump of a real part or from JetHome's board tooling; v3 and v4 are both
 read.
 
+## MQTT
+
+`scripts/mqtt-sink.py` is a broker to point the emulated device at: one file, no
+dependencies, and it prints every connection and message it gets. The device reaches the host
+at `10.0.2.2`:
+
+```bash
+scripts/mqtt-sink.py serve                       # on the host, 127.0.0.1:1883
+A='--digest -u admin:admin'
+curl -s $A -H 'Content-Type: application/json' -d '{"enabled": true, "broker": "10.0.2.2"}' \
+  http://127.0.0.1:8080/api/device/mqtt
+# once the sink prints the device's `SUB … switch/relay_1/command` line:
+scripts/mqtt-sink.py pub jxd-r6-e1eth-lcd-qemu/switch/relay_1/command ON   # Relay 1 on
+scripts/mqtt-sink.py sub 'homeassistant/#'       # the retained discovery entries, if any
+```
+
+The first enable after a start connects at once, unless the effective topic prefix differs from
+the one the device started with; a later change waits for a restart, which here is `stop` and
+then `run --no-build`: **Reboot now** on the dashboard is a software reset, and the emulator
+falls over on those (below). Settings → MQTT in the dashboard does the same as the `curl` above.
+
+| Option | |
+|---|---|
+| `serve --port <p>` | listen on another port; set the same `port` on the device |
+| `serve --login USER:PASSWORD` | let in only those credentials and refuse the rest as "not authorized", as mosquitto 2 does |
+| `serve --refuse <code>` | refuse every connection with that CONNACK code: 4 is a bad username or password, 5 not authorized |
+| `serve --stall` | stop reading from a client once it is connected, so what it sends backs up; the session ends when the client connects again or, on Linux, closes the connection |
+| `serve --topic <filter>` | print only the messages matching the filter; repeatable |
+| `pub --retain`, `--size <n>`, `--file <path>` | keep the message on the sink; send `n` bytes, or a file, as the payload |
+| `sub --wait <s>`, `--count <n>` | how long to listen, or how many messages to wait for |
+
+The sink keeps retained messages until it stops, so `sub` shows what Home Assistant would find
+there. A device that connects again with its client ID replaces its older session, whose will
+goes out first. The device has no MAC here (see below) and no MAC suffix in its name, so the topic prefix
+is `jxd-r6-e1eth-lcd-qemu`, the client ID `jxd-r6-e1eth-lcd-qemu-000000000000`, and every
+emulated device announces the same unique IDs to Home Assistant.
+
 ## What works and what is dead
 
 | Works | Dead in QEMU |
@@ -226,6 +271,7 @@ read.
 | `PCB Temp` — QEMU's own TMP105 at `0x48`, a constant 25 °C | Wi-Fi and BT; Modbus sees an emulated UART with nothing on it |
 | `jethome_board_info`, reading the file `--eeprom` attaches | Without `--eeprom`: no chip answers at `0x54`, `i2c_eeprom` fails at setup and Info → Serial reads `--` |
 | Ethernet on 10.0.2.15, native API on 6053, OTA, outbound HTTPS | |
+| MQTT, to a broker on the host at `10.0.2.2` (above) | |
 | NVS and `preferences`; flash state survives restarts | |
 
 Two traps worth knowing:

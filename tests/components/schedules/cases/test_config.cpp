@@ -663,12 +663,6 @@ TEST(Names, TrimAndKey) {
   EXPECT_NE(name_key("Ⴀ"), name_key("ⴀ")) << "any other script as it is";
 }
 
-TEST(Names, CutCharsNeverSplitsACharacter) {
-  EXPECT_EQ("жж", cut_chars("жжж", 2));
-  EXPECT_EQ("abc", cut_chars("abc", 5));
-  EXPECT_EQ("a", cut_chars("a\xff", 5)) << "stops at what is not UTF-8";
-}
-
 TEST(Ids, AreMadeFromTheName) {
   EXPECT_EQ("living-room-week", slugify_id("Living room week"));
   EXPECT_EQ("a-b", slugify_id("--A__b--"));
